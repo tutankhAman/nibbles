@@ -1,0 +1,287 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { minimalEnv, type Command, type Execute } from "./execute";
+import { targetSha } from "./git";
+import { pins } from "./sources";
+import { prepareWithSources } from "./cache";
+import { image, prepare } from "./index";
+
+let base: string, root: string, calls: Command[];
+beforeEach(() => {
+  base = mkdtempSync(join(tmpdir(), "cache-test-"));
+  root = join(base, "private folder", "cache");
+  calls = [];
+});
+afterEach(() => rmSync(base, { recursive: true, force: true }));
+const sources = {
+  async copySources(
+    work: string,
+    chain: string,
+    target: string,
+    tools: string,
+  ) {
+    expect(statSync(work).isDirectory()).toBe(true);
+    expect(chain).toBe(base);
+    mkdirSync(target);
+    mkdirSync(tools);
+    writeFileSync(join(target, "source"), "trusted");
+  },
+  async verifySources(target: string) {
+    if (readFileSync(join(target, "source"), "utf8") !== "trusted")
+      throw Error("private");
+  },
+};
+const exec: Execute = async (c) => {
+  calls.push(c);
+  const { argv } = c;
+  if (argv.includes("init")) mkdirSync(argv[argv.indexOf("--git-dir") + 1]);
+  if (argv[1] === "run") {
+    const dir = argv[argv.indexOf("--mount") + 1].split(",")[1].slice(4);
+    const modules = join(dir, "node_modules");
+    mkdirSync(modules);
+    if (argv.at(-1)?.startsWith("npm ci")) {
+      mkdirSync(join(modules, ".bin"));
+      for (const name of ["vitest", "stryker"]) {
+        writeFileSync(join(modules, name), "entry");
+        symlinkSync("../" + name, join(modules, ".bin", name));
+      }
+    }
+  }
+  return {
+    code: 0,
+    stdout: argv.includes("--is-bare-repository") ? "true" : targetSha,
+    stderr: "",
+  };
+};
+const setup = (options: import("./git").HostOptions = {}) =>
+  prepareWithSources(root, base, { exec, ...options }, sources);
+
+test("publishes a private pinned installation after two isolated installs", async () => {
+  const install = await setup();
+  expect(dirname(install.root)).toBe(realpathSync(root));
+  for (const path of [root, install.root])
+    expect(statSync(path).mode & 0o777).toBe(0o700);
+  for (const dir of [install.gitDir, install.targetDir, install.toolsDir])
+    expect(dirname(dir)).toBe(install.root);
+  expect(
+    JSON.parse(readFileSync(join(install.root, "version.json"), "utf8")),
+  ).toEqual({ targetSha, image, pins });
+  const docker = calls.filter((c) => c.argv[0] === "docker");
+  expect(docker).toHaveLength(3);
+  expect(docker[0].argv).toEqual(["docker", "pull", image]);
+  for (const c of docker) expect(c.env).toEqual(minimalEnv());
+  const names = new Set<string>();
+  for (const [i, script] of [
+    "npm install --ignore-scripts --prefix /tmp/pnpm --no-fund --no-audit pnpm@12.30.1; /tmp/pnpm/node_modules/.bin/pnpm install --ignore-scripts --frozen-lockfile --reporter=append-only",
+    "npm ci --ignore-scripts --no-audit --no-fund",
+  ].entries()) {
+    const { argv, cwd } = docker[i + 1];
+    const name = argv[argv.indexOf("--name") + 1];
+    names.add(name);
+    expect(dirname(cwd)).toBe(realpathSync(root));
+    expect(cwd).not.toBe(install.root);
+    expect(argv).toEqual([
+      "docker",
+      "run",
+      "--rm",
+      "--pull=never",
+      "--name",
+      name,
+      "--user",
+      "node",
+      "--cpus",
+      "2",
+      "--memory",
+      "2g",
+      "--pids-limit=256",
+      "--cap-drop=ALL",
+      "--security-opt=no-new-privileges",
+      "--mount",
+      `type=bind,src=${join(cwd, i ? "tools" : "target")},target=/target`,
+      "-w",
+      "/target",
+      image,
+      "sh",
+      "-ec",
+      script,
+    ]);
+  }
+  expect(names.size).toBe(2);
+});
+
+test("offline and online reuse verify locally without the toolchain", async () => {
+  const ready = await setup();
+  for (const offline of [true, false]) {
+    calls = [];
+    expect(
+      await prepareWithSources(root, "missing", { exec, offline }, sources),
+    ).toEqual(ready);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) expect(c.argv).toContain("rev-parse");
+  }
+});
+
+for (const change of [
+  "stale",
+  "marker link",
+  "target modules",
+  "tools modules",
+  "missing vitest",
+  "external stryker",
+  "source",
+])
+  test(`refuses ${change} without reinstall`, async () => {
+    const { root: dir, targetDir, toolsDir } = await setup();
+    calls = [];
+    const marker = join(dir, "version.json");
+    const bin = join(toolsDir, "node_modules", ".bin");
+    if (change === "stale") writeFileSync(marker, "{}");
+    if (change === "source")
+      writeFileSync(join(targetDir, "source"), "changed");
+    if (change === "missing vitest") rmSync(join(bin, "vitest"));
+    if (change === "external stryker") {
+      rmSync(join(bin, "stryker"));
+      writeFileSync(join(base, "other"), "outside");
+      symlinkSync(join(base, "other"), join(bin, "stryker"));
+    }
+    if (change === "marker link" || change.endsWith("modules")) {
+      const path =
+        change === "marker link"
+          ? marker
+          : join(
+              change === "target modules" ? targetDir : toolsDir,
+              "node_modules",
+            );
+      renameSync(path, join(base, "moved"));
+      symlinkSync(join(base, "moved"), path);
+    }
+    await expect(setup()).rejects.toThrow(/^Invalid cache$/);
+    for (const c of calls) expect(c.argv).toContain("rev-parse");
+  });
+
+test("public offline API uses pinned sources", async () => {
+  await setup();
+  calls = [];
+  await expect(
+    prepare(root, "missing", { offline: true, exec }),
+  ).rejects.toThrow(/^Invalid cache$/);
+  expect(calls.some((c) => c.argv.includes("rev-parse"))).toBe(true);
+});
+
+for (const failure of ["pull", "run", "throw", "abort"])
+  test(`stops on Docker ${failure} and refuses partial restart`, async () => {
+    const controller = new AbortController();
+    const failing: Execute = async (c) => {
+      const result = await exec(c);
+      if (c.argv[1] === (failure === "pull" ? "pull" : "run")) {
+        if (failure === "abort") {
+          controller.abort("private");
+          throw Error("private");
+        }
+        if (failure === "throw") throw Error("private");
+        return { ...result, code: 7, stderr: "private" };
+      }
+      return result;
+    };
+    await expect(
+      setup({ exec: failing, signal: controller.signal }),
+    ).rejects.toThrow(
+      failure === "abort" ? /^Preparation aborted$/ : /^Invalid cache$/,
+    );
+    const docker = calls.filter((c) => c.argv[0] === "docker");
+    if (failure === "pull") expect(docker).toHaveLength(1);
+    else {
+      const run = docker[1].argv;
+      const cleanup = docker[2];
+      expect(cleanup?.argv).toEqual([
+        "docker",
+        "rm",
+        "-f",
+        run[run.indexOf("--name") + 1],
+      ]);
+      expect(cleanup.signal).toBeUndefined();
+      expect(cleanup.timeoutMs).toBeLessThanOrEqual(10000);
+      expect(cleanup.env).toEqual(minimalEnv());
+    }
+    expect(existsSync(join(root, "staging", "version.json"))).toBe(false);
+    calls = [];
+    await expect(setup()).rejects.toThrow(/^Invalid cache$/);
+    expect(calls).toHaveLength(0);
+  });
+
+test("missing modules prevent publication", async () => {
+  await expect(
+    setup({
+      exec: async (c) =>
+        c.argv[1] === "run" ? { code: 0, stdout: "", stderr: "" } : exec(c),
+    }),
+  ).rejects.toThrow(/^Invalid cache$/);
+  expect(existsSync(join(root, "staging", "version.json"))).toBe(false);
+});
+
+for (const bad of [
+  "relative",
+  "comma",
+  "link",
+  "open",
+  "unknown",
+  "partial",
+  "canonical comma",
+  "missing offline",
+  "empty offline",
+  "aborted",
+])
+  test(`rejects ${bad} before commands`, async () => {
+    const owned = join(base, "owned");
+    mkdirSync(owned, { mode: 0o700 });
+    if (bad === "relative") root = ".";
+    if (bad === "comma") root += ",bad";
+    if (bad === "link") {
+      root = join(base, "link");
+      symlinkSync(owned, root);
+      root += "/";
+    }
+    if (bad === "canonical comma") {
+      const unsafe = join(base, "bad,path");
+      mkdirSync(unsafe);
+      symlinkSync(unsafe, join(base, "private folder"));
+    }
+    if (bad === "open") {
+      mkdirSync(root, { recursive: true });
+      chmodSync(root, 0o755);
+    }
+    if (["unknown", "partial", "empty offline"].includes(bad)) {
+      root = owned;
+      if (bad === "unknown") writeFileSync(join(root, "notes"), "keep");
+      if (bad === "partial")
+        mkdirSync(join(root, "installed"), { mode: 0o700 });
+    }
+    const before = readdirSync(owned);
+    await expect(
+      setup({
+        offline: bad.endsWith("offline"),
+        signal: bad === "aborted" ? AbortSignal.abort("private") : undefined,
+      }),
+    ).rejects.toThrow(
+      bad === "aborted" ? /^Preparation aborted$/ : /^Invalid cache$/,
+    );
+    expect(calls).toHaveLength(0);
+    expect(readdirSync(owned)).toEqual(before);
+    if (["missing offline", "aborted", "comma"].includes(bad))
+      expect(existsSync(root)).toBe(false);
+  });
