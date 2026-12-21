@@ -9,6 +9,7 @@ import { initialDraft, presetFor } from "../setup/model";
 import {
   launchKey,
   launchStatus,
+  startAndClose,
   withScope,
   type LaunchSettings,
   type LaunchReadiness,
@@ -149,4 +150,73 @@ test("adding a function does not enroll it in the other zones automatically", ()
     ...trial,
     modules: ["differenceInDays"],
   });
+});
+
+function modal() {
+  return {
+    open: true,
+    isConnected: true,
+    close() {
+      this.open = false;
+    },
+  };
+}
+
+test("the native sheet closes and notifies the caller once on acceptance", async () => {
+  const dialog = modal();
+  const pending = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const result = startAndClose(
+    {
+      settings: night,
+      onStart: (settings) => {
+        expect(settings).toBe(night);
+        events.push("start");
+        return pending.promise;
+      },
+      onClose: () => {
+        expect(dialog.open).toBeFalse();
+        events.push("close");
+      },
+    },
+    dialog,
+  );
+  expect(dialog.open).toBeTrue();
+  expect(events).toEqual(["start"]);
+  pending.resolve();
+  expect(await result).toBeTrue();
+  expect(events).toEqual(["start", "close"]);
+});
+
+test("rejection preserves the sheet for retry and ignores a late success after unmount", async () => {
+  const dialog = modal();
+  let dismissed = 0;
+  const base = {
+    settings: night,
+    onClose: () => {
+      dismissed++;
+    },
+  };
+  expect(
+    await startAndClose(
+      {
+        ...base,
+        onStart: async () => {
+          throw Error("rejected");
+        },
+      },
+      dialog,
+    ),
+  ).toBeFalse();
+  expect(dialog.open).toBeTrue();
+  expect(dismissed).toBe(0);
+  expect(
+    await startAndClose({ ...base, onStart: () => {} }, dialog),
+  ).toBeTrue();
+  expect(dismissed).toBe(1);
+  const detached = { ...modal(), isConnected: false };
+  expect(
+    await startAndClose({ ...base, onStart: () => {} }, detached),
+  ).toBeTrue();
+  expect(dismissed).toBe(1);
 });

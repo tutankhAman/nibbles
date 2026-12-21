@@ -136,3 +136,23 @@ export function withScope(
   }
   return { ...next, regionalModules: retained };
 }
+
+export async function startAndClose(
+  {
+    settings,
+    onStart,
+    onClose,
+  }: Pick<LaunchProps, "settings" | "onStart" | "onClose">,
+  dialog: Pick<HTMLDialogElement, "open" | "isConnected" | "close">,
+): Promise<boolean> {
+  try {
+    await onStart(settings);
+  } catch {
+    return false;
+  }
+  if (dialog.isConnected && dialog.open) {
+    dialog.close();
+    onClose();
+  }
+  return true;
+}

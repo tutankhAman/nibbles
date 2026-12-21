@@ -5,8 +5,9 @@ import { repository } from "../setup/selection";
 import {
   launchKey,
   launchStatus,
-  withScope,
   problem,
+  startAndClose,
+  withScope,
   type LaunchProps,
   type LaunchSettings,
 } from "./model";
@@ -75,10 +76,10 @@ export function LaunchSheet({
   const [clock, setClock] = useState(Date.now);
 
   useEffect(() => {
-    if (now !== undefined) return;
+    if (now !== undefined || starting) return;
     const timer = window.setInterval(() => setClock(Date.now()), 30_000);
     return () => window.clearInterval(timer);
-  }, [now]);
+  }, [now, starting]);
 
   useEffect(() => {
     const element = dialog.current!;
@@ -131,7 +132,9 @@ export function LaunchSheet({
   }
 
   function close() {
-    if (!locked.current) onClose();
+    if (locked.current || !dialog.current?.open) return;
+    dialog.current.close();
+    onClose();
   }
 
   function check() {
@@ -141,13 +144,16 @@ export function LaunchSheet({
   }
 
   async function start() {
-    if (locked.current || status !== "passed") return;
+    const sheet = dialog.current;
+    if (locked.current || !sheet?.open || status !== "passed") return;
     locked.current = true;
     setStarting(true);
     setStartFailed(false);
-    try {
-      await onStart(s);
-    } catch {
+    const accepted = await startAndClose(
+      { settings: s, onStart, onClose },
+      sheet,
+    );
+    if (!accepted) {
       locked.current = false;
       setStarting(false);
       setStartFailed(true);
