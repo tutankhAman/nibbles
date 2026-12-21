@@ -161,6 +161,7 @@ export async function logs(
       const raw = await abortable(signal, () => read(statusRequest, signal));
       const status = checkStatus(statusRequest, raw, cursor, previous);
       previous = status.latest;
+      if (previous?.seq === cursor) recent.set(cursor, previous);
       const before = cursor;
       if (status.latest) await drain(status.latest);
 

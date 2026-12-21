@@ -116,6 +116,28 @@ test("follow idles, backs off, resumes without duplicates and drains the termina
   expect(result.err).toBeEmpty();
 });
 
+test("following from an idle boundary can identify its retransmission", async () => {
+  for (const conflict of [false, true]) {
+    const result = capture();
+    const snapshots = [through(50), status];
+    const boundary = conflict
+      ? { ...events[49], message: "Changed status" }
+      : events[49];
+    const code = await logs(
+      [...follow, "--after", "50"],
+      result.io,
+      async (req) => {
+        if (req.op === "status") return snapshots.shift();
+        return req.after === 50 ? [boundary, events[50]] : [events[51]];
+      },
+      async () => {},
+    );
+    expect(code).toBe(conflict ? 1 : 0);
+    expect(result.json()).toEqual(conflict ? [] : events.slice(50));
+    expect(result.err).toEqual(conflict ? failed : []);
+  }
+});
+
 test("a retransmitted boundary and duplicate rows are printed once", async () => {
   const result = capture();
   const code = await logs(json, result.io, async (req) => {
