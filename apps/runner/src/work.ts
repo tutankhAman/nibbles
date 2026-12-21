@@ -15,6 +15,14 @@ export type WorkOptions = {
   boundary?: (at: "before-result" | "after-result", step: string) => void;
 };
 type Active = { step: Step; claim: Claim; digest: string; start: number };
+// Omega checkpoints verification as one tool invocation spanning several local tasks.
+const verifyTasks = new Set([
+  "patch",
+  "proof",
+  "holdout",
+  "property",
+  "verify",
+]);
 const reserve = { meta: 8192, tirion: 220000 };
 function details({ step, claim, digest }: Active) {
   return {
@@ -35,6 +43,7 @@ export class Work implements Tasks {
   readonly inputDigest: string;
   failure?: Failure;
   private live?: Claim;
+  private node?: string;
   constructor(
     readonly queue: Queue,
     readonly vault: Vault,
@@ -81,7 +90,9 @@ export class Work implements Tasks {
     const { queue, lease: s } = this;
     const digest = fingerprint({ input: this.inputDigest, step });
     return queue.atomic(() => {
-      this.assertActive(false);
+      const node = verifyTasks.has(step.key) ? "verify" : step.key;
+      this.assertActive(!step.charge && this.node === node);
+      this.node = node;
       const now = this.options.now(),
         jobId = s.slot + "." + step.key;
       const { ledger } = queue;

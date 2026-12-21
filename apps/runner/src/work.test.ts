@@ -123,6 +123,23 @@ test("a lost charge stays held, blocks new calls, and never leaks provider outpu
   expect(JSON.stringify(q.events(id))).not.toContain("private");
   expect(await work.perform(scan, async () => true)).toBeTrue();
 });
+test("a draining verifier may finish its current node without starting a new model or scan", async () => {
+  const { q, id, work } = setup();
+  const local = { role: "verifier", summary: "Check test", input: {} } as const;
+  await work.perform({ ...local, key: "proof" }, async () => {
+    q.act("pause", id, "pause", 2, 5030);
+    return "done";
+  });
+  expect(
+    await work.perform({ ...local, key: "holdout" }, async () => true),
+  ).toBeTrue();
+  expect(
+    await work.perform({ ...local, key: "verify" }, async () => true),
+  ).toBeTrue();
+  await expect(work.perform(planner, async () => true)).rejects.toThrow();
+  await expect(work.perform(scan, async () => true)).rejects.toThrow();
+  expect(q.get(id).state).toBe("pausing");
+});
 test("new requests respect explicit token limits", async () => {
   const { q, work } = setup({ tokenLimit: 64000 });
   await expect(
