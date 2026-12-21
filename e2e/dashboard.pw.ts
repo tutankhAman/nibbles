@@ -10,9 +10,13 @@ type Evidence = {
   markdown: string;
   patch: string;
 };
-type Dashboard = Evidence & { origin: string; issue(): Promise<string> };
+type Dashboard = Evidence & {
+  origin: string;
+  issue(): Promise<string>;
+  advance(): Promise<number>;
+};
 
-type Flow = "recorded" | "save" | "conflict";
+type Flow = "recorded" | "save" | "conflict" | "advance";
 const test = base.extend<{
   flow: Flow;
   requests: string[];
@@ -65,6 +69,11 @@ const test = base.extend<{
             const waiting = receive<{ code: string }>();
             child.send("issue");
             return (await waiting).code;
+          },
+          async advance() {
+            const waiting = receive<{ cursor: number }>();
+            child.send("advance");
+            return (await waiting).cursor;
           },
         });
       } finally {
@@ -273,6 +282,79 @@ for (const width of [1440, 375]) {
     });
   });
 }
+
+test.describe("Live evidence", () => {
+  test.use({ flow: "advance" });
+  test.beforeEach(async ({ page, dashboard }) => {
+    await enter(page, dashboard);
+    await expect(button(page, "View live shift")).toBeVisible();
+    await button(page, "Reports").click();
+    await expect(button(page, "View findings")).toBeVisible();
+  });
+
+  test("a post-shift observation refreshes the open report before showing findings", async ({
+    page,
+    dashboard,
+  }) => {
+    await dashboard.advance();
+    await expect(button(page, "Done reviewing")).toBeVisible();
+    const cursor = await dashboard.advance();
+    const refreshed = page.waitForResponse(
+      dashboard.origin + "/v1/shifts/" + dashboard.shiftId + "/report",
+    );
+    await button(page, "View findings").click();
+    await expect(
+      page.getByRole("group", { name: "Filter findings" }),
+    ).toBeVisible();
+    expect((await (await refreshed).json()).cursor).toBe(cursor);
+  });
+
+  for (const screen of ["findings", "proof"]) {
+    test(`a live refresh keeps ${screen} focus and disclosure state`, async ({
+      page,
+      dashboard,
+    }) => {
+      const proof = screen === "proof";
+      const focus = proof
+        ? page.getByText("Evidence identifiers", { exact: true })
+        : page.getByRole("combobox", { name: "Metric", exact: true });
+      if (proof) {
+        await openVerified(page);
+        await focus.click();
+      } else {
+        await button(page, "View findings").click();
+        await focus.focus();
+      }
+      await expect(focus).toBeFocused();
+      const url =
+        dashboard.origin +
+        "/v1/shifts/" +
+        dashboard.shiftId +
+        (proof ? "/proof/**" : "/findings**");
+      const release = Promise.withResolvers<void>();
+      await page.route(url, async (route) => {
+        await release.promise;
+        await route.fallback();
+      });
+      const pending = page.waitForRequest(url);
+      const updated = page.waitForResponse(url);
+      const cursor = await dashboard.advance();
+      try {
+        await pending;
+        await expect(focus).toBeFocused();
+        if (proof) await expect(button(page, "Download patch")).toHaveCount(0);
+      } finally {
+        release.resolve();
+      }
+      expect((await (await updated).json()).cursor).toBe(cursor);
+      if (proof) {
+        await expect(button(page, "Download patch")).toBeVisible();
+        await expect(page.locator(".ev-digests[open]")).toBeVisible();
+      }
+      await expect(focus).toBeFocused();
+    });
+  }
+});
 
 async function step(page: Page, n: number) {
   await expect(

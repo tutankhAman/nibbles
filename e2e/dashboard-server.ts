@@ -16,11 +16,47 @@ import type { SetupDraft } from "../apps/web/src/setup/model";
 
 const flow = process.argv[2];
 const guided = flow === "save" || flow === "conflict";
-const { input, status, events, study } = recording(
-  guided ? "recovery" : "draft",
-);
-const { shiftId } = status;
-const projection = projectReport(input);
+const { input, study } = recording(guided ? "recovery" : "draft");
+const { shiftId } = input.status;
+const status = { ...input.status };
+const events = [...input.events];
+if (flow === "advance") {
+  events.pop();
+  const latest = events.at(-1)!;
+  const at = Date.parse(latest.at);
+  Object.assign(status, {
+    latest,
+    state: "draining",
+    updated: at,
+    heartbeat: at,
+    revision: status.revision - 1,
+    ended: null,
+  });
+}
+let projection = projectReport({ ...input, status, events });
+
+// Reveal the recorded completion, then simulate one later publisher observation.
+function advance() {
+  if (flow !== "advance") unsupported();
+  if (status.ended === null) {
+    Object.assign(status, input.status);
+  } else {
+    const observed = events.find(
+      (e) => e.message === "Remote operation confirmed",
+    );
+    if (!observed || status.latest?.kind !== "state") unsupported();
+    status.latest = {
+      ...observed,
+      kind: "recovery",
+      message: "Remote operation confirmed after shift",
+      seq: status.latest.seq + 1,
+      at: new Date(status.ended + 1000).toISOString(),
+    };
+  }
+  events.push(status.latest!);
+  projection = projectReport({ ...input, status, events });
+  return projection.report.cursor;
+}
 
 function unsupported(): never {
   throw new Error("Unsupported test fixture request");
@@ -156,6 +192,7 @@ async function run(home: string) {
       // A dedicated memory channel keeps pairing values out of stdout, files and URLs.
       process.on("message", (message) => {
         if (message === "issue") process.send?.({ code: server.issue() });
+        if (message === "advance") process.send?.({ cursor: advance() });
       });
       process.send({ port: server.port, shiftId, log, markdown, patch });
       await done.promise;
