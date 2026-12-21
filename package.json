@@ -7,7 +7,8 @@
   "scripts": {
     "nibbles": "bun apps/cli/src/nibbles.ts",
     "handoff": "bun apps/cli/src/handoff.ts",
-    "build": "bun build apps/cli/src/handoff.ts apps/cli/src/nibbles.ts --target=bun --packages external --outdir dist",
+    "build": "bun build apps/cli/src/handoff.ts apps/cli/src/nibbles.ts --target=bun --packages external --outdir dist && bun run build:web",
+    "build:web": "bun --no-env-file apps/web/client/build.ts",
     "build:preview": "bun --no-env-file apps/web/preview/build.ts",
     "test": "bun test",
     "test:preview": "bun run build:preview && playwright test --config=e2e/preview.config.ts",
