@@ -5,9 +5,8 @@ import { Account, Repository } from "./selection";
 import { Checks, Review } from "./readiness";
 import {
   activeStep,
-  checkIds,
   checkKey,
-  checkStatus,
+  pendingChecks,
   type CheckId,
   type SetupDraft,
   type SetupState,
@@ -94,11 +93,17 @@ export function Setup(props: SetupProps) {
   const { draft, connected, onChange, onCheck, onSave, onReconnect } = props;
   const step = activeStep(props);
   const heading = useRef<HTMLHeadingElement>(null);
-  const previousStep = useRef(step);
+  const editingAccount =
+    step === "github" &&
+    draft.editing &&
+    props.account?.canList &&
+    props.account.login === draft.login;
+  const previous: SetupStep | undefined = editingAccount
+    ? "review"
+    : steps[steps.indexOf(step) - 1];
 
   useEffect(() => {
-    if (previousStep.current !== step) heading.current?.focus();
-    previousStep.current = step;
+    heading.current?.focus();
   }, [step]);
 
   function navigate(next: SetupDraft) {
@@ -109,11 +114,9 @@ export function Setup(props: SetupProps) {
       editing: target !== "review" && next.editing,
     };
     onChange(nextDraft);
-    if (target !== "checks" || !connected) return;
     const nextState = { ...props, draft: nextDraft };
-    for (const id of checkIds) {
-      if (checkStatus(nextState, id) === "pending")
-        onCheck(id, checkKey(id, nextDraft), "run");
+    for (const id of pendingChecks(nextState)) {
+      onCheck(id, checkKey(id, nextDraft), "run");
     }
   }
 
@@ -128,7 +131,6 @@ export function Setup(props: SetupProps) {
   }
 
   function back() {
-    const previous = steps[steps.indexOf(step) - 1];
     if (previous) navigate({ ...draft, step: previous });
   }
 
@@ -155,7 +157,7 @@ export function Setup(props: SetupProps) {
               </button>
             </div>
           )}
-          {step !== "github" && (
+          {previous && (
             <button type="button" className="setup-back" onClick={back}>
               <ArrowLeft size={16} aria-hidden="true" /> Back
             </button>

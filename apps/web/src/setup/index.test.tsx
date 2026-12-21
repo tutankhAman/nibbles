@@ -153,3 +153,12 @@ test("night review explicitly caps time and shows both modules", () => {
   props.checks.sonar!.status = "failed";
   expect(render(props)).not.toContain("Start night shift");
 });
+test("the current account can return from an edit without reauthorizing", () => {
+  const props = fixture("github");
+  props.draft.editing = true;
+  button(render(props), "Back");
+  expect(render({ ...props, account: null })).not.toContain("Back");
+  expect(
+    render({ ...props, account: { login: "someone-else", canList: true } }),
+  ).not.toContain("Back");
+});

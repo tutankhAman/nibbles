@@ -3,6 +3,7 @@ import {
   initialDraft,
   checkKey,
   checkStatus,
+  pendingChecks,
   activeStep,
   canLaunch,
   presetFor,
@@ -115,4 +116,17 @@ test("presets expose local ceilings and the recorded two-module scope", () => {
     tokenLimit: 512000,
     prLimit: 0,
   });
+});
+test("editing an account on a trial reruns affected checks even on direct return to review", () => {
+  const updated = {
+    ...state(),
+    account: { login: "second-user", canList: true },
+    draft: { ...draft, login: "second-user" },
+  };
+  expect(activeStep(updated)).toBe("review");
+  expect(pendingChecks(updated)).toEqual(["github", "sonar"]);
+  expect(pendingChecks({ ...updated, connected: false })).toEqual([]);
+  expect(pendingChecks({ ...updated, checkout: false })).toEqual([]);
+  expect(pendingChecks({ ...updated, account: null })).toEqual([]);
+  expect(pendingChecks(state())).toEqual([]);
 });

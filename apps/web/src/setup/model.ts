@@ -102,3 +102,10 @@ export function activeStep(state: SetupState): SetupStep {
 export function canLaunch(state: SetupState): boolean {
   return state.connected && activeStep(state) === "review";
 }
+
+export function pendingChecks(state: SetupState): CheckId[] {
+  if (!state.connected) return [];
+  const step = activeStep(state);
+  if (step !== "checks" && step !== "review") return [];
+  return checkIds.filter((id) => checkStatus(state, id) === "pending");
+}
