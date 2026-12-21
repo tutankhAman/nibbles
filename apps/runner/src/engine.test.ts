@@ -929,3 +929,139 @@ test("expiry while flushing the ranking rolls back its reference and prepared st
   expect(q.get(shiftId).reason).toBe("deadline");
   expect(v.db.query("SELECT digest FROM artifacts").all()).toEqual([]);
 });
+
+const draftPlan = { ...plan, mode: "shift", output: "draft", prLimit: 1 };
+type Publish = NonNullable<Unit["publish"]>;
+function withDraft(publish: Publish, ports: Partial<Machine> = {}) {
+  const unit: Unit = (...args) => recorded(...args);
+  unit.publish = publish;
+  let preflight = 0;
+  const ctx = fixture({
+    checkDraft: async () => {
+      preflight++;
+    },
+    prepare: async () => unit,
+    ...ports,
+  });
+  return { ...ctx, preflight: () => preflight };
+}
+test("draft work begins only after local persistence and never runs in a trial", async () => {
+  const order: string[] = [];
+  const { q, e, preflight } = withDraft(
+    async (work, study) => {
+      order.push("draft", work.ref("publish")!, fingerprint(study));
+    },
+    {
+      save: async () => {
+        order.push("local");
+      },
+    },
+  );
+  await e.boot();
+  e.start("local", plan);
+  await e.idle();
+  expect(order).toEqual(["local"]);
+  expect(preflight()).toBe(0);
+  const { shiftId } = e.start("fork", draftPlan);
+  await e.idle();
+  expect(preflight()).toBe(1);
+  expect(q.get(shiftId)).toMatchObject({ state: "completed", accepted: 1 });
+  const ref = q.results(shiftId)[0].ref!;
+  expect(order).toEqual(["local", "local", "draft", ref, ref]);
+});
+
+test.each([
+  "missing",
+  "denied",
+  "save",
+  "pause",
+  "budget",
+  "unverified",
+  "unavailable",
+  "exhausted",
+])("draft preflight and local evidence survive %s", async (mode) => {
+  let published = 0;
+  let runs = 0;
+  const fail = async (): Promise<never> => {
+    throw Error("do not leak");
+  };
+  const { q, e } = withDraft(
+    async (work, _study, drain) => {
+      published++;
+      if (mode === "pause" && published === 1) {
+        e.act("pause", work.lease.shiftId, "pause", work.lease.revision);
+        drain.throwIfAborted();
+      }
+      if (mode === "budget" || mode === "exhausted") {
+        work.failure = mode === "budget" ? "limited" : "exhausted";
+        return fail();
+      }
+      if (mode === "unavailable") return fail();
+    },
+    {
+      ...(mode === "missing" && { prepare: async () => recorded }),
+      ...(mode === "denied" && { checkDraft: fail }),
+      ...(mode === "save" && { save: fail }),
+      ...(mode === "unverified" && {
+        prepare: async () => {
+          const run: Unit = async (work) => {
+            const { study } = await example();
+            runs++;
+            return work.perform(
+              {
+                key: "publish",
+                role: "publisher",
+                input: {},
+                summary: "Save proof",
+              },
+              async () => ({ ...study, ...work.scope, finding: null }),
+            );
+          };
+          run.publish = async () => {
+            published++;
+          };
+          return run;
+        },
+      }),
+    },
+  );
+  await e.boot();
+  const { shiftId } = e.start("draft", draftPlan);
+  await e.idle();
+  if (mode === "pause") {
+    expect(q.get(shiftId)).toMatchObject({
+      state: "paused",
+      accepted: 0,
+      slot: 0,
+    });
+    e.act("resume", shiftId, "resume", q.get(shiftId).revision);
+    await e.idle();
+    expect(published).toBe(2);
+    expect(
+      q
+        .events(shiftId)
+        .filter((ev) => ev.jobId === "0.publish" && ev.outcome === "started"),
+    ).toHaveLength(1);
+  } else if (mode === "unverified") expect(runs).toBe(1);
+  if (["missing", "denied", "save", "unverified"].includes(mode))
+    expect(published).toBe(0);
+  const reason =
+    (
+      {
+        missing: "preflight",
+        denied: "preflight",
+        save: "storage",
+        budget: "budget",
+        unavailable: "storage",
+      } as Record<string, string>
+    )[mode] ?? "scope";
+  expect(q.get(shiftId)).toMatchObject({ reason });
+  expect(q.get(shiftId).accepted).toBe(reason === "scope" ? 1 : 0);
+  expect(JSON.stringify(q.events(shiftId))).not.toContain("do not leak");
+  if (mode === "exhausted")
+    expect(
+      q
+        .events(shiftId)
+        .some((ev) => ev.kind === "publication" && ev.outcome === "failed"),
+    ).toBe(true);
+});

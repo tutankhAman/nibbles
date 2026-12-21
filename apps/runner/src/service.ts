@@ -18,7 +18,8 @@ function dispatch(engine: Engine, req: RequestData) {
     case "events":
       return q.events(req.shiftId, req.after, req.limit);
     case "start":
-      if (req.plan.output !== "local") throw new RunnerError("invalid");
+      if (req.plan.output !== "local" && !engine.publishing)
+        throw new RunnerError("invalid");
       return engine.start(req.key, req.plan);
     default:
       return engine.act(

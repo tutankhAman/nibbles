@@ -44,6 +44,9 @@ export class Engine {
   ) {
     this.queue = new Queue(vault.db);
   }
+  get publishing() {
+    return !!this.runtime.checkDraft;
+  }
   get ready() {
     return this.started && !this.closed && !this.error;
   }
@@ -135,7 +138,12 @@ export class Engine {
   start(key: string, plan: unknown) {
     this.check();
     const reply = this.queue.atomic(() => {
-      const result = this.queue.start(key, plan, this.clock.now());
+      const result = this.queue.start(
+        key,
+        plan,
+        this.clock.now(),
+        this.publishing,
+      );
       if (result.kind === "accepted") {
         this.vault.db
           .query(
@@ -342,12 +350,19 @@ export class Engine {
     this.abort = new AbortController();
     this.drain = this.abort;
     try {
+      if (s.plan.output === "draft") {
+        if (!this.runtime.checkDraft) throw Error("Fork unavailable");
+        await this.runtime.checkDraft(this.abort.signal);
+        if (!this.preparing(s)) return;
+      }
       const execute = await this.runtime.prepare(
         owner(s),
         this.abort.signal,
         this.daemonBinding(s.shiftId),
       );
       if (!this.preparing(s)) return;
+      if (s.plan.output === "draft" && !execute.publish)
+        throw Error("Publisher unavailable");
       const ranking = await this.ranking(s, this.abort.signal);
       if (this.preparing(s)) this.readySession(s, ranking, execute);
     } catch {
@@ -415,6 +430,38 @@ export class Engine {
         : "worker";
     this.queue.settle(lease, now, { reason });
   }
+  private mayPublish(id: string) {
+    return (
+      this.ready &&
+      !this.lost &&
+      this.expire(this.queue.get(id)).desired === "run"
+    );
+  }
+  private async publish(work: Work, study: Study) {
+    const { lease } = work;
+    const id = lease.shiftId;
+    if (!this.mayPublish(id)) return false;
+    try {
+      await this.execute!.publish!(work, study, this.drain!.signal);
+    } catch (error) {
+      if (!this.mayPublish(id)) return false;
+      if (!work.failure) {
+        this.queue.move(id, "storage", this.clock.now());
+        return false;
+      }
+      if (work.failure !== "exhausted" && work.failure !== "rejected")
+        throw error;
+      this.queue.atomic(() =>
+        this.queue.append(lease, this.clock.now(), {
+          kind: "publication",
+          role: "publisher",
+          outcome: "failed",
+          message: "Draft verification failed, local proof retained",
+        }),
+      );
+    }
+    return this.mayPublish(id);
+  }
   private async complete(work: Work, study: Study | null) {
     const s = this.expire(this.queue.get(work.lease.shiftId));
     if (s.desired === "end") return;
@@ -431,7 +478,17 @@ export class Engine {
         this.queue.move(s.shiftId, "storage", this.clock.now());
       return;
     }
-    if (this.ready && this.expire(this.queue.get(s.shiftId)).desired !== "end")
+    if (
+      s.plan.output === "draft" &&
+      study.finding?.proof.verdict === "verified" &&
+      !(await this.publish(work, study))
+    )
+      return;
+    if (
+      this.ready &&
+      !this.lost &&
+      this.expire(this.queue.get(s.shiftId)).desired !== "end"
+    )
       this.queue.settle(s, this.clock.now(), { ref });
   }
   private async investigate(s: Snapshot) {
