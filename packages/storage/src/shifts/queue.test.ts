@@ -1,17 +1,17 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { fingerprint, trialPlan } from "../../../contracts/src";
 import { ledgerSql } from "../ledger";
 import { shiftSql } from "./registry";
 import { Queue, resultSql } from "./queue";
 
-function setup() {
+function setup(indexed = true) {
   const db = new Database(":memory:", { strict: true });
   db.exec(
     "PRAGMA foreign_keys=ON;PRAGMA trusted_schema=OFF;" +
       ledgerSql +
       shiftSql +
-      resultSql,
+      (indexed ? resultSql : ""),
   );
   const q = new Queue(db);
   expect(q.status()).toBeNull();
@@ -23,6 +23,42 @@ function setup() {
   const { shiftId: id } = q.start("start", plan, 1000);
   return { db, q, id, first: q.move(id, "prepared", 1100) };
 }
+test.each([true, false])(
+  "status reads the latest checkpoint with shift_cp installed = %s",
+  (indexed) => {
+    const { db, q, id, first } = setup(indexed);
+    try {
+      q.atomic(() => {
+        for (const checkpoint of [2, 5]) {
+          q.append(first, 1100 + checkpoint, {
+            message: "Saved checkpoint",
+            kind: "checkpoint",
+            checkpoint,
+          });
+        }
+      });
+      q.pulse(1200);
+      const queries = spyOn(db, "query");
+      expect(q.status(id)?.checkpoint).toBe(5);
+      const statement = queries.mock.calls.find(([sql]) =>
+        sql.includes("$.checkpoint"),
+      )![0];
+      const plan = db
+        .query<{ detail: string }, [string, number]>(
+          "EXPLAIN QUERY PLAN " + statement,
+        )
+        .all(id, 0)
+        .map((r) => r.detail)
+        .join("\n");
+      if (indexed) expect(plan).toContain("USING INDEX shift_cp");
+      else expect(plan).not.toContain("shift_cp");
+      expect(plan).not.toContain("TEMP B-TREE");
+    } finally {
+      db.close();
+    }
+  },
+);
+
 test("advances a single bounded queue only on a matching committed study", () => {
   const { db, q, id, first } = setup();
   const ref = fingerprint(["verified"]);
