@@ -34,6 +34,47 @@ function eligible(entry: Entry, charge: Hold["charge"]) {
   return entry.state === "prepared" || entry.state === "uncertain";
 }
 
+function journaled(
+  queue: Queue,
+  entry: Entry,
+  intent: Hold,
+  resultRef?: string,
+) {
+  return queue.db
+    .query(
+      `
+    SELECT 1 FROM shift_events WHERE shiftId=? AND json_extract(event,'$.role')='publisher'
+    AND json_extract(event,'$.kind')=? AND json_extract(event,'$.outcome')=?
+    AND json_extract(event,'$.slot')=? AND json_extract(event,'$.jobId')=?
+    AND json_extract(event,'$.generation')=? AND json_extract(event,'$.inputDigest')=?
+    AND json_extract(event,'$.resultRef') IS ? LIMIT 1`,
+    )
+    .get(
+      entry.shiftId,
+      resultRef ? "recovery" : "publication",
+      resultRef ? "succeeded" : "started",
+      entry.slot,
+      intent.jobId,
+      intent.generation,
+      intent.digest,
+      resultRef ?? null,
+    );
+}
+
+function priorPush(vault: Vault, queue: Queue, entry: Entry) {
+  const push = job(entry, "push");
+  const intent = queue.ledger.intent(entry.shiftId, push.jobId);
+  const ref = queue.ledger.ref(entry.shiftId, push.jobId);
+  const expected = { key: entry.key, head: entry.head, state: "pushed" };
+  requireMatch(
+    intent?.state === "done" &&
+      intent.charge === "push" &&
+      intent.digest === push.digest &&
+      ref === fingerprint(expected) &&
+      fingerprint(vault.read(ref)) === ref,
+  );
+}
+
 function pending(vault: Vault, queue: Queue, shiftId: string) {
   const shift = queue.get(shiftId);
   requireMatch(
@@ -57,11 +98,13 @@ function pending(vault: Vault, queue: Queue, shiftId: string) {
       entry &&
         eligible(entry, charge) &&
         job(entry, charge).digest === digest &&
-        deadline === shift.deadline,
+        deadline === shift.deadline &&
+        journaled(queue, entry, intent),
     );
+    if (charge === "pr") priorPush(vault, queue, entry);
     return { intent, entry };
   });
-  return { shift, operations };
+  return { shift, operations, pin: fingerprint({ shift, publications }) };
 }
 type Operation = ReturnType<typeof pending>["operations"][number];
 
@@ -96,8 +139,22 @@ export async function reconcileFork(
   for (const op of batch.operations)
     updates.set(op.intent.generation, await observe(op, inspect));
   return queue.atomic(() => {
-    const { shift, operations } = pending(vault, queue, shiftId);
-    requireMatch(fingerprint(batch.shift) === fingerprint(shift));
+    const { shift, operations, pin } = pending(vault, queue, shiftId);
+    requireMatch(batch.pin === pin);
+    // Another operator can settle the same reservation while inspection is in flight.
+    for (const { intent, entry } of batch.operations) {
+      if (operations.some((op) => op.intent.generation === intent.generation))
+        continue;
+      const actual = queue.ledger.intent(shiftId, intent.jobId);
+      const ref = queue.ledger.ref(shiftId, intent.jobId);
+      requireMatch(
+        actual?.state === "done" &&
+          actual.charge === intent.charge &&
+          actual.digest === intent.digest &&
+          ref &&
+          journaled(queue, entry, intent, ref),
+      );
+    }
     let held = 0;
     for (const { intent, entry } of operations) {
       const { jobId, generation, digest } = intent;

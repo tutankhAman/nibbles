@@ -84,3 +84,94 @@ test("running, paused and draining shifts stay with the worker", async () => {
   expect(s.remote.inspect).not.toHaveBeenCalled();
   expect(queue.ledger.totals(shiftId).unknown).toBe(1);
 });
+
+test.each(["push", "create"] as const)(
+  "a stop during %s can leave the journal at its pre-send state",
+  async (action) => {
+    const s = await sandbox();
+    const seen =
+      action === "push"
+        ? { state: "branch" as const, head: s.change.head }
+        : { state: "draft" as const, head: s.change.head, pr: 3 };
+    s.remote[action].mockImplementationOnce(async () => {
+      s.setState(seen);
+      finish(s);
+    });
+    await expect(deliver(s.work, s.change, s.remote)).rejects.toThrow();
+    const before = frozen(s);
+    expect(s.current().state).toBe(action === "push" ? "prepared" : "pushed");
+    expect(await reconcile(s)).toEqual({ confirmed: 1, held: 0 });
+    expect(frozen(s)).toEqual(before);
+    expect(s.remote[action]).toHaveBeenCalledTimes(1);
+  },
+);
+
+test("a model hold is never inspected or settled, even alongside an uncertain PR", async () => {
+  const s = await uncertain("create");
+  const { queue, shiftId } = s;
+  const model = {
+    shiftId,
+    jobId: "0.engineer",
+    digest: "unavailable",
+    deadline: s.work.lease.deadline,
+    now: 1420,
+    charge: "tirion" as const,
+    maxTokens: 200,
+  };
+  expect(queue.ledger.begin(model).kind).toBe("claimed");
+  finish(s);
+  s.remote.inspect.mockClear();
+  s.setState({ state: "human", head: s.change.head, pr: 11 });
+  expect(await reconcile(s)).toEqual({ confirmed: 1, held: 0 });
+  expect(await reconcile(s)).toEqual({ confirmed: 0, held: 0 });
+  expect(s.remote.inspect.mock.calls).toEqual([[s.identity]]);
+  expect(queue.ledger.intent(shiftId, model.jobId)?.state).toBe("held");
+  expect(queue.ledger.totals(shiftId)).toMatchObject({
+    reservedRequests: 1,
+    reservedTokens: 200,
+    unknown: 1,
+    prs: 1,
+  });
+});
+
+test("reject unrelated, altered and missing evidence before inspection", async () => {
+  const s = await uncertain("create");
+  finish(s);
+  const { db } = s.queue;
+  s.remote.inspect.mockClear();
+  for (const sql of [
+    "UPDATE publications SET changeRef=studyRef",
+    "UPDATE publications SET studyRef=changeRef",
+    "UPDATE publications SET state='prepared'",
+    "UPDATE publications SET pr=37",
+    "UPDATE ledger_attempts SET job_id='0.fork.5.pr' WHERE charge='pr'",
+    "UPDATE ledger_attempts SET generation=67 WHERE charge='pr'",
+    "UPDATE ledger_attempts SET digest='another' WHERE charge='pr'",
+    "UPDATE ledger_attempts SET charge='push' WHERE charge='pr'",
+    "UPDATE ledger_attempts SET deadline=deadline+1 WHERE charge='pr'",
+    "DELETE FROM ledger_attempts WHERE charge='push'",
+    "DELETE FROM publications",
+  ]) {
+    db.exec("SAVEPOINT fixture");
+    try {
+      db.exec(sql);
+      await expect(reconcile(s)).rejects.toThrow();
+      expect(s.remote.inspect).not.toHaveBeenCalled();
+    } finally {
+      db.exec("ROLLBACK TO fixture; RELEASE fixture");
+    }
+  }
+});
+
+test("a pending write disappearing during inspection is never counted as confirmed", async () => {
+  const s = await uncertain("push");
+  finish(s);
+  s.remote.inspect.mockImplementationOnce(async () => {
+    s.queue.db.exec("DELETE FROM ledger_attempts WHERE charge='push'");
+    return { state: "branch", head: s.change.head };
+  });
+  await expect(reconcile(s)).rejects.toThrow();
+  expect(
+    s.queue.events(s.shiftId).filter((e) => e.kind === "recovery"),
+  ).toHaveLength(0);
+});
