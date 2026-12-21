@@ -454,9 +454,9 @@ export class Engine {
       if (error instanceof ForkBaseError || work.failure === "preflight") {
         const now = this.clock.now();
         this.queue.atomic(() => {
+          // Publication events are the exact proof of whether a write was attempted.
           this.queue.append(lease, now, {
-            kind: "publication",
-            role: "publisher",
+            kind: "state",
             outcome: "failed",
             message: "Fork base verification failed, local proof retained",
           });

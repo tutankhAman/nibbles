@@ -17,6 +17,9 @@ import { DurableStateError } from "../../../packages/workflows/src/durable";
 import { migrations } from "./scope";
 import { AccountedRejection } from "../../../packages/contracts/src/rejection";
 import { Engine, type Machine, type Unit } from "./engine";
+import { sample } from "./publish/sample";
+import { publishStudy } from "./publish";
+import { Publications } from "../../../packages/storage/src/shifts/publications";
 
 const teardown = new Set<() => Promise<void>>();
 afterEach(async () => {
@@ -1147,3 +1150,60 @@ test.each([1, 2])(
     expect(backups()).toHaveLength(1);
   },
 );
+
+test("a blocked fork check before any write allows a fresh approved shift to retry", async () => {
+  let attempts = 0;
+  const never = async (): Promise<never> => {
+    throw Error("Unexpected draft write");
+  };
+  const { q, e } = withDraft(async (work, study, drain) => {
+    const { change } = await sample(work.scope.shiftId, forkBase);
+    await publishStudy(
+      work,
+      study,
+      {
+        prepare: async () => {
+          attempts++;
+          return change;
+        },
+        verify: async () => {},
+        authorize: () =>
+          checkBase(async () => ({
+            name: "main",
+            protected: true,
+            commit: { sha: attempts === 1 ? target.baseSha : forkBase },
+          })),
+        inspect: async () => ({ state: "conflict" }),
+        push: never,
+        create: never,
+        read: never,
+        revise: never,
+      },
+      drain,
+    );
+  });
+  const book = new Publications(q);
+  await e.boot();
+  const first = e.start("blocked", draftPlan).shiftId;
+  await e.idle();
+  expect(q.get(first)).toMatchObject({ reason: "preflight", accepted: 1 });
+  expect(book.entries(first)[0].state).toBe("blocked");
+  expect(q.ledger.intent(first, "0.fork.0.push")).toBeUndefined();
+  const second = e.start("approved", draftPlan).shiftId;
+  await e.idle();
+  expect(attempts).toBe(2);
+  expect(book.entries(second)[0].state).toBe("conflict");
+  expect(
+    q
+      .events(first)
+      .filter((e) => e.kind === "publication")
+      .map((e) => e.message),
+  ).toEqual(["Publication prepared", "Publication blocked"]);
+  expect(
+    q
+      .events(first)
+      .some(
+        (e) => e.kind === "state" && e.message.includes("local proof retained"),
+      ),
+  ).toBeTrue();
+});
