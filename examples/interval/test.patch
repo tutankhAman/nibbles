@@ -1,0 +1,17 @@
+diff --git a/pkgs/core/src/isWithinInterval/test.ts b/pkgs/core/src/isWithinInterval/test.ts
+index 2225f29c17a29322f49704cdce9e54fefa30fd94..796475429411032c80d3985d78acaf7dada4f678 100644
+--- a/pkgs/core/src/isWithinInterval/test.ts
++++ b/pkgs/core/src/isWithinInterval/test.ts
+@@ -121,3 +121,12 @@ describe("isWithinInterval", () => {
+     });
+   });
+ });
++
++it("Excludes a timestamp one millisecond after the interval ends", () => {
++  expect(
++    isWithinInterval(
++      1704067201001,
++      { start: 1704067200000, end: 1704067201000 },
++    ),
++  ).toBe(false);
++});
