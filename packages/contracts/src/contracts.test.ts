@@ -162,3 +162,17 @@ test("handoffs, events and operation keys are strict", () => {
       c.operationSchema.safeParse({ ...op, ...invalid }).success,
     ).toBeFalse();
 });
+
+test("source paths and evidence use stable UTF-16 order regardless of locale", () => {
+  const keys = ["\uE000", "a", "Z", "A", "Ä", "9", "𝄞"];
+  const ordered = ["9", "A", "Z", "a", "Ä", "𝄞", "\uE000"];
+  expect(keys.toSorted(c.compareCanonical)).toEqual(ordered);
+  expect(c.compareCanonical("same", "same")).toBe(0);
+  expect(
+    c.fingerprint(Object.fromEntries(keys.map((key) => [key, true]))),
+  ).toBe(
+    c.digest(
+      '{"9":true,"A":true,"Z":true,"a":true,"Ä":true,"𝄞":true,"\uE000":true}',
+    ),
+  );
+});

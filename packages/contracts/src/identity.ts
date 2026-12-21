@@ -5,6 +5,12 @@ export function digest(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
+// Identity is over UTF-16 code units. Locale collation would change existing pins.
+export function compareCanonical(left: string, right: string): number {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
 function canonical(value: unknown, ancestors: Set<object>): string {
   if (
     value === null ||
@@ -34,7 +40,7 @@ function encodeContainer(value: object, ancestors: Set<object>): string {
     (keys.length !== value.length || keys.some((key, i) => key !== String(i)))
   )
     throw new TypeError("Expected dense JSON array");
-  if (!array) keys.sort();
+  if (!array) keys.sort(compareCanonical);
   const entries = keys.map((key) => {
     const property = Object.getOwnPropertyDescriptor(value, key);
     if (!property || !("value" in property))

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { compareCanonical } from "../../../contracts/src";
 
 export type SourcePins = {
   tree: string;
@@ -58,7 +59,7 @@ async function collect(root: string) {
       else files.push(path);
     }
   }
-  return files.sort();
+  return files.sort(compareCanonical);
 }
 
 function checkPin(actual: string, expected: string) {
