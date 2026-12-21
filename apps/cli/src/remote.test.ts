@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import {
   mkdtempSync,
@@ -314,4 +314,68 @@ test("checks distinguishes an empty draft shift from an unavailable recorded gat
   expect(result.text).toContain("Code quality · unavailable");
   expect(result.text).toContain(gate.sonar.url);
   expect(result.text).not.toContain("private");
+});
+
+async function refresh(shiftId: string, json = true, stop?: AbortController) {
+  const out: string[] = [];
+  const github = mock(async () => {
+    stop?.abort();
+    throw Error("private");
+  });
+  const sonar = mock(async () => {
+    throw Error("unexpected");
+  });
+  const open = mock((_cwd: string, _signal: AbortSignal) => ({
+    github,
+    sonar,
+  }));
+  const code = await remote(
+    ["checks", shiftId, "--refresh", ...(json ? ["--json"] : [])],
+    {
+      dataRoot: root,
+      out: (line) => out.push(line),
+      progress: (line) => out.push(line),
+      signal: stop?.signal,
+    },
+    open,
+  );
+  return { open, github, sonar, code, text: out.join("\n") };
+}
+
+test("refresh runs only on the client and distinctly labels current and recorded evidence", async () => {
+  const s = await sandbox();
+  s.book.mark(s.work.lease, s.current(), 1500, { state: "draft", pr: 7 });
+  checks = recordedChecks(s.vault, s.queue, s.shiftId);
+  const json = await refresh(s.shiftId);
+  expect(json.code).toBe(0);
+  expect(json.open).toHaveBeenCalledWith(root, expect.any(AbortSignal));
+  expect(json.github).toHaveBeenCalledWith("pulls/7");
+  expect(json.sonar).not.toHaveBeenCalled();
+  expect(JSON.parse(json.text).publications[0]).toMatchObject({
+    state: "draft",
+    gate: null,
+    current: { status: "unavailable" },
+  });
+  expect(json.text).not.toContain("private");
+  const display = await refresh(s.shiftId, false);
+  expect(display.text).toContain("Recorded · draft");
+  expect(display.text).toContain("Current · unavailable");
+  expect(seen).toEqual(Array(2).fill({ op: "checks", shiftId: s.shiftId }));
+});
+
+test("refresh leaves local-only shifts offline and handles cancellation without exposing diagnostics", async () => {
+  const local = await sandbox(true);
+  checks = recordedChecks(local.vault, local.queue, local.shiftId);
+  const read = await refresh(local.shiftId);
+  expect(read.open).not.toHaveBeenCalled();
+  expect(JSON.parse(read.text)).toEqual(checks);
+  const s = await sandbox();
+  s.book.mark(s.work.lease, s.current(), 1500, { state: "draft", pr: 7 });
+  checks = recordedChecks(s.vault, s.queue, s.shiftId);
+  const cancelled = await refresh(s.shiftId, true, new AbortController());
+  expect(cancelled.code).toBe(1);
+  expect(JSON.parse(cancelled.text)).toEqual({
+    error: "Runner operation failed",
+  });
+  expect(cancelled.open.mock.calls[0][1].aborted).toBeTrue();
 });

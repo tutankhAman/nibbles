@@ -1,5 +1,12 @@
 import type { Gate } from "../../../packages/adapters/src/gate";
-import type { Checks } from "../../runner/src/publish/summary";
+import {
+  forkApi,
+  type ForkApi,
+} from "../../../packages/adapters/src/fork/transport";
+import {
+  refreshChecks,
+  type RefreshedChecks,
+} from "../../runner/src/publish/summary";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import {
   eventSchema,
@@ -27,7 +34,7 @@ export const remoteHelp = [
   "  health | status [id] | history",
   "  start --live [--module name | --plan path] [--key k]",
   "  pause|resume|end <id> [--revision n] [--key k]",
-  "  checks <id>",
+  "  checks <id> [--refresh]",
   "  events <id> [--after n] [--limit n]",
   "  export <id>   (JSONL)",
   "  Add --json for machine-readable output.",
@@ -142,7 +149,9 @@ async function parse(io: Io, argv: string[]): Promise<RequestData> {
     case "end":
       return control(io, op, args);
     case "checks":
-      requireValid(args.length === 1);
+      requireValid(
+        args.length === 1 || (args.length === 2 && args[1] === "--refresh"),
+      );
       return { op, shiftId };
     case "events": {
       const options = flags(args.slice(1), ["--after", "--limit"]);
@@ -189,7 +198,7 @@ function gateLines(label: string, gate: Gate) {
     "  SonarQube · " + gate.sonar.status + " · " + gate.sonar.url,
   ];
 }
-function publications({ shiftId, output, publications }: Checks) {
+function publications({ shiftId, output, publications }: RefreshedChecks) {
   if (!publications.length)
     return [
       shiftId +
@@ -204,6 +213,7 @@ function publications({ shiftId, output, publications }: Checks) {
     ...(row.gate
       ? gateLines("Recorded", row.gate)
       : ["Recorded · " + row.state]),
+    ...(row.current ? gateLines("Current", row.current) : []),
   ]);
 }
 
@@ -239,14 +249,38 @@ function exitCode(data: Result) {
   return "kind" in data && data.kind === "conflict" ? 1 : 0;
 }
 
-export async function remote(args: string[], io: Io): Promise<number> {
+type ReadApi = (
+  cwd: string,
+  signal: AbortSignal,
+) => Pick<ForkApi, "github" | "sonar">;
+async function observe(data: Result, io: Io, open: ReadApi) {
+  if (!data || !("publications" in data) || data.output === "local")
+    return data;
+  const limit = AbortSignal.timeout(90_000);
+  const signal = io.signal ? AbortSignal.any([limit, io.signal]) : limit;
+  try {
+    return await refreshChecks(data, open(io.dataRoot, signal), signal);
+  } catch {
+    throw new RunnerError("failed");
+  }
+}
+
+export async function remote(
+  args: string[],
+  io: Io,
+  open: ReadApi = forkApi,
+): Promise<number> {
   const argv = args.filter((arg) => arg !== "--json");
   const json = argv.length !== args.length;
   try {
     requireValid(args.length - argv.length <= 1);
     if (argv[0] === "export") return await exportEvents(io, argv);
     const request = await parse(io, argv);
-    const result = await sendRunner(io.dataRoot, request, io.signal);
+    const stored = await sendRunner(io.dataRoot, request, io.signal);
+    const result =
+      request.op === "checks" && argv[2] === "--refresh"
+        ? await observe(stored, io, open)
+        : stored;
     if (json) io.out(JSON.stringify(result));
     else lines(result).forEach((line) => io.out(line));
     return exitCode(result);
