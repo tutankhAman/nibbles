@@ -5,6 +5,7 @@ import { repository } from "../setup/selection";
 import {
   launchKey,
   launchStatus,
+  withScope,
   problem,
   type LaunchProps,
   type LaunchSettings,
@@ -110,10 +111,14 @@ export function LaunchSheet({
         ? failure(readiness?.reason)
         : null);
 
-  function change(patch: Partial<LaunchSettings>) {
+  function update(settings: LaunchSettings) {
     if (locked.current) return;
     setStartFailed(false);
-    onChange({ ...s, ...patch });
+    onChange(settings);
+  }
+
+  function change(patch: Partial<LaunchSettings>) {
+    update({ ...s, ...patch });
   }
 
   function selectPreset(preset: "trial" | "shift") {
@@ -122,8 +127,7 @@ export function LaunchSheet({
       modules.find((name) => s.regionalModules?.includes(name)) ??
       modules.find((name) => name === s.modules[0]) ??
       initialDraft.module;
-    setStartFailed(false);
-    onChange(presetFor({ ...initialDraft, preset, module }));
+    update(presetFor({ ...initialDraft, preset, module }));
   }
 
   function close() {
@@ -248,12 +252,11 @@ export function LaunchSheet({
               }
               onChange={(event) => {
                 const value = event.currentTarget.value;
-                change({
-                  modules:
-                    value === "both"
-                      ? [...modules]
-                      : modules.filter((name) => name === value),
-                });
+                const selected =
+                  value === "both"
+                    ? [...modules]
+                    : modules.filter((name) => name === value);
+                update(withScope(s, selected));
               }}
             >
               <option value="" disabled>
@@ -267,7 +270,7 @@ export function LaunchSheet({
               {!trial && <option value="both">Both functions</option>}
             </select>
           </label>
-          <p className="launch-scope">
+          <p className="launch-scope" aria-live="polite">
             {s.modules.length > 1 && <>{s.modules.join(" · ")} · </>}
             {s.timezones.length === 1
               ? s.timezones[0]

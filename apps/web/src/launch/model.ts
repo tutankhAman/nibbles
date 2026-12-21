@@ -114,3 +114,25 @@ export function launchStatus(
   if (!readiness || readiness.key !== launchKey(settings)) return "pending";
   return readiness.status;
 }
+
+export function withScope(
+  settings: LaunchSettings,
+  selected: string[],
+): LaunchSettings {
+  const { regionalModules, ...rest } = settings;
+  const next = { ...rest, modules: [...selected] };
+  if (!regionalModules && settings.timezones.length === 1) return next;
+  const eligible = regionalModules ?? settings.modules;
+  const retained = eligible.filter((module) => selected.includes(module));
+  if (retained.length === 0) {
+    return { ...next, timezones: settings.timezones.slice(0, 1) };
+  }
+  if (
+    !regionalModules &&
+    retained.length === selected.length &&
+    retained.every((module, index) => module === selected[index])
+  ) {
+    return next;
+  }
+  return { ...next, regionalModules: retained };
+}

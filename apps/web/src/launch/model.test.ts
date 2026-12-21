@@ -1,9 +1,15 @@
 import { expect, test } from "bun:test";
-import { planSchema, target } from "../../../../packages/contracts/src";
+import {
+  planSchema,
+  target,
+  workAt,
+  workCount,
+} from "../../../../packages/contracts/src";
 import { initialDraft, presetFor } from "../setup/model";
 import {
   launchKey,
   launchStatus,
+  withScope,
   type LaunchSettings,
   type LaunchReadiness,
 } from "./model";
@@ -83,4 +89,64 @@ test("invalid settings cannot pass even with a matching readiness key", () => {
     ).toBeFalse();
     expect(launchStatus(settings, passed(settings), true)).toBe("invalid");
   }
+});
+
+const regional: LaunchSettings = {
+  ...night,
+  timezones: ["America/New_York", "Asia/Kolkata", "Europe/London"],
+  regionalModules: ["differenceInDays"],
+};
+
+test("changing scope removes orphaned regional work without changing any limits", () => {
+  const next = withScope(regional, ["isWithinInterval"]);
+  expect(next).toEqual({
+    ...night,
+    modules: ["isWithinInterval"],
+    timezones: ["America/New_York"],
+  });
+  expect("regionalModules" in next).toBeFalse();
+  const plan = planSchema.parse({ version: 1, target, ...next });
+  expect(workCount(plan)).toBe(1);
+  expect(workAt(plan, 0)).toEqual({
+    module: "isWithinInterval",
+    timezone: "America/New_York",
+  });
+  expect(launchStatus(next, passed(regional))).toBe("pending");
+  expect(launchStatus(next, passed(next))).toBe("passed");
+});
+
+test("retained regional functions keep their original order and zones", () => {
+  const next = withScope(
+    { ...regional, regionalModules: [...night.modules].reverse() },
+    ["differenceInDays"],
+  );
+  expect(next.regionalModules).toEqual(["differenceInDays"]);
+  expect(next.timezones).toEqual(regional.timezones);
+  expect(
+    planSchema.safeParse({ version: 1, target, ...next }).success,
+  ).toBeTrue();
+});
+
+test("adding a function does not enroll it in the other zones automatically", () => {
+  const source = {
+    ...night,
+    modules: ["differenceInDays"],
+    timezones: regional.timezones,
+  };
+  const next = withScope(source, night.modules);
+  const plan = planSchema.parse({ version: 1, target, ...next });
+  expect(next.regionalModules).toEqual(["differenceInDays"]);
+  expect(workCount(plan)).toBe(4);
+  expect(workAt(plan, 2)).toEqual({
+    module: "differenceInDays",
+    timezone: "Asia/Kolkata",
+  });
+  expect(workAt(plan, 3)).toEqual({
+    module: "differenceInDays",
+    timezone: "Europe/London",
+  });
+  expect(withScope(trial, ["differenceInDays"])).toEqual({
+    ...trial,
+    modules: ["differenceInDays"],
+  });
 });
