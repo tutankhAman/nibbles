@@ -61,7 +61,7 @@ export function makeMutation(fields: MutationFields): Mutation {
   });
 }
 
-function addedBlock(diff: string, path: string): string | undefined {
+export function parseAppend(diff: string, path: string) {
   const lines = diff.split("\n");
   if (lines.shift() !== `diff --git a/${path} b/${path}`) return;
   if (/^index [\da-f]+\.\.[\da-f]+(?: 100644)?$/.test(lines[0])) lines.shift();
@@ -71,18 +71,29 @@ function addedBlock(diff: string, path: string): string | undefined {
   const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(
     lines.shift() ?? "",
   );
-  if (!header || header[1] !== header[3]) return;
+  if (!header) return;
   const context = Number(header[2] ?? 1);
+  const oldLine = Number(header[1]);
+  const newLine = Number(header[3]);
+  if (
+    !Number.isSafeInteger(newLine) ||
+    newLine !== oldLine + Number(context === 0)
+  )
+    return;
   if (lines.length !== Number(header[4] ?? 1) || context >= lines.length)
     return;
   if (!lines.every((line, i) => line.startsWith(i < context ? " " : "+")))
     return;
-  return (
-    lines
-      .slice(context)
-      .map((line) => line.slice(1))
-      .join("\n") + "\n"
-  );
+  return {
+    oldLine,
+    newLine,
+    context: lines.slice(0, context).map((line) => line.slice(1)),
+    block:
+      lines
+        .slice(context)
+        .map((line) => line.slice(1))
+        .join("\n") + "\n",
+  };
 }
 
 export const patchSchema = z
@@ -106,7 +117,7 @@ export const patchSchema = z
   )
   .refine((p) => p.id === digest(p.diff), "Patch ID mismatch")
   .refine((p) => {
-    const block = addedBlock(p.diff, p.path);
+    const block = parseAppend(p.diff, p.path)?.block;
     return block !== undefined && p.testId === digest(block);
   }, "Invalid unified patch or test ID");
 export type Patch = z.infer<typeof patchSchema>;
