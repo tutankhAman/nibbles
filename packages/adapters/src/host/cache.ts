@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { execute, minimalEnv } from "./execute";
 import {
   fetchTarget,
@@ -13,9 +13,8 @@ import {
 import { isBindSource, isMountPath } from "./mount";
 import * as trusted from "./sources";
 import { CacheLockError, ensureInstalled } from "./ownership";
-
-export const image =
-  "node@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be";
+import { image, validateOwner, workerLabels } from "./workers";
+export { image } from "./workers";
 const version = JSON.stringify({ targetSha, image, pins: trusted.pins });
 const targetScript =
   "npm install --ignore-scripts --prefix /tmp/pnpm --no-fund --no-audit pnpm@12.30.1; /tmp/pnpm/node_modules/.bin/pnpm install --ignore-scripts --frozen-lockfile --reporter=append-only";
@@ -124,6 +123,7 @@ async function dependencies(
         "--pull=never",
         "--name",
         name,
+        ...workerLabels(dirname(dirname(cwd)), name, options.owner),
         "--user",
         dockerUser(),
         "--env",
@@ -245,6 +245,7 @@ export async function prepareWithSources(
 ): Promise<Installation> {
   try {
     checkAbort(options);
+    if (options.owner !== undefined) validateOwner(options.owner);
     if (!isMountPath(root)) invalid();
     root = resolve(root);
     if (!options.offline) await mkdir(root, { recursive: true, mode: 0o700 });

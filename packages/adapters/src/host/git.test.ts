@@ -335,3 +335,44 @@ test("rejects non-bare, mismatched and failed verification without diagnostics",
     );
   }
 });
+
+test("each recovery owner gets a fresh checkout without touching stale or standalone work", async () => {
+  const { exec } = await fixture();
+  const owner = "b".repeat(64);
+  await expect(
+    git.withWorktree(install, async () => undefined, { exec, owner: "../bad" }),
+  ).rejects.toThrow();
+  await git.withWorktree(
+    install,
+    async (standalone) => {
+      writeFileSync(join(standalone, "tracked"), "operator");
+      await git.withWorktree(
+        install,
+        async (old) => {
+          expect(old).toStartWith(
+            join(install.root, ".quarantine-worktree-" + owner + "-"),
+          );
+          writeFileSync(join(old, "tracked"), "interrupted");
+          await git.withWorktree(
+            install,
+            async (fresh) => {
+              expect(fresh).not.toBe(old);
+              expect(await Bun.file(join(fresh, "tracked")).text()).toBe(
+                "clean",
+              );
+            },
+            { exec, owner: "d".repeat(64) },
+          );
+          expect(await Bun.file(join(old, "tracked")).text()).toBe(
+            "interrupted",
+          );
+        },
+        { exec, owner },
+      );
+      expect(await Bun.file(join(standalone, "tracked")).text()).toBe(
+        "operator",
+      );
+    },
+    { exec },
+  );
+});

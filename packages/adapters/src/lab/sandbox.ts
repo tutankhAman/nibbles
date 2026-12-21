@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { moduleName, timeZone } from "../../../contracts/src";
 import {
   type Installation,
@@ -11,6 +11,7 @@ import {
   type Result,
 } from "../host";
 import { isBindSource, isMountPath } from "../host/mount";
+import { workerLabels } from "../host/workers";
 import { worker } from "./worker";
 import { workspace, workspaceMount } from "./workspace";
 
@@ -18,6 +19,7 @@ export type Options = {
   exec?: Execute;
   signal?: AbortSignal;
   timezone?: string;
+  owner?: string;
 };
 export type Job = {
   kind: "scan" | "test" | "property";
@@ -62,7 +64,7 @@ function validate(job: Job, zone: string) {
 
 export async function runSandbox(
   install: Installation,
-  { exec = execute, signal, timezone = "UTC" }: Options,
+  { exec = execute, signal, timezone = "UTC", owner }: Options,
   job: Job,
 ): Promise<Result> {
   validate(job, timezone);
@@ -75,6 +77,7 @@ export async function runSandbox(
     "--pull=never",
     "--name",
     name,
+    ...workerLabels(dirname(install.root), name, owner),
     "--init",
     "-i",
     "--network",

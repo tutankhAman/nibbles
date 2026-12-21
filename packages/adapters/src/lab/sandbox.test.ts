@@ -1,3 +1,4 @@
+import { digest } from "../../../contracts/src";
 import { expect, test, afterEach } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
@@ -410,4 +411,22 @@ test("accepts the same named time zone with a numeric offset as the workflow", a
   const { calls, exec } = record();
   await runSandbox(mountFixture(), { exec, timezone: "Etc/GMT+5" }, job);
   expect(calls[0].argv).toContain("TZ=Etc/GMT+5");
+});
+
+test("runner-owned workers carry labels for one cache and one generation", async () => {
+  const install = mountFixture();
+  const { calls, exec } = record();
+  const owner = "e".repeat(64);
+  await expect(
+    runSandbox(install, { exec, owner: "wrong" }, job),
+  ).rejects.toThrow();
+  expect(calls).toHaveLength(0);
+  await runSandbox(install, { exec, owner }, job);
+  const { argv } = calls[0];
+  expect(argv).toContain("io.nibbles.owner=" + owner);
+  expect(argv).toContain("io.nibbles.scope=" + digest(dirname(install.root)));
+  expect(argv).toContain(
+    "io.nibbles.worker=" + argv[argv.indexOf("--name") + 1],
+  );
+  expect(calls[0].input).not.toContain(owner);
 });
