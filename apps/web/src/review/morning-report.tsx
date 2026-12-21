@@ -1,6 +1,7 @@
 import { ArrowRight, Download, History, MoveRight } from "lucide-react";
 import { count, label, RecordedChecks, ShiftMeta } from "./context";
 import type { MorningReportProps } from "./types";
+import { Usage } from "./usage";
 
 function percentage(value: number | null) {
   return value === null
@@ -32,7 +33,7 @@ const reviewLabels = {
 
 export function MorningReport(props: MorningReportProps) {
   const { report, sample, onFindings, onProof, onHistory, onExport } = props;
-  const { plan, summary, runtime, totals, pricing, checks } = report;
+  const { plan, summary, runtime, checks } = report;
 
   const metrics = [
     { key: "tested", label: "Mutations tested", value: summary.total },
@@ -367,48 +368,7 @@ export function MorningReport(props: MorningReportProps) {
             )}
           </section>
 
-          <section className="ev-panel ev-usage">
-            <h2>Usage</h2>
-            <dl className="ev-detail-list">
-              <div>
-                <dt>Requests</dt>
-                <dd>
-                  {count(totals.requests)} / {count(plan.requestLimit)}
-                </dd>
-              </div>
-              <div>
-                <dt>Tokens</dt>
-                <dd>
-                  {count(totals.tokens)} / {count(plan.tokenLimit)}
-                </dd>
-              </div>
-              <div>
-                <dt>Unknown usage</dt>
-                <dd>{count(totals.unknown)}</dd>
-              </div>
-              <div>
-                <dt>Priced estimate</dt>
-                <dd>
-                  {pricing.pricedRequests > 0
-                    ? (totals.estimatedUsdMicros / 1_000_000).toLocaleString(
-                        "en-US",
-                        {
-                          style: "currency",
-                          currency: "USD",
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 6,
-                        },
-                      )
-                    : "—"}
-                </dd>
-              </div>
-            </dl>
-            <p className="ev-subtle">
-              {count(pricing.pricedRequests)} priced ·{" "}
-              {count(pricing.unpricedRequests)} unpriced ·{" "}
-              {count(pricing.coveredRequests)} covered
-            </p>
-          </section>
+          <Usage report={report} />
         </div>
       </div>
     </section>

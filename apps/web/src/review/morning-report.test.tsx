@@ -89,3 +89,52 @@ test("export stays opt-in outside the sample", () => {
   );
   expect(html).not.toMatch(/Export report|View history/);
 });
+
+test("the report separates covered amounts, incomplete pricing and held budgets", () => {
+  const text = render(draft)
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+  expect(text).toContain("Total cost unknown");
+  expect(text).toContain("Covered amount $0.031185");
+  expect(text).toContain("Priced estimate $0.031185");
+  expect(text).toContain("Meta");
+  expect(text).toContain("Tirion");
+  expect(text).toContain("1 / 1");
+  expect(text).not.toContain("Reconcile");
+
+  const held = structuredClone(recovery);
+  Object.assign(held.totals, {
+    unknown: 1,
+    reservedTokens: 8192,
+    reservedRequests: 1,
+  });
+  const usage = render(held)
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+  expect(usage).toContain("Reserved requests 1");
+  expect(usage).toContain("Reserved tokens 8,192");
+  expect(usage).toContain("Reconcile");
+  expect(usage).not.toContain("Reserved PRs");
+});
+
+test("a missing price differs from an explicit zero", () => {
+  const report = structuredClone(recovery);
+  report.totals.estimatedUsdMicros = report.totals.coveredUsdMicros = 0;
+  report.pricing = {
+    pricedRequests: 0,
+    coveredRequests: 0,
+    unpricedRequests: report.totals.requests,
+  };
+  expect(render(report)).not.toContain("$0.00");
+  report.pricing = {
+    pricedRequests: report.totals.requests,
+    coveredRequests: 0,
+    unpricedRequests: 0,
+  };
+  const text = render(report)
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+  expect(text).toContain("Priced estimate $0.00");
+  expect(text).toContain("Covered amount —");
+  expect(text).not.toContain("Total cost unknown");
+});
