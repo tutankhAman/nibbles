@@ -32,9 +32,10 @@ import { runScope } from "./scope";
 import type { Work } from "./work";
 
 export type Session = (work: Work, drain: AbortSignal) => Promise<Study | null>;
+type Pin = (binding: string) => void;
 export type Runtime = {
-  reap: (owner: string, legacy?: boolean) => Promise<number>;
-  prepare: (owner: string, signal: AbortSignal) => Promise<Session>;
+  reap: (owner: string, legacy?: boolean, pin?: Pin) => Promise<number>;
+  prepare: (owner: string, signal: AbortSignal, pin?: Pin) => Promise<Session>;
   save: (study: Study) => Promise<void>;
 };
 
@@ -83,7 +84,7 @@ export function driver(
     return path;
   }
 
-  async function bind(owner: string, signal?: AbortSignal) {
+  async function bind(owner: string, pin?: Pin, signal?: AbortSignal) {
     validateOwner(owner);
     signal?.throwIfAborted();
     const cache = directory("cache");
@@ -93,23 +94,27 @@ export function driver(
       const parent = directory("worker-daemons");
       const marker = join(parent, owner);
       const expected = fingerprint({ owner, cache, daemon: daemon.id });
-      if (!lstatSync(marker, { throwIfNoEntry: false })) {
+      const existing = lstatSync(marker, { throwIfNoEntry: false });
+      if (existing) {
+        privateDirectory(marker);
+        check(
+          readPrivate(join(marker, "identity"), 64) === expected,
+          "Original Docker daemon required",
+        );
+      }
+      pin?.(expected);
+      if (!existing) {
         // Publish both together so a lost identity cannot trigger first-use adoption.
         const stage = mkdtempSync(join(parent, ".binding-"));
         persist(join(stage, "identity"), expected);
         publish(stage, marker);
       }
-      privateDirectory(marker);
-      check(
-        readPrivate(join(marker, "identity"), 64) === expected,
-        "Original Docker daemon required",
-      );
     });
     return { cache, daemon };
   }
   return {
-    async reap(owner, legacy = false) {
-      const { cache, daemon } = await bind(owner);
+    async reap(owner, legacy = false, pin) {
+      const { cache, daemon } = await bind(owner, pin);
       const count = await deps.cleanupOwned(cache, owner, {
         legacy,
         exec: daemon.exec,
@@ -117,8 +122,8 @@ export function driver(
       await daemon.verify();
       return count;
     },
-    async prepare(owner, signal) {
-      const { cache, daemon } = await bind(owner, signal);
+    async prepare(owner, signal, pin) {
+      const { cache, daemon } = await bind(owner, pin, signal);
       const install = await deps.prepare(cache, toolchain, {
         owner,
         signal,

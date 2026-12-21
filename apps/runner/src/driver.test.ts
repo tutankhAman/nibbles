@@ -25,6 +25,7 @@ import type { Ports } from "../../../packages/workflows/src/investigate";
 import { Work } from "./work";
 import { migrations } from "./scope";
 import { driver } from "./driver";
+import { Engine } from "./engine";
 
 const owner = digest("controller");
 const key = "test-provider-key";
@@ -361,4 +362,38 @@ test("copying the binding to a different owner or data root cannot transfer auth
     driver(moved, "toolchain", key, deps).reap(owner),
   ).rejects.toThrow();
   expect(deps.cleanupOwned).toHaveBeenCalledTimes(1);
+});
+
+test("losing the entire worker directory cannot transfer cleanup to a different daemon", async () => {
+  const { deps, runtime, server, reopen } = fixture();
+  const runnerVault = openVault(join(root, "real-controller"), migrations);
+  const engine = new Engine(runnerVault, runtime);
+  const moved = new Engine(runnerVault, reopen());
+  const original = new Engine(runnerVault, reopen());
+  try {
+    deps.prepare.mockRejectedValueOnce(Error("cannot provision"));
+    deps.cleanupOwned.mockRejectedValueOnce(Error("daemon offline"));
+    await engine.boot();
+    const { shiftId } = engine.start("pinned", trialPlan("isWithinInterval"));
+    await engine.idle();
+    expect(engine.ready).toBeFalse();
+    await engine.close();
+    rmSync(join(home, "worker-daemons"), { recursive: true });
+    server.id = second;
+    await expect(moved.boot()).rejects.toThrow();
+    expect(deps.cleanupOwned).toHaveBeenCalledTimes(1);
+    await moved.close();
+    server.id = first;
+    await original.boot();
+    expect(original.ready).toBeTrue();
+    expect(deps.cleanupOwned).toHaveBeenCalledTimes(2);
+    expect(original.queue.status(shiftId)?.latest?.message).toBe(
+      "Cleanup verified after restart",
+    );
+  } finally {
+    await engine.close();
+    await moved.close();
+    await original.close();
+    runnerVault.close();
+  }
 });

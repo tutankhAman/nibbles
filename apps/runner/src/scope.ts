@@ -29,6 +29,7 @@ export const migrations = [
   `INSERT OR IGNORE INTO worker_origins(shiftId,origin) SELECT shiftId,'legacy' FROM shifts
     WHERE ended IS NULL OR shiftId IN (SELECT shiftId FROM shift_cleanup);`,
   "CREATE TABLE pending_backups(shiftId TEXT PRIMARY KEY REFERENCES shifts) STRICT;",
+  "ALTER TABLE worker_origins ADD COLUMN daemon TEXT CHECK(daemon IS NULL OR length(daemon)=64);",
 ] as const;
 export async function runScope(
   work: Work,

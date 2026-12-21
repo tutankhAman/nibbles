@@ -229,8 +229,22 @@ export class Engine {
     this.abort?.abort();
     await this.idle();
   }
+  private daemonBinding({ shiftId }: Snapshot) {
+    return (binding: string) => {
+      const result = this.vault.db
+        .query(
+          "UPDATE worker_origins SET daemon=? WHERE shiftId=? AND (daemon IS NULL OR daemon=?)",
+        )
+        .run(binding, shiftId, binding);
+      if (result.changes !== 1) throw Error("Original Docker daemon required");
+    };
+  }
   private async reap(s: Snapshot, legacy = false) {
-    const count = await this.runtime.reap(owner(s), legacy);
+    const count = await this.runtime.reap(
+      owner(s),
+      legacy,
+      this.daemonBinding(s),
+    );
     if (count)
       this.queue.atomic(() =>
         this.queue.append(s, this.clock.now(), {
@@ -277,7 +291,11 @@ export class Engine {
   private async setup(s: Snapshot) {
     this.abort = new AbortController();
     try {
-      this.execute = await this.runtime.prepare(owner(s), this.abort.signal);
+      this.execute = await this.runtime.prepare(
+        owner(s),
+        this.abort.signal,
+        this.daemonBinding(s),
+      );
       if (
         this.ready &&
         this.expire(this.queue.get(s.shiftId)).desired === "run"
