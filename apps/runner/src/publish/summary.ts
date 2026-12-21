@@ -5,7 +5,12 @@ import {
   identitySchema,
   publication,
 } from "../../../../packages/adapters/src/fork/identity";
-import { gateSchema } from "../../../../packages/adapters/src/gate";
+import type { ForkApi } from "../../../../packages/adapters/src/fork/transport";
+import {
+  gateSchema,
+  readGate,
+  type Gate,
+} from "../../../../packages/adapters/src/gate";
 import {
   fork,
   path,
@@ -221,4 +226,34 @@ export function recordedChecks(
   } catch {
     throw Error("Invalid publication records");
   }
+}
+
+export type RefreshedChecks = Omit<Checks, "publications"> & {
+  publications: (Item & { current?: Gate })[];
+};
+export async function refreshChecks(
+  recorded: Checks,
+  api: Pick<ForkApi, "github" | "sonar">,
+  signal?: AbortSignal,
+): Promise<RefreshedChecks> {
+  signal?.throwIfAborted();
+  const parsed = checksSchema.safeParse(recorded);
+  if (!parsed.success) throw Error("Invalid publication records");
+  const report: RefreshedChecks = parsed.data;
+  // Each gate already fans out to individual workflows. Process drafts serially.
+  for (const [i, row] of report.publications.entries()) {
+    if (
+      !row.pr ||
+      report.publications[i + 1]?.slot === row.slot ||
+      (!row.gate && row.state !== "draft")
+    )
+      continue;
+    const { pr, branch, marker, head, path } = row;
+    row.current = await readGate(
+      { pr, branch, marker, head, paths: [path] },
+      api,
+    );
+    signal?.throwIfAborted();
+  }
+  return report;
 }

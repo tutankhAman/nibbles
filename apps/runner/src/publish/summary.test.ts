@@ -5,7 +5,7 @@ import { records } from "../../../../packages/adapters/src/gate/records";
 import { analysis } from "../../../../packages/adapters/src/gate/analysis";
 import { expected } from "../../../../packages/adapters/src/gate/example";
 import { sandbox } from "./sandbox";
-import { checksSchema, recordedChecks } from "./summary";
+import { checksSchema, recordedChecks, refreshChecks } from "./summary";
 
 type Scene = Awaited<ReturnType<typeof sandbox>>;
 const read = (s: Scene) => recordedChecks(s.vault, s.queue, s.shiftId);
@@ -187,4 +187,106 @@ test("preserve failed attempts and bind a gate-less repair to its original shift
   expect(
     checksSchema.safeParse({ ...data, shiftId: crypto.randomUUID() }).success,
   ).toBeFalse();
+});
+
+function remote(s: Scene, head = s.current().head) {
+  const gh = records(),
+    cloud = analysis();
+  function bind(value: unknown) {
+    return JSON.parse(
+      JSON.stringify(value)
+        .replaceAll(expected.head, head)
+        .replaceAll(expected.branch, s.identity.branch)
+        .replaceAll(expected.marker, s.identity.marker)
+        .replaceAll(expected.paths[0], s.change.path),
+    );
+  }
+  return {
+    gh,
+    cloud,
+    github: async (path: string) =>
+      bind(await gh.github(path.replace(head, expected.head))),
+    sonar: async (path: string) => bind(await cloud.sonar(path)),
+  };
+}
+
+test("refresh a previously missing gate without modifying the stored report or journal", async () => {
+  const { s, gate } = await fixture("missing");
+  const original = read(s);
+  const api = remote(s);
+  const result = await refreshChecks(original, api);
+  expect(result.publications[0].current).toMatchObject({
+    head: s.change.head,
+    status: "ready",
+  });
+  expect(result.publications[0].gate).toEqual(gate);
+  expect(original).toEqual(read(s));
+  expect(api.gh.requests.filter((path) => path === "pulls/1")).toHaveLength(2);
+  expect(JSON.stringify(result)).not.toContain("private");
+});
+
+test("refresh only the current repair head, refusing a previously passing revision", async () => {
+  const { s } = await fixture("failed");
+  repair(s);
+  const original = read(s);
+  const stale = await refreshChecks(original, remote(s, s.change.head));
+  expect(stale.publications[0].current).toBeUndefined();
+  expect(stale.publications[1].current?.status).toBe("stale");
+  const api = remote(s);
+  const updated = await refreshChecks(original, api);
+  expect(updated.publications[1].current?.status).toBe("ready");
+  expect(api.gh.requests.filter((path) => path === "pulls/1")).toHaveLength(2);
+  expect(read(s)).toEqual(original);
+});
+
+test.each([
+  "closed",
+  "merged",
+  "human",
+  "blocked",
+  "uncertain",
+  "conflict",
+] as const)("never refresh %s or local-only publications", async (state) => {
+  const local = await sandbox(true);
+  const s = await sandbox();
+  const api = remote(s);
+  expect(await refreshChecks(read(local), api)).toEqual(read(local));
+  expect(await refreshChecks(read(s), api)).toEqual(read(s));
+  s.book.mark(s.work.lease, s.current(), 1500, { state, pr: 1 });
+  expect(await refreshChecks(read(s), api)).toEqual(read(s));
+  expect(api.gh.requests).toEqual([]);
+  expect(api.cloud.requests).toEqual([]);
+});
+
+test("cancelled and tampered requests stop before any API read", async () => {
+  const { s } = await fixture();
+  const api = remote(s);
+  const snapshot = read(s);
+  await expect(
+    refreshChecks(snapshot, api, AbortSignal.abort()),
+  ).rejects.toThrow();
+  snapshot.publications[0].changeRef = fingerprint("unbound");
+  await expect(refreshChecks(snapshot, api)).rejects.toThrow();
+  expect(api.gh.requests).toEqual([]);
+});
+
+test("a lost remote read is reported separately while user cancellation aborts the operation", async () => {
+  const { s } = await fixture();
+  const api = remote(s);
+  const stop = new AbortController();
+  const interrupted = {
+    ...api,
+    github: async () => {
+      stop.abort(Error("cancelled"));
+      throw Error("private");
+    },
+  };
+  const snapshot = read(s);
+  await expect(
+    refreshChecks(snapshot, interrupted, stop.signal),
+  ).rejects.toThrow("cancelled");
+  const result = await refreshChecks(snapshot, interrupted);
+  expect(result.publications[0].current?.status).toBe("unavailable");
+  expect(result.publications[0].gate?.status).toBe("ready");
+  expect(JSON.stringify(result)).not.toContain("private");
 });
