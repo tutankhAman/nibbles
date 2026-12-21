@@ -11,7 +11,10 @@ type WatchOptions = {
   retryMs?: number;
 };
 
-async function refreshOnce(options: WatchOptions): Promise<number | undefined> {
+async function refreshOnce(
+  options: WatchOptions,
+  minimumCursor = 0,
+): Promise<number | undefined> {
   if (options.signal.aborted) return undefined;
   let cursor: number | undefined;
   try {
@@ -20,6 +23,7 @@ async function refreshOnce(options: WatchOptions): Promise<number | undefined> {
     cursor = undefined;
   }
   if (!options.signal.aborted) {
+    if (cursor !== undefined && cursor < minimumCursor) cursor = undefined;
     options.connection(cursor === undefined ? "stale" : "connected");
   }
   return cursor;
@@ -117,10 +121,13 @@ export async function watchShift(options: WatchOptions): Promise<void> {
   const { signal } = options;
   let after = options.after;
   while (!signal.aborted) {
-    const { reason } = await followOnce(options, after);
+    const { reason, cursor: terminalCursor } = await followOnce(options, after);
     if (signal.aborted || reason === "expired" || reason === "aborted") return;
     if (reason === "done") {
-      await refreshOnce(options);
+      while (!signal.aborted) {
+        if ((await refreshOnce(options, terminalCursor)) !== undefined) return;
+        await waitForRetry(signal, options.retryMs ?? 1000);
+      }
       return;
     }
     const cursor = await recover(options);

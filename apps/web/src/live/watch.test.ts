@@ -72,9 +72,75 @@ test("pre-aborted signal skips follow and refresh", async () => {
   expect(watcher.refreshes()).toBe(0);
 }, 2500);
 
+test("done retries a stale pending refresh until the terminal cursor is visible", async () => {
+  const beforeFresh: string[] = [];
+  const { run, states, follows, refreshes } = setup({
+    follow: async () => ({ reason: "done", cursor: 52 }),
+    refresh: async () => {
+      await Promise.resolve();
+      beforeFresh.push(...states);
+      return refreshes() === 1 ? 51 : 52;
+    },
+    retryMs: 1,
+  });
+
+  await run();
+  expect(beforeFresh).not.toContain("connected");
+  expect(refreshes()).toBe(2);
+  expect(follows()).toBe(1);
+  expect(states.at(-1)).toBe("connected");
+});
+
+test("done retries undefined and rejected refreshes until a newer cursor", async () => {
+  const { run, states, follows, refreshes } = setup({
+    follow: async () => ({ reason: "done", cursor: 52 }),
+    refresh: async () => {
+      if (refreshes() === 1) return undefined;
+      if (refreshes() === 2) throw new Error("temporary failure");
+      return 53;
+    },
+    retryMs: 1,
+  });
+
+  await run();
+  expect(refreshes()).toBe(3);
+  expect(follows()).toBe(1);
+  expect(states.at(-1)).toBe("connected");
+});
+
+test("abort interrupts the wait after a stale terminal refresh", async () => {
+  const { run, controller, states, follows, refreshes } = setup({
+    follow: async () => ({ reason: "done", cursor: 52 }),
+    refresh: async () => {
+      if (!controller.signal.aborted) setTimeout(() => controller.abort(), 0);
+      return 51;
+    },
+    retryMs: 60_000,
+  });
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("abort did not interrupt retry")),
+      1000,
+    );
+  });
+  try {
+    await Promise.race([run(), deadline]);
+    expect(controller.signal.aborted).toBe(true);
+    expect(refreshes()).toBe(1);
+    expect(follows()).toBe(1);
+    expect(states).not.toContain("connected");
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+});
+
 test("done performs exactly one final refresh", async () => {
   const watcher = setup({
     follow: async () => ({ reason: "done", cursor: 7 }),
+    refresh: async () => 7,
   });
   await watcher.run();
   expect(watcher.follows()).toBe(1);
