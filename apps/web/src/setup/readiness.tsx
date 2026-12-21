@@ -1,4 +1,12 @@
-import { Check, Circle, CircleAlert, LoaderCircle } from "lucide-react";
+import {
+  ArrowRight,
+  Check,
+  Circle,
+  CircleAlert,
+  LoaderCircle,
+  Pencil,
+  ShieldCheck,
+} from "lucide-react";
 import type { SetupProps, StepProps } from "./index";
 import {
   canLaunch,
@@ -102,16 +110,15 @@ function CheckRow({ state, id }: { state: SetupProps; id: CheckId }) {
 export function CheckList({ state }: Pick<StepProps, "state">) {
   return (
     <>
-      <p className="setup-note">
-        The runner checks Omega configuration without sending a model prompt.
-        Tirion checks sign-in and the build model. The full Vitest baseline runs
-        in Docker in UTC.
-      </p>
       <ul className="setup-check-list">
         {checkIds.map((id) => (
           <CheckRow key={id} id={id} state={state} />
         ))}
       </ul>
+      <p className="setup-note">
+        These checks use no model requests. The full Vitest suite runs in Docker
+        in UTC.
+      </p>
     </>
   );
 }
@@ -122,25 +129,25 @@ export function Checks({ state, advance }: StepProps) {
   const remaining = needed.filter((id) => checkStatus(state, id) !== "passed");
   return (
     <section className="setup-checks" aria-label="Setup checks">
-      <CheckList state={state} />
       <div className="setup-progress" aria-live="polite">
         <p>
           {needed.length - remaining.length} of {needed.length} required checks
           passed
         </p>
-        {!ready && (
-          <p>
-            Still required · {remaining.map((id) => checkNames[id]).join(", ")}
-          </p>
-        )}
+        <progress
+          aria-label="Required checks"
+          value={needed.length - remaining.length}
+          max={needed.length}
+        />
       </div>
+      <CheckList state={state} />
       <button
         type="button"
         className="setup-primary"
         disabled={!ready || !state.connected}
         onClick={() => advance(state.draft)}
       >
-        Continue
+        Continue <ArrowRight aria-hidden="true" size={17} />
       </button>
     </section>
   );
@@ -183,16 +190,19 @@ export function Review({
                 aria-label={`Edit ${label.toLowerCase()}`}
                 onClick={() => edit(target)}
               >
-                Edit
+                <Pencil aria-hidden="true" size={14} /> Edit
               </button>
             </dd>
           </div>
         ))}
       </dl>
-      <p className="setup-note">
-        Keep this machine awake. Work ends when the scope or a limit is reached.
-        No remote writes or pull requests.
-      </p>
+      <div className="setup-assurance">
+        <ShieldCheck aria-hidden="true" size={19} />
+        <p>
+          Keep this machine awake. The run stops when the scope or a limit is
+          reached. No remote writes or pull requests.
+        </p>
+      </div>
       <div className="setup-actions">
         <button
           type="button"
