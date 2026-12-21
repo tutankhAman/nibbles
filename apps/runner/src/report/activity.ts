@@ -11,6 +11,7 @@ type Activity = {
   runtime: Runtime;
   pricing: Pricing;
   scopes: Map<number, TimelineEvent>;
+  publications: Map<string, TimelineEvent>;
 };
 
 const MAX_OBSERVATION_MS = 30_000;
@@ -166,6 +167,7 @@ export function inspectActivity({
   const clock = trackTime(created, upper);
   const costs = newCosts();
   const scopes = new Map<number, TimelineEvent>();
+  const publications = new Map<string, TimelineEvent>();
   let previous = created;
   let last: TimelineEvent | undefined;
   for (const raw of events) {
@@ -192,6 +194,11 @@ export function inspectActivity({
       );
       scopes.set(event.slot, event);
     }
+    if (
+      event.kind === "publication" &&
+      event.jobId.startsWith(event.slot + ".draft.")
+    )
+      publications.set(event.jobId, event);
     recordCosts(costs, event);
     clock.observe(event, at, previous);
     previous = at;
@@ -205,5 +212,6 @@ export function inspectActivity({
     runtime: clock.finish(),
     pricing: inspectPricing(costs, totals),
     scopes,
+    publications,
   };
 }

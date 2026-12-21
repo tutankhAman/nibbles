@@ -1,0 +1,251 @@
+import { expect, test } from "bun:test";
+import { gateSchema } from "../../../../packages/adapters/src/gate";
+import { fingerprint } from "../../../../packages/contracts/src";
+import { recording } from "./recordings";
+import { projectReport } from "./index";
+import type { ProjectInput } from "./schema";
+
+const first = { offset: 0, limit: 1 };
+const invalid = "Invalid report data";
+
+test("a settled study links the report, a page and one canonical proof", () => {
+  const { input, status, study, file, result } = recording();
+  const reads: string[] = [];
+  const project = projectReport({
+    ...input,
+    read(ref) {
+      reads.push(ref);
+      return input.read(ref);
+    },
+  });
+  const envelope = {
+    version: 1,
+    shiftId: status.shiftId,
+    revision: status.revision,
+    cursor: 52,
+  };
+  expect(project.report).toMatchObject({
+    ...envelope,
+    accepted: 1,
+    planned: 1,
+    blocked: 0,
+    remaining: 0,
+    summary: {
+      total: 20,
+      killed: 19,
+      survived: 1,
+      before: 95,
+      after: 100,
+      detected: 1,
+      testsAdded: 1,
+      needsReview: 0,
+    },
+  });
+  const page = project.findings(first);
+  expect(page).toMatchObject({ ...envelope, offset: 0, total: 20 });
+  expect(page.items).toEqual(project.report.highlights);
+  expect(page.items[0]).toMatchObject({
+    slot: 0,
+    review: "local",
+    mutationId: study.finding!.mutation.id,
+  });
+  expect(reads).toEqual([result.ref]);
+  expect(JSON.stringify(project.report)).not.toContain("diff --git");
+  const proof = project.proof(0, page.items[0].mutationId);
+  expect(proof).toMatchObject({
+    ...envelope,
+    studyRef: result.ref,
+    finding: study.finding,
+    holdout: study.holdout,
+    property: study.property,
+  });
+  expect(proof).not.toHaveProperty("proposal");
+  expect(proof.finding!.patch.diff).toBe(file("test.patch"));
+  const killed = project.findings({ ...first, outcome: "Killed" }).items[0];
+  expect(project.proof(0, killed.mutationId)).toMatchObject({
+    finding: null,
+    property: null,
+    holdout: null,
+    observations: [{ slot: 0, timezone: "UTC", outcome: "Killed" }],
+  });
+  expect(reads).toEqual([result.ref, result.ref, result.ref]);
+  expect(() => project.proof(1, page.items[0].mutationId)).toThrow(invalid);
+  expect(() => project.proof(0, "0".repeat(64))).toThrow(invalid);
+  expect(() => project.findings({ ...first, limit: 101 })).toThrow();
+  expect(reads).toHaveLength(3);
+  study.reportDigest = "0".repeat(64);
+  expect(() => project.proof(0, page.items[0].mutationId)).toThrow(invalid);
+});
+
+test("blocked settlements remain explicit and uncommitted studies cannot be read", () => {
+  const { input, result, status, events } = recording();
+  const blocked = events.map((e) => {
+    if (e.kind !== "scope") return e;
+    const { resultRef, ...rest } = e;
+    return {
+      ...rest,
+      outcome: "inconclusive" as const,
+      message: "Study blocked (signals)",
+    };
+  });
+  const report = projectReport({
+    ...input,
+    status: { ...status, accepted: 0, blocked: 1, state: "partial" },
+    events: blocked,
+    results: [{ ...result, reason: "signals", ref: null }],
+    read() {
+      throw Error("unexpected read");
+    },
+  }).report;
+  expect(report).toMatchObject({
+    accepted: 0,
+    blocked: 1,
+    remaining: 0,
+    blockers: [
+      {
+        slot: 0,
+        reason: "signals",
+        module: "isWithinInterval",
+        timezone: "UTC",
+      },
+    ],
+    summary: { eligible: 0, before: null, after: null },
+  });
+});
+
+test("inconsistent or foreign data never yields a successful report", () => {
+  const { input, status, result, events, study } = recording();
+  for (const changes of [
+    { status: { ...status, digest: "0".repeat(64) } },
+    { status: { ...status, slot: 1 } },
+    { status: { ...status, accepted: 0, blocked: 1 } },
+    {
+      status: { ...status, schedule: { ref: result.ref, order: ["getDate"] } },
+    },
+    { results: [] },
+    { results: [{ ...result, at: result.at + 1 }] },
+    { results: [{ ...result, ref: "0".repeat(64) }] },
+    {
+      events: events.map((e) =>
+        e.kind === "scope" ? { ...e, timezone: "Europe/London" } : e,
+      ),
+    },
+    { read: () => ({ ...study, shiftId: crypto.randomUUID() }) },
+    {
+      read: () => {
+        throw Error("private diagnostics");
+      },
+    },
+  ] satisfies Partial<ProjectInput>[]) {
+    expect(() => projectReport({ ...input, ...changes })).toThrow(invalid);
+  }
+});
+
+test("the immutable draft result stays unavailable when a later read fails", () => {
+  const { input, checks, file } = recording("draft");
+  const current = gateSchema.parse(JSON.parse(file("observed.json")));
+  const row = checks.publications[0];
+  const { report } = projectReport(input);
+  expect(current.status).toBe("failed");
+  expect(report.checks.publications[0].gate?.status).toBe("unavailable");
+  expect(report.highlights[0].review).toBe("attention");
+  expect(report.summary.needsReview).toBe(1);
+  const live = { ...checks, publications: [{ ...row, current }] };
+  expect(() => projectReport({ ...input, checks: live })).toThrow(invalid);
+  const { evidenceDigest, ...projection } = row;
+  const changed = { ...projection, studyRef: "0".repeat(64) };
+  const bad = {
+    ...changed,
+    evidenceDigest: fingerprint({ shiftId: checks.shiftId, ...changed }),
+  };
+  expect(() =>
+    projectReport({ ...input, checks: { ...checks, publications: [bad] } }),
+  ).toThrow(invalid);
+  const swapped = {
+    ...projection,
+    gate: current,
+    gateRef: fingerprint(current),
+    state: current.status,
+  };
+  const forged = {
+    ...swapped,
+    evidenceDigest: fingerprint({ shiftId: checks.shiftId, ...swapped }),
+  };
+  expect(() =>
+    projectReport({ ...input, checks: { ...checks, publications: [forged] } }),
+  ).toThrow(invalid);
+  expect(() =>
+    projectReport({ ...input, checks: { ...checks, publications: [] } }),
+  ).toThrow(invalid);
+});
+
+test("a draft recorded before settlement contributes no tested mutations", () => {
+  const { events, status, input } = recording("draft");
+  const clip = events.filter((event) => event.seq <= 60);
+  const latest = clip.at(-1)!;
+  const now = Date.parse(latest.at);
+  const { report, proof } = projectReport({
+    ...input,
+    events: clip,
+    results: [],
+    status: {
+      ...status,
+      accepted: 0,
+      state: "running",
+      ended: null,
+      reason: null,
+      latest,
+      updated: now,
+      heartbeat: now,
+    },
+    read() {
+      throw Error("No committed studies");
+    },
+  });
+  expect(report).toMatchObject({
+    cursor: 60,
+    remaining: 1,
+    summary: { total: 0, before: null, after: null },
+    highlights: [],
+  });
+  expect(report.checks.publications).toHaveLength(1);
+  expect(() => proof(0, report.checks.publications[0].mutationIds[0])).toThrow(
+    invalid,
+  );
+});
+
+test("draft readiness requires a recorded result for the exact head", () => {
+  const { events, status, input, checks, file } = recording("draft");
+  const { evidenceDigest, ...row } = checks.publications[0];
+  const observed = gateSchema.parse(JSON.parse(file("observed.json")));
+  for (const state of ["ready", "pending", "failed", "stale"] as const) {
+    const gate = gateSchema.parse({
+      ...observed,
+      status: state,
+      checks: observed.checks.map((check, index) =>
+        index === 0 ? { ...check, status: state } : check,
+      ),
+    });
+    const gateRef = fingerprint(gate);
+    const change = { ...row, gateRef, gate, state };
+    const replacement = {
+      ...change,
+      evidenceDigest: fingerprint({ shiftId: status.shiftId, ...change }),
+    };
+    const { report } = projectReport({
+      ...input,
+      events: events.map((event) =>
+        event.resultRef === row.gateRef
+          ? { ...event, resultRef: gateRef, message: "Publication " + state }
+          : event,
+      ),
+      checks: { ...checks, publications: [replacement] },
+    });
+    expect(report.highlights[0].review).toBe(
+      state === "ready" || state === "pending" ? state : "attention",
+    );
+    expect(report.summary.needsReview).toBe(
+      state === "ready" || state === "pending" ? 0 : 1,
+    );
+  }
+});

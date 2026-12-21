@@ -10,3 +10,4 @@ export {
   type Proof,
   type ProjectInput,
 } from "./schema";
+export { projectReport } from "./project";
