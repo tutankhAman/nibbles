@@ -14,7 +14,7 @@ bun run nibbles prepare
 bun run nibbles replay examples/interval/study.json
 ```
 
-Preparation fetches the pinned Git revision, checks its allowlisted sources and lockfiles, pulls the pinned Node image and installs frozen dependencies with lifecycle scripts disabled. It needs network access and several GB of free disk space. Prepare on each host. Keep `study.json` byte-for-byte identical and remove group or world write access if needed. Re-run preparation if Docker evicts the image.
+Preparation checks the pinned source and the [reviewed workflow update](deploy/publishing.md#which-revision-a-shift-uses) on the fork. It verifies allowlisted sources and lockfiles, pulls the pinned Node image and installs frozen dependencies with lifecycle scripts disabled. It needs network access and several GB of free disk space. Prepare on each host. Keep `study.json` byte-for-byte identical and remove group or world write access if needed. Re-run preparation if Docker evicts the image.
 
 Replay is offline. A fresh Stryker scan must reproduce the original mutation identities and outcomes. Nibbles regenerates the test and reruns the [six checks](examples/interval/README.md). Expect one intentional assertion failure on the changed copy and a final passing regression check. This example is a short trial, separate from the qualifying unattended run.
 
@@ -30,7 +30,7 @@ bun run nibbles trial --live --module isLeapYear --json
 Each invocation takes one module in UTC and has a five-minute deadline. The default is `isWithinInterval`. The second command demonstrates a module where the existing tests caught every mutation in our trial. Use `--json` for a single result on stdout. Progress goes to stderr. A rejected or inconclusive proposal returns a nonzero exit code.
 
 1. The verifier runs the original core tests first. A broken baseline stops the trial.
-2. Omega's planner reads [fork SonarQube signals](https://sonarcloud.io/dashboard?id=tutankhAman_date-fns) only for the pinned revision. Missing metrics stay unknown. The investigator ranks Stryker survivors. Together they can make two Muse Ember 1.1 requests.
+2. Omega's planner reads [fork SonarQube signals](https://sonarcloud.io/dashboard?id=tutankhAman_date-fns) from a stable analysis of the plan's fork revision. Missing metrics stay unknown. The investigator ranks Stryker survivors. Together they can make two Muse Ember 1.1 requests.
 3. If a survivor exists, the engineer sends its source, tests and intended change to Tirion for one structured proposal. Tirion has no tools in this step. Nibbles renders and inspects the test-only diff in a disposable Git worktree.
 4. The verifier repeats the original-code check, tests the exact mutation and runs the full core suite, plus TypeScript and lint on the proposed test. Test containers have no network, read-only inputs, a scratch area, two CPUs and 2 GiB of memory.
 5. The publisher saves `events.jsonl` and a fingerprinted `study.json` under `.nibbles/runs/<run-id>/`. Only verified studies get a `test.patch`. A zero-survivor study records the scan without calling Tirion. Replay requires a verified finding.

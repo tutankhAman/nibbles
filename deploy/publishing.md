@@ -13,6 +13,17 @@ bun run nibbles status
 
 A trial works without a SonarQube project. A full shift requires a fresh SonarQube analysis of every selected source file on the pinned revision. Keep modules and time zones distinct within their lists. The first time zone covers every module. Additional zones apply to `regionalModules`, or all modules if omitted.
 
+### Which revision a shift uses
+
+| Revision | What it identifies |
+|---|---|
+| Source `a9739fb3e5384a810e90d7376446f6d84ecc5029` | Test inputs, mutation IDs and offline replay, including the original studies |
+| Fork main `bc035107682cc34165ac243c7851834c92256c8c` | New plans' `target.baseSha`, SonarQube measurements, recent Git history and draft publication |
+
+Online preparation fetches fork main and checks that its first parent is the source revision. The only allowed change is [the browser workflow update](https://github.com/tutankhAman/date-fns/pull/2) from `ubuntu-latest` to `ubuntu-24.04`. Nibbles checks the path, file mode and both Git blobs. A different tip or delta stops preparation before model work. A full shift also requires the same SonarQube analysis ID and revision before and after reading the module measurements.
+
+Use the [current sample plan](local-plan.json) for a new shift. Historical plans, receipts and evidence retain their original fingerprints. An interrupted shift on the old base stops at preflight. Keep its records intact and use a fresh launch key for any separately approved run. Offline replay needs only the original prepared source cache and image.
+
 ### How Nibbles orders work
 
 One frozen ranking determines scope order through restarts. Each score is a sum of evidence. Ties retain the submitted order.
@@ -40,6 +51,8 @@ To request draft output, save a separate copy of the plan and edit it before lau
 - Review the selected modules. Run `bun run nibbles start --live --plan /absolute/path/to/your-plan.json`. Use a stable `--key` when resending the same request after a lost connection. A new request key never authorizes the replacement of an existing branch.
 
 The publisher saves the local study first. A scope proposes at most one test for its selected survivor. The change builder accepts up to four compatible tests for a single module and time zone, regenerates the append-only diff, runs the formatter and rechecks each claimed mutation. The live runner sends one verified scope per publication. It never includes production files, writes to upstream, promotes a draft or merges a PR.
+
+The branch and marker depend on the fork repository ID, plan base and sorted mutation IDs. The first commit must have the plan base as its only parent and the remote branch must be absent. A repair must follow the previous failed head on the same PR. A human merge stops automatic repair. The later checks on [draft #1](https://github.com/tutankhAman/date-fns/pull/1) belong to its updated head and leave the [original evidence](../examples/draft/README.md) unchanged.
 
 ## Interpret the result
 
