@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { digest, fingerprint, target } from "../../../contracts/src";
+import { digest, fingerprint, forkBase, target } from "../../../contracts/src";
 import { publication, identitySchema, headSchema } from "./identity";
 const a = digest("a"),
   b = digest("b");
@@ -55,4 +55,24 @@ test("reject conflicting markers, unpinned forks, path segments and abbreviated 
   ])
     expect(headSchema.safeParse(head).success).toBeFalse();
   expect(headSchema.parse("f".repeat(40))).toBe("f".repeat(40));
+});
+
+test("the same mutation at a new base has a distinct key and cannot inherit a legacy draft", () => {
+  const base = forkBase;
+  const old = publication([a], target.baseSha);
+  const current = publication([a], base);
+  expect(current.base).toBe(base);
+  expect(current.key).toBe(
+    fingerprint({ repoId: target.repoId, base, mutationIds: [a] }),
+  );
+  expect(identitySchema.parse(current)).toEqual(current);
+  expect(current.branch).toBe("nibbles/" + current.key);
+  expect(current.branch).not.toBe(old.branch);
+  expect(
+    identitySchema.safeParse({ ...current, base: target.baseSha }).success,
+  ).toBeFalse();
+  expect(() => publication([a], "f".repeat(40) as typeof forkBase)).toThrow();
+  expect(current.marker).not.toBe(old.marker);
+  expect(identitySchema.safeParse({ ...old, base }).success).toBeFalse();
+  expect(headSchema.safeParse(base).success).toBeFalse();
 });

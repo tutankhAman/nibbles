@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { target } from "../../../contracts/src";
+import { forkBase } from "../../../contracts/src";
 import { execute, type Execute, type Installation } from "../host";
 import { origin } from "../host/git";
 import { identitySchema, headSchema, type Identity } from "./identity";
@@ -7,9 +7,9 @@ import { forkEnv } from "./transport";
 
 const operation = z
   .strictObject({
-    identity: identitySchema,
+    identity: identitySchema.refine((id) => id.base === forkBase),
     head: headSchema,
-    parent: z.union([z.literal(target.baseSha), headSchema]),
+    parent: z.union([z.literal(forkBase), headSchema]),
   })
   .refine((op) => op.head !== op.parent);
 
@@ -23,7 +23,7 @@ export async function pushTestCommit(
   if (!parsed.success) throw Error("Invalid publication");
   const { identity, head, parent } = parsed.data;
   const ref = "refs/heads/" + identity.branch;
-  const expected = parent === target.baseSha ? "" : parent;
+  const expected = parent === identity.base ? "" : parent;
   const argv = [
     "git",
     "--git-dir",

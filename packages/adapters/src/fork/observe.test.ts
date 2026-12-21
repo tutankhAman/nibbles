@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { digest, target } from "../../../contracts/src";
+import { digest, forkBase, target } from "../../../contracts/src";
 import { publication } from "./identity";
 import { observe } from "./observe";
 const mark = publication([digest("one")]);
@@ -20,20 +20,37 @@ const pr = {
   base: { ref: "main", sha: target.baseSha, repo },
 };
 
-function see(refs: unknown, pulls: unknown) {
+function see(refs: unknown, pulls: unknown, identity = mark) {
   const read = async (path: string) => {
-    if (path === "git/matching-refs/heads/" + mark.branch) return refs;
+    if (path === "git/matching-refs/heads/" + identity.branch) return refs;
     if (
       path ===
       "pulls?state=all&head=tutankhAman%3Anibbles%2F" +
-        mark.key +
+        identity.key +
         "&per_page=100"
     )
       return pulls;
     throw Error("bad url");
   };
-  return observe(read, mark);
+  return observe(read, identity);
 }
+test("read legacy and current drafts only at their own base", async () => {
+  const current = publication(mark.mutationIds, forkBase);
+  const ref = { ...branch, ref: "refs/heads/" + current.branch };
+  const base = { ...pr.base, sha: forkBase };
+  const draft = {
+    ...pr,
+    body: current.marker,
+    head: { ...pr.head, ref: current.branch },
+  };
+  expect(await see([ref], [{ ...draft, base }], current)).toEqual({
+    state: "draft",
+    head: sha,
+    pr: 7,
+  });
+  expect(await see([ref], [draft], current)).toEqual({ state: "conflict" });
+  expect(await see([branch], [{ ...pr, base }])).toEqual({ state: "conflict" });
+});
 test("distinguish no operation, pushed commit and existing open draft through a marker across all states", async () => {
   expect(await see([], [])).toEqual({ state: "absent" });
   expect(await see([branch], [])).toEqual({ state: "branch", head: sha });

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { target } from "../../../contracts/src";
+import { forkBase, target } from "../../../contracts/src";
 import type { ForkApi, Reader } from "./transport";
 
 export const owner = z.object({
@@ -21,7 +21,7 @@ const repository = z.object({
 const branch = z.object({
   name: z.literal(target.branch),
   protected: z.literal(true),
-  commit: z.object({ sha: z.literal(target.baseSha) }),
+  commit: z.object({ sha: z.literal(forkBase) }),
 });
 const disabled = z.object({ enabled: z.literal(false) });
 const protection = z.object({
