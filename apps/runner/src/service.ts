@@ -1,0 +1,105 @@
+import { join } from "node:path";
+import { ensureDirectory, location } from "../../../packages/storage/src/owner";
+import { openVault } from "../../../packages/storage/src/vault";
+import { Engine, type Machine } from "./engine";
+import { driver } from "./driver";
+import { migrations } from "./scope";
+import { RunnerError, serveRunner, type RequestData } from "./rpc";
+
+function dispatch(engine: Engine, req: RequestData) {
+  const q = engine.queue;
+  switch (req.op) {
+    case "health":
+      return { live: true, ready: engine.ready, pid: process.pid };
+    case "status":
+      return q.status(req.shiftId);
+    case "history":
+      return q.page(req.offset, req.limit);
+    case "events":
+      return q.events(req.shiftId, req.after, req.limit);
+    case "start":
+      if (req.plan.output !== "local") throw new RunnerError("invalid");
+      return engine.start(req.key, req.plan);
+    default:
+      return engine.act(req.key, req.shiftId, req.op, req.revision);
+  }
+}
+
+export async function openRunner(home: string, machine: Machine) {
+  const root = location(home);
+  ensureDirectory(root);
+  const vault = openVault(join(root, "state"), migrations);
+  const engine = new Engine(vault, machine);
+  let rpc: ReturnType<typeof serveRunner> | undefined;
+  let closing: Promise<void> | undefined;
+  async function release() {
+    try {
+      await rpc?.close();
+    } finally {
+      try {
+        await engine.close();
+      } finally {
+        vault.close();
+      }
+    }
+  }
+  try {
+    rpc = serveRunner(root, (req) => dispatch(engine, req));
+    await engine.boot();
+    return {
+      ready: () => engine.ready,
+      close: () => (closing ??= release()),
+    };
+  } catch (error) {
+    await release();
+    throw error;
+  }
+}
+type IO = {
+  signal: AbortSignal;
+  dataRoot: string;
+  toolchain: string;
+  apiKey?: string;
+  out: (line: string) => void;
+  progress: (line: string) => void;
+};
+async function run(io: IO) {
+  const key = io.apiKey?.trim();
+  if (!key) throw new RunnerError("credential");
+  io.signal.throwIfAborted();
+  const service = await openRunner(
+    io.dataRoot,
+    driver(io.dataRoot, io.toolchain, key),
+  );
+  const stop = Promise.withResolvers<void>();
+  const check = setInterval(() => {
+    if (!service.ready()) stop.resolve();
+  }, 1000);
+  try {
+    io.signal.addEventListener("abort", stop.resolve.bind(null, undefined), {
+      once: true,
+    });
+    io.out("Nibbles · Runner ready · PID " + process.pid);
+    if (!io.signal.aborted) await stop.promise;
+    return service.ready() ? 0 : 1;
+  } finally {
+    clearInterval(check);
+    await service.close();
+  }
+}
+export async function foreground(args: string[], io: IO) {
+  try {
+    if (args.length !== 1 || args[0] !== "runner")
+      throw new RunnerError("invalid");
+    return await run(io);
+  } catch (error) {
+    const message =
+      error instanceof RunnerError
+        ? error.message
+        : error instanceof Error && error.message === "Vault already in use"
+          ? error.message
+          : "Cannot start or maintain the runner. Check private storage and runner health.";
+    io.progress("Nibbles · " + message);
+    return 1;
+  }
+}
