@@ -216,6 +216,7 @@ export class Publications {
       if (current)
         check(
           current.state === "failed" &&
+            now >= current.updated &&
             current.head === pin.parent &&
             current.round + 1 === pin.round,
         );

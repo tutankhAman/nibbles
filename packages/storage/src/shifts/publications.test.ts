@@ -107,6 +107,8 @@ test("only an observed failure on the same draft can authorize up to two new ver
   expect(() =>
     s.pin(lease, { ...second, parent: "a".repeat(40) }, 1262),
   ).toThrow();
+  expect(() => s.pin(lease, second, 1260)).toThrow("Invalid publication");
+  expect(s.entries(shiftId)).toHaveLength(1);
   const repair = s.pin(lease, second, 1270);
   expect(repair).toMatchObject({ pr: 12, round: 1, state: "prepared" });
   s.mark(lease, repair, 1275, { state: "failed", gateRef: digest("failed2") });
