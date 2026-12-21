@@ -24,7 +24,7 @@ Online preparation checks that fork main matches the pinned commit and that its 
 
 Before each new model request, Nibbles reads the fork's main revision again. If the read fails or the revision changes, the runner stops with reason `preflight` before reserving that request. If the authorization check before a write or repair detects a changed base or an unprotected main branch, the runner keeps the committed local study and stops the shift. Cached model results and offline replay need no network check.
 
-Use the [current sample plan](local-plan.json) for a new shift. Historical plans, receipts and evidence retain their original fingerprints. An interrupted shift on the old base stops at preflight. Keep its records intact and use a fresh launch key for any separately approved run. Offline replay needs only the original prepared source cache and image.
+Use the [current sample plan](local-plan.json) for a new shift. Historical plans, receipts and evidence retain their original fingerprints. [Complete or end original-base work before upgrading](runner.md#upgrading-the-runner). An incompatible resume returns a conflict and keeps the shift paused. Use a fresh launch key for any separately approved run. Offline replay needs only the original prepared source cache and image.
 
 ### How Nibbles orders work
 

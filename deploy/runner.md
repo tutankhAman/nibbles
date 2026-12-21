@@ -41,7 +41,13 @@ Launchd throttles rapid failure restarts to 30 seconds. **Before the manual demo
 
 ## Upgrading the runner
 
-Keep the CLI and runner on the same revision. Finish or pause active work, stop the supervisor and retain the private data directory. Restart the service from the updated checkout. The CLI checks the local protocol version and authenticates the runner before sending a command. A stale port alone cannot establish readiness. If an older runner is still running, use its matching CLI until it stops.
+Keep the CLI and runner on the same revision. The fork update uses protocol 3. A mismatched CLI reports an unavailable runner without contacting the old port. Use the matching CLI to inspect the old runner until you stop its supervisor.
+
+1. Before replacing a build that used the original source as its plan base, check `status --json` with that build. Finish the shift or explicitly `end <id>` and wait for a non-null `ended`. Pausing preserves the original plan and deadline. It does not make the shift eligible to continue on a different base.
+2. Stop the supervisor. Use the original CLI to reconcile pending writes and create a [restorable backup](../README.md#backup-and-restore). Preserve the original checkout and backup. The new runner, backup and reconciliation commands refuse to upgrade an unfinished original-base shift, leaving the old build able to read it.
+3. Restart from the updated checkout with the same private directory. Confirm `health`, `status` and `history`. The first upgrade saves a snapshot before moving to vault schema 14. New plans can now store the fork revision separately from the study source. Completed records retain their original fingerprints.
+
+**Rollback.** Keep the upgraded home intact. To read old work with an earlier release, restore the pre-upgrade backup into a fresh home with its original CLI. Older releases reject schema 14. A development build that recorded fork-based plans under schema 13 also needs the new reader. Check for later activity and reconcile external writes before any change of home. Never run two controllers against the same work.
 
 Use the original local Docker context and home during recovery. The runner pins the Docker daemon before launching workers and checks it again before claiming cleanup. Connect the original daemon if a context switch prevents recovery. For shifts started before the daemon was recorded, select the original context before the first restart. An old snapshot cannot identify an unrecorded daemon. Keep the private `worker-daemons` directory with the vault.
 
