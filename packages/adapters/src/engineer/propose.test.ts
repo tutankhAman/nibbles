@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { digest, makeMutation } from "../../../contracts/src";
+import { AccountedRejection } from "../../../contracts/src/rejection";
 import { minimalEnv, type Command, type Execute } from "../host";
 import { propose } from "./propose";
 
@@ -192,9 +193,62 @@ test("rejects invalid, branded and duplicate proposals without leaking details",
     { title: "existing example" },
     { args: ["private()"] },
   ]) {
-    await expect(
-      reply({ structured_output: { ...proposal, ...patch } }),
-    ).rejects.toThrow(/^Invalid proposal$/);
+    const error: unknown = await reply({
+      structured_output: { ...proposal, ...patch },
+    }).catch((error) => error);
+    expect(error).toBeInstanceOf(AccountedRejection);
+    expect(error).toMatchObject({
+      message: "Invalid proposal",
+      provider: "tirion",
+      usage: {
+        inputTokens: 7272,
+        outputTokens: 18,
+        estimatedUsdMicros: 58896,
+        coveredUsdMicros: 58896,
+      },
+    });
+    expect(JSON.stringify(error)).not.toContain("private");
+    expect(JSON.stringify(error)).not.toContain("proposal");
+  }
+});
+
+test("a validated turn preserves unknown and zero costs when rendering rejects", async () => {
+  const result = reply({
+    structured_output: { ...proposal, title: "existing example" },
+    usage: {
+      turn: {
+        input_tokens: 12,
+        output_tokens: 0,
+        subscription_covered_usd_micros: 0,
+      },
+    },
+  });
+  await expect(result).rejects.toThrow(/^Invalid proposal$/);
+  await expect(result).rejects.toMatchObject({
+    provider: "tirion",
+    usage: {
+      inputTokens: 12,
+      outputTokens: 0,
+      estimatedUsdMicros: null,
+      coveredUsdMicros: 0,
+    },
+  });
+});
+
+test("missing proof of completion or invalid usage cannot produce a rejection receipt", async () => {
+  for (const fields of [
+    { sandbox_degraded: undefined },
+    { usage: undefined },
+    { usage: { turn: { input_tokens: 1 } } },
+    { usage: { turn: { ...turn, output_tokens: -1 } } },
+    { structured_output: undefined },
+  ]) {
+    const result = reply({
+      structured_output: { title: "private" },
+      ...fields,
+    });
+    await expect(result).rejects.toThrow(/^Unexpected environment$/);
+    await expect(result).rejects.not.toBeInstanceOf(AccountedRejection);
   }
 });
 

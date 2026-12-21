@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { digest, mutationSchema } from "../../../contracts/src";
+import { AccountedRejection } from "../../../contracts/src/rejection";
 import { execute, minimalEnv, type Execute } from "../host";
 import { proposalSchema, renderTest, type Proposal } from "./render";
 
@@ -223,20 +224,17 @@ export async function propose(
     structured_output,
     usage: { turn },
   } = parseEnvelope(stdout);
+  const usage = {
+    inputTokens: turn.input_tokens,
+    outputTokens: turn.output_tokens,
+    estimatedUsdMicros: turn.estimated_usd_micros ?? null,
+    coveredUsdMicros: turn.subscription_covered_usd_micros ?? null,
+  };
   try {
     const proposal = proposalSchema.parse(structured_output);
     renderTest(input.module, input.tests, proposal);
-    return {
-      model,
-      proposal,
-      usage: {
-        inputTokens: turn.input_tokens,
-        outputTokens: turn.output_tokens,
-        estimatedUsdMicros: turn.estimated_usd_micros ?? null,
-        coveredUsdMicros: turn.subscription_covered_usd_micros ?? null,
-      },
-    };
+    return { model, proposal, usage };
   } catch {
-    throw new Error("Invalid proposal");
+    throw new AccountedRejection("tirion", usage);
   }
 }
