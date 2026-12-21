@@ -52,30 +52,37 @@ export class Engine {
     clearTimeout(this.alarm);
     this.alarm = setTimeout(() => this.safePulse(), remaining);
   }
-  private async verifyOrigin(shiftId: string) {
-    const row = this.vault.db
-      .query<{ origin: string }, [string]>(
-        "SELECT origin FROM worker_origins WHERE shiftId=?",
-      )
-      .get(shiftId);
-    if (row?.origin === "legacy") {
-      await this.reap(this.queue.get(shiftId), true);
-      this.vault.db
-        .query(
-          "UPDATE worker_origins SET origin=? WHERE shiftId=? AND origin='legacy'",
-        )
-        .run(fingerprint(this.vault.root), shiftId);
-      return;
+  private async verifyOrigins(shiftIds: string[]) {
+    const origin = fingerprint(this.vault.root);
+    const lookup = this.vault.db.query<{ origin: string }, [string]>(
+      "SELECT origin FROM worker_origins WHERE shiftId=?",
+    );
+    const legacy: string[] = [];
+    for (const id of shiftIds) {
+      const current = lookup.get(id)?.origin;
+      if (current === "legacy") legacy.push(id);
+      else if (current !== origin)
+        throw Error("Original runner directory required");
     }
-    if (row?.origin !== fingerprint(this.vault.root))
-      throw Error("Original runner directory required");
+    for (const id of legacy) await this.reap(this.queue.get(id), true);
+    this.queue.atomic(() => {
+      for (const id of legacy)
+        this.vault.db
+          .query(
+            "UPDATE worker_origins SET origin=? WHERE shiftId=? AND origin='legacy'",
+          )
+          .run(origin, id);
+    });
   }
   private async retryCleanup() {
+    const active = this.queue.active();
     const pending = this.vault.db
       .query<{ shiftId: string }, []>("SELECT shiftId FROM shift_cleanup")
       .all();
+    const owners = pending.map((row) => row.shiftId);
+    if (active) owners.unshift(active.shiftId);
+    await this.verifyOrigins(owners);
     for (const { shiftId } of pending) {
-      await this.verifyOrigin(shiftId);
       const shift = this.queue.get(shiftId);
       await this.reap(shift);
       this.queue.atomic(() => {
@@ -92,8 +99,6 @@ export class Engine {
   }
   async boot() {
     if (this.started || this.closed) throw Error("Runner already booted");
-    const active = this.queue.active();
-    if (active) await this.verifyOrigin(active.shiftId);
     await this.retryCleanup();
     const s = this.queue.restart(this.clock.now());
     if (s) {

@@ -452,3 +452,46 @@ test.each(["paused", "failed"])(
     }
   },
 );
+
+test("all legacy owners must agree on a home before any binding commits", async () => {
+  const root = mkdtempSync(join(import.meta.dir, ".legacy-"));
+  const old = openVault(root, migrations.slice(0, 4));
+  const q = new Queue(old.db);
+  const failed = q.start("one", plan, Date.now()).shiftId;
+  q.move(failed, "worker", Date.now());
+  q.move(failed, "finish", Date.now(), true);
+  const active = q.start("two", plan, Date.now()).shiftId;
+  q.act("pause", active, "pause", 1, Date.now());
+  q.move(active, "boundary", Date.now());
+  old.close();
+  const v = openVault(root, migrations);
+  let checks = 0;
+  const runtime: Machine = {
+    async reap() {
+      if (++checks === 2) throw Error("Wrong home");
+      return 0;
+    },
+    async prepare() {
+      throw Error("Unwanted dispatch");
+    },
+    async save() {},
+  };
+  const moved = new Engine({ ...v, root: root + "-elsewhere" }, runtime),
+    original = new Engine(v, runtime);
+  try {
+    await expect(moved.boot()).rejects.toThrow("Wrong home");
+    expect(
+      v.db.query("SELECT DISTINCT origin FROM worker_origins").values(),
+    ).toEqual([["legacy"]]);
+    await original.boot();
+    expect(
+      v.db.query("SELECT DISTINCT origin FROM worker_origins").values(),
+    ).toEqual([[fingerprint(v.root)]]);
+    expect(original.queue.get(active).state).toBe("paused");
+  } finally {
+    await moved.close();
+    await original.close();
+    v.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
