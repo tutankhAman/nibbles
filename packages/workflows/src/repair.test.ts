@@ -1,15 +1,19 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
+import { renderTest } from "../../adapters/src/engineer";
 import { publication } from "../../adapters/src/fork/identity";
 import { gateSchema, type Gate } from "../../adapters/src/gate";
 import { workflows } from "../../adapters/src/gate/actions";
 import { dashboard } from "../../adapters/src/gate/sonar";
-import { digest, target } from "../../contracts/src";
+import { digest, fingerprint, target } from "../../contracts/src";
+import { AccountedRejection } from "../../contracts/src/rejection";
 import { example } from "./bundle/example";
 import { appendDiff, group, regenerate } from "./change/candidate";
 import { pair, source } from "./change/fixtures";
 import { replay } from "./change/replay";
 import { changeSchema, type Change } from "./change/schema";
-import { repairable } from "./repair";
+import type { Ports, Step, Tasks } from "./investigate";
+import { repair, repairable } from "./repair";
+import { usageFor } from "./usage";
 
 async function setup() {
   const { study, originalTest, testSource, patch, test } = await example();
@@ -89,6 +93,20 @@ test("a grouped publication is left for review even if all proofs pass", async (
     expect(repairable(item, grouped, { ...gate, branch }, 1)).toBeFalse();
 });
 
+test("published formatting can change whitespace without changing the verified test", async () => {
+  const { study, originalTest, testSource, change, gate } = await setup();
+  const formatted = testSource.replace("  expect(", "    expect(");
+  expect(formatted).not.toBe(testSource);
+  const changed = {
+    ...change,
+    diff: appendDiff(change.path, originalTest, formatted),
+  };
+  expect(repairable(study, changed, gate, 1)).toBeFalse();
+  expect(
+    repairable(study, { ...changed, afterDigest: digest(formatted) }, gate, 1),
+  ).toBeTrue();
+});
+
 test("only two attempts and evidence from the published mutation qualify for repair", async () => {
   const { study, change, gate } = await setup();
   for (const n of [1, 2]) expect(repairable(study, change, gate, n)).toBeTrue();
@@ -100,6 +118,7 @@ test("only two attempts and evidence from the published mutation qualify for rep
     { timezone: "Europe/Paris" },
     { head: "f".repeat(40) },
     { beforeDigest: digest("other") },
+    { afterDigest: digest("other") },
     { diff: change.diff.replace("-2,0 +3", "-1,0 +2") },
     ...["studyDigest", "proofDigest", "patchId", "testId", "mutationId"].map(
       (k) => ({ proofs: [{ ...proof, [k]: digest("other") }] }),
@@ -142,4 +161,194 @@ test("stale, non-actionable and unrelated findings cannot authorize a repair", a
     expect(
       repairable(study, change, { ...gate, ...patch } as Gate, 1),
     ).toBeFalse();
+});
+
+async function worker() {
+  const env = await setup();
+  const { study, change, gate, originalTest } = env;
+  const next = {
+    ...study.proposal!,
+    proposal: {
+      ...study.proposal!.proposal,
+      title: "excludes a later timestamp",
+      args: [7, { start: 0, end: 5 }],
+    },
+  };
+  const sample = {
+    numRuns: 100,
+    failed: false,
+    counterexample: null,
+    reportDigest: digest("property"),
+  };
+  const generate = mock<Ports["generate"]>(async () => next);
+  const test = mock<Ports["test"]>(async (name, opts) => ({
+    ...(await env.test(name, opts)),
+    reportDigest: digest("fresh"),
+  }));
+  const patch = mock<Ports["patch"]>(async (name, proposal) => {
+    const { title, testSource } = renderTest(name, originalTest, proposal);
+    const diff = appendDiff(change.path, originalTest, testSource);
+    return {
+      originalTest,
+      testSource,
+      patch: {
+        ...env.patch,
+        title,
+        diff,
+        id: digest(diff),
+        testId: digest(testSource.slice(originalTest.length)),
+        afterDigest: digest(testSource),
+      },
+    };
+  });
+  const property = mock<Ports["property"]>(async () => ({
+    seed: 1729,
+    original: sample,
+    mutant: sample,
+  }));
+  const ports: Ports = {
+    test,
+    generate,
+    patch,
+    property,
+    scan: async () => {
+      throw Error("unexpected scan");
+    },
+    signals: async () => {
+      throw Error("unexpected planning");
+    },
+  };
+  const jobs = new Map<string, { step: Step; result: unknown }>();
+  const tasks: Tasks = {
+    async perform(step, run) {
+      const saved = jobs.get(step.key);
+      if (saved) {
+        if (fingerprint(step) !== fingerprint(saved.step))
+          throw Error("Mismatched retry");
+        return JSON.parse(JSON.stringify(saved.result));
+      }
+      const result = await run();
+      jobs.set(step.key, { step, result: structuredClone(result) });
+      return result;
+    },
+    read() {
+      throw Error("unexpected read");
+    },
+  };
+  const run = (attempt = 1, current = gate) =>
+    repair(study, change, current, attempt, ports, tasks);
+  return { ...env, next, jobs, generate, test, patch, property, ports, run };
+}
+
+test("a repair reruns baseline, proof, holdout and properties for the same survivor", async () => {
+  const {
+    run,
+    study,
+    change,
+    gate,
+    issue,
+    generate,
+    property,
+    jobs,
+    test,
+    next,
+  } = await worker();
+  const before = fingerprint([study, change, gate]);
+  const result = await run();
+  expect(fingerprint([study, change, gate])).toBe(before);
+  expect(result.finding?.mutation).toEqual(study.finding!.mutation);
+  expect(result.finding?.proof.verdict).toBe("verified");
+  expect(result.finding?.patch.testId).not.toBe(study.finding!.patch.testId);
+  expect(result.baseline.reportDigest).toBe(digest("fresh"));
+  expect(result.proposal).toEqual(next);
+  expect(result.holdout?.mutationId).toBe(study.mutations[1].id);
+  expect(result.property?.seed).toBe(1729);
+  expect(property).toHaveBeenCalledTimes(1);
+  expect(test.mock.calls[0]).toEqual([study.module]);
+  expect(test.mock.calls.some(([, opts]) => opts?.quality)).toBeTrue();
+  expect(generate).toHaveBeenCalledTimes(1);
+  const [mutation, feedback] = generate.mock.calls[0];
+  expect(mutation).toEqual(study.finding!.mutation);
+  expect(JSON.parse(feedback!)).toMatchObject({
+    previous: study.proposal!.proposal,
+    path: change.path,
+    first: 3,
+    findings: [issue],
+  });
+  expect(feedback).not.toContain(gate.url);
+  const job = jobs.get("repair.1.engineer")!;
+  expect(job.step).toMatchObject({
+    charge: "tirion",
+    role: "engineer",
+    input: {
+      feedbackDigest: digest(feedback!),
+      head: gate.head,
+      branch: gate.branch,
+      pr: gate.pr,
+      attempt: 1,
+      mutationId: mutation.id,
+    },
+  });
+  expect(usageFor(job.step.charge, job.result)).toEqual(next.usage);
+  for (const key of [
+    "baseline",
+    "engineer",
+    "patch",
+    "proof",
+    "holdout",
+    "property",
+    "verify",
+  ])
+    expect(jobs.has("repair.1." + key)).toBeTrue();
+});
+
+test("recovery reuses generation, invalidates changed input and separates attempts", async () => {
+  const { run, gate, issue, generate, patch } = await worker();
+  patch.mockRejectedValueOnce(Error("interrupted"));
+  await expect(run()).rejects.toThrow("interrupted");
+  const result = await run();
+  expect(await run()).toEqual(result);
+  const different = {
+    ...gate,
+    sonar: { ...gate.sonar, findings: [{ ...issue, line: 5 }] },
+  };
+  await expect(run(1, different)).rejects.toThrow("Mismatched retry");
+  expect(generate).toHaveBeenCalledTimes(1);
+  expect(await run(2, different)).toEqual(result);
+  expect(generate).toHaveBeenCalledTimes(2);
+});
+
+test("invalid gates, exhausted attempts and a broken baseline never dispatch", async () => {
+  const { run, study, gate, jobs, test, generate } = await worker();
+  await expect(run(3)).rejects.toThrow();
+  await expect(
+    run(1, { ...gate, branch: "nibbles/" + "a".repeat(64) }),
+  ).rejects.toThrow();
+  expect(jobs.size).toBe(0);
+  test.mockResolvedValueOnce({ ...study.baseline, passed: 2 });
+  await expect(run()).rejects.toThrow();
+  expect(generate).not.toHaveBeenCalled();
+});
+
+test("a rejected model receipt survives and an unchanged proposal never reaches verification", async () => {
+  const { run, generate, next, patch, study } = await worker();
+  const receipt = new AccountedRejection("tirion", next.usage);
+  generate.mockRejectedValueOnce(receipt);
+  await expect(run()).rejects.toBe(receipt);
+  generate.mockResolvedValueOnce({
+    ...study.proposal!,
+    usage: { ...next.usage, inputTokens: 1 },
+  });
+  await expect(run(2)).rejects.toThrow();
+  expect(patch).not.toHaveBeenCalled();
+});
+
+test("a test that still passes the mutation cannot replace the verified study", async () => {
+  const { run, study, ports, property } = await worker();
+  ports.test = async (_, opts) => ({
+    ...study.baseline,
+    passed: opts?.testSource ? 2 : 1,
+  });
+  await expect(run()).rejects.toThrow();
+  expect(property).not.toHaveBeenCalled();
 });

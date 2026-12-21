@@ -42,7 +42,10 @@ export type Ports = {
     module: string,
   ) => Promise<{ mutations: Mutation[]; reportDigest: string }>;
   signals: (module: string) => Promise<Signals>;
-  generate: (mutation: Mutation) => ReturnType<typeof propose>;
+  generate: (
+    mutation: Mutation,
+    feedback?: string,
+  ) => ReturnType<typeof propose>;
   patch: (
     module: string,
     proposal: Proposal,
@@ -204,15 +207,16 @@ function patchSources(ports: Ports, module: string, proposal: Proposal) {
   };
 }
 
-async function verify(
+export async function verifySelection(
   proposalRef: string,
   base: Pick<Study, "module" | "baseline">,
   test: TrialTest,
   ports: Ports,
   tasks: Tasks,
+  selected = selection(tasks, base.module, proposalRef),
 ) {
   const { module, baseline } = base;
-  const { scan, mutation, proposal } = selection(tasks, module, proposalRef);
+  const { scan, mutation, proposal } = selected;
   const evidence: Evidence = {
     proposalRef,
     finding: null,
@@ -283,16 +287,14 @@ async function verify(
         );
     }
   }
-  return fingerprint(
-    await tasks.perform(
-      {
-        key: "verify",
-        role: "verifier",
-        summary: "Link verification evidence",
-        input: { ...input, evidenceRef: fingerprint(evidence) },
-      },
-      async () => evidence,
-    ),
+  return tasks.perform(
+    {
+      key: "verify",
+      role: "verifier",
+      summary: "Link verification evidence",
+      input: { ...input, evidenceRef: fingerprint(evidence) },
+    },
+    async () => evidence,
   );
 }
 
@@ -349,7 +351,8 @@ function handlers(
         ),
       );
     },
-    verify: (ref) => verify(ref, base, test, ports, tasks),
+    verify: async (ref) =>
+      fingerprint(await verifySelection(ref, base, test, ports, tasks)),
     async publish(proofRef) {
       const { proposalRef, finding, property, holdout } = read<Evidence>(
         tasks,
