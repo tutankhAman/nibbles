@@ -125,6 +125,48 @@ test("prepare warms only the configured cache and reports known failures", async
   });
 });
 
+test.each([
+  "Offline image unavailable",
+  "Installed dependencies failed verification",
+  "Invalid sandbox mount",
+])("prepare reports %s verbatim only on an exact match", async (message) => {
+  const { io, json } = await fixture();
+  io.prepare = async () => {
+    throw Error(message);
+  };
+  expect(await json("prepare")).toEqual({
+    code: 1,
+    result: { step: "prepare", error: message },
+  });
+  io.prepare = async () => {
+    throw Error(message + " " + root);
+  };
+  expect(await json("prepare")).toEqual({
+    code: 1,
+    result: { step: "prepare", error: "Operation failed" },
+  });
+});
+
+test("cancelled offline setup cannot start replay even if prepare returns successfully", async () => {
+  const { io, json, study, install } = await fixture();
+  const path = await saveStudy(root, study);
+  const control = new AbortController();
+  io.signal = control.signal;
+  io.prepare = async () => {
+    control.abort(Error(root));
+    return install;
+  };
+  expect(await json("replay", path)).toEqual({
+    code: 1,
+    result: {
+      runId: study.shiftId,
+      step: "prepare",
+      error: "Operation aborted",
+    },
+  });
+  expect(io.replayPorts).not.toHaveBeenCalled();
+});
+
 test("real SDK trial saves fresh private evidence and started-only progress", async () => {
   const { json, io, study, generate, progress, install } = await fixture();
   study.mutations.push(
