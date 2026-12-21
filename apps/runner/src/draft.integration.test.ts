@@ -3,8 +3,17 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { publication } from "../../../packages/adapters/src/fork/identity";
 import { gateSchema } from "../../../packages/adapters/src/gate";
+import {
+  mappedMerge,
+  snapshot,
+} from "../../../packages/adapters/src/gate/snapshot";
 import { rankingSchema } from "../../../packages/adapters/src/ranking";
-import { fingerprint, parseAppend } from "../../../packages/contracts/src";
+import {
+  forkBase,
+  target,
+  fingerprint,
+  parseAppend,
+} from "../../../packages/contracts/src";
 import { timeline } from "../../../packages/contracts/src/timeline";
 import { readStudy } from "../../../packages/workflows/src/bundle";
 import { changeSchema } from "../../../packages/workflows/src/change";
@@ -105,4 +114,54 @@ test("the live interval draft links one ranked scope, proposal, verification and
   for (const value of [ranking, study, change, recorded])
     expect(refs.has(fingerprint(value))).toBe(true);
   expect(refs.has(fingerprint(current))).toBe(false);
+});
+
+test("the human update can be observed separately without retargeting the recorded draft", () => {
+  const change = changeSchema.parse(read("change"));
+  const recorded = gateSchema.parse(read("recorded"));
+  const observed = gateSchema.parse(read("observed"));
+  for (const [value, name] of [
+    [recorded, "recorded"],
+    [observed, "observed"],
+  ] as const) {
+    expect(value).not.toHaveProperty("base");
+    expect(fingerprint(value)).toBe(fingerprint(read(name)));
+  }
+  const { branch, marker } = publication(change.mutationIds, change.base);
+  const original = {
+    pr: recorded.pr,
+    base: change.base,
+    head: change.head,
+    branch,
+    marker,
+    paths: [change.path],
+  };
+  const head = "d7e2c36a4791333f7df9867954e4306c6792500c";
+  const merge = "a2fb0e8ea9dc96a354752d91f4dc0f6e0540a8a4";
+  const latest = { ...original, base: forkBase, head } as const;
+  const repo = { id: target.repoId };
+  const pr = {
+    number: original.pr,
+    state: "open",
+    draft: true,
+    merged: false,
+    changed_files: 1,
+    body: marker,
+    merge_commit_sha: merge,
+    base: { repo, ref: target.branch, sha: forkBase },
+    head: { repo, ref: branch, sha: head },
+  };
+  expect(snapshot(pr, original)).toBeUndefined();
+  expect(snapshot(pr, latest)).toBe(merge);
+  const synthetic = { sha: merge, parents: [{ sha: forkBase }, { sha: head }] };
+  expect(mappedMerge(synthetic, merge, latest)).toBeTrue();
+  expect(mappedMerge(synthetic, merge, original)).toBeFalse();
+  const human = {
+    sha: head,
+    parents: [{ sha: change.head }, { sha: forkBase }],
+  };
+  expect(mappedMerge(human, head, original)).toBeFalse();
+  expect(publication(change.mutationIds, forkBase).branch).not.toBe(branch);
+  expect(recorded.status).toBe("unavailable");
+  expect(observed.status).toBe("failed");
 });
