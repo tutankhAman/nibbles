@@ -27,14 +27,5 @@ export function validSchedule({ plan, schedule }: Scheduled) {
 }
 
 export function scheduledWork({ plan, schedule }: Scheduled, slot: number) {
-  if (!schedule) return workAt(plan, slot);
-  const modules = schedule.order;
-  const regional =
-    plan.regionalModules && slot >= modules.length
-      ? new Set(plan.regionalModules)
-      : null;
-  const regionalModules = regional
-    ? modules.filter((name) => regional.has(name))
-    : plan.regionalModules;
-  return workAt({ ...plan, modules, regionalModules }, slot);
+  return workAt(plan, slot, schedule?.order);
 }

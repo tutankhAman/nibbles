@@ -16,6 +16,30 @@ const schedule = {
   ref: fingerprint("ranking"),
   order: plan.modules.toReversed(),
 };
+
+test("rank only the requested functions in a shorter zone and retain the same rows after reopening", () => {
+  using db = new Database(":memory:", { strict: true });
+  db.exec(ledgerSql + shiftSql + scheduleSql);
+  const registry = new Registry(db);
+  const custom = { ...plan, zoneModules: { "Asia/Kolkata": ["getMonth"] } };
+  const { shiftId } = registry.start("zones", custom, 1000);
+  const saved = registry.pinSchedule(registry.get(shiftId), schedule, 1001);
+  expect(saved.planned).toBe(6);
+  expect(saved.digest).toBe(fingerprint(custom));
+  const resumed = new Registry(db).get(shiftId);
+  expect(resumed).toEqual(saved);
+  expect(
+    Array.from({ length: resumed.planned }, (_, i) =>
+      scheduledWork(resumed, i),
+    ),
+  ).toEqual([
+    ...schedule.order.map((module) => ({ module, timezone: "UTC" })),
+    { module: "getMonth", timezone: "Asia/Kolkata" },
+    { module: "isWithinInterval", timezone: "America/New_York" },
+    { module: "getMonth", timezone: "America/New_York" },
+  ]);
+  expect(() => scheduledWork(resumed, 6)).toThrow();
+});
 function setup(db: Database) {
   db.exec(ledgerSql + shiftSql);
   const registry = new Registry(db);

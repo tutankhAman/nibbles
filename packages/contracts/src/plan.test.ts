@@ -9,6 +9,55 @@ import {
   workCount,
 } from "./index";
 
+test("an explicit regional subset can shrink in selected zones without repeating work", () => {
+  const plan = {
+    ...trialPlan("add"),
+    mode: "shift" as const,
+    modules: ["add", "isAfter", "differenceInDays", "getYear"],
+    timezones: ["UTC", "America/New_York", "Europe/Paris", "Asia/Tokyo"],
+    regionalModules: ["getYear", "differenceInDays", "add"],
+    zoneModules: {
+      "America/New_York": ["add"],
+      "Asia/Tokyo": ["differenceInDays", "getYear"],
+    },
+  };
+  const parsed = planSchema.parse(plan);
+  expect(parsed).toEqual(plan);
+  expect(workCount(parsed)).toBe(10);
+  expect(Array.from({ length: 10 }, (_, i) => workAt(parsed, i))).toEqual([
+    ...plan.modules.map((module) => ({ module, timezone: "UTC" })),
+    { module: "add", timezone: "America/New_York" },
+    ...plan.regionalModules.map((module) => ({
+      module,
+      timezone: "Europe/Paris",
+    })),
+    { module: "differenceInDays", timezone: "Asia/Tokyo" },
+    { module: "getYear", timezone: "Asia/Tokyo" },
+  ]);
+  for (const i of [-1, 1.5, 10, NaN, Infinity])
+    expect(() => workAt(parsed, i)).toThrow();
+  for (const zoneModules of [
+    {},
+    null,
+    [],
+    { UTC: ["add"] },
+    { "Asia/Tokyo": [] },
+    { "Asia/Tokyo": ["add", "add"] },
+    { "Asia/Tokyo": ["isAfter"] },
+    { "Asia/Tokyo": ["other"] },
+    { "Asia/Seoul": ["add"] },
+    { "asia/tokyo": ["add"] },
+    { XX: ["add"] },
+  ])
+    expect(planSchema.safeParse({ ...plan, zoneModules }).success).toBeFalse();
+  for (const overrides of [
+    { target },
+    { output: "draft", prLimit: 1 },
+    { regionalModules: undefined },
+  ])
+    expect(planSchema.safeParse({ ...plan, ...overrides }).success).toBeFalse();
+});
+
 test("a local schedule must opt in to scanning after an uncertain model call", () => {
   const initial = { ...trialPlan("addDays"), mode: "shift" as const };
   const candidate = { ...initial, onUncertainModel: "scan" as const };
