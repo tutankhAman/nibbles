@@ -97,3 +97,72 @@ test("a closed or unavailable revision stays blocked with no wait, and pausing f
   expect(ctx.read).toHaveBeenCalledTimes(1);
   expect(ctx.current().state).toBe("pending");
 });
+
+test.each(["pending", "missing"] as const)(
+  "an early Sonar failure waits for %s workflows before the repair decision",
+  async (status) => {
+    const { read, wait, run, ready, work, change } = await scenario();
+    const failed: Gate = {
+      ...ready,
+      status: "failed",
+      sonar: { ...ready.sonar, status: "failed" },
+    };
+    read.mockResolvedValueOnce({
+      ...failed,
+      checks: failed.checks.map((c, i) => (i ? c : { ...c, status })),
+    });
+    const issue = { path: change.path, line: 4, rule: "typescript:S1234" };
+    read.mockResolvedValueOnce({
+      ...failed,
+      sonar: { ...failed.sonar, findings: [issue] },
+    });
+    const result = await run();
+    expect(result.state).toBe("failed");
+    expect(wait).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(work.read(result.gateRef!)).toMatchObject({
+      sonar: { findings: [issue] },
+    });
+  },
+);
+
+test.each(["pending", "missing"] as const)(
+  "an early workflow failure waits for %s Sonar and remains blocked",
+  async (status) => {
+    const { read, wait, run, ready, work } = await scenario();
+    const failed: Gate = {
+      ...ready,
+      status: "failed",
+      checks: ready.checks.map((c, i) => (i ? c : { ...c, status: "failed" })),
+    };
+    read.mockResolvedValueOnce({
+      ...failed,
+      sonar: { ...ready.sonar, status, revision: null },
+    });
+    read.mockResolvedValueOnce(failed);
+    const result = await run();
+    expect(result.state).toBe("failed");
+    expect(wait).toHaveBeenCalledTimes(1);
+    expect(work.read(result.gateRef!)).toEqual(failed);
+  },
+);
+
+test("a failed gate cannot wait past the deadline or treat unavailable data as pending", async () => {
+  const ctx = await scenario();
+  const checks = ctx.ready.checks.map((c) => ({
+    ...c,
+    status: "failed" as const,
+  }));
+  ctx.read.mockResolvedValueOnce({ ...ctx.pending, status: "failed", checks });
+  ctx.tick(ctx.work.lease.deadline - ctx.work.options.now() - 5000);
+  expect((await ctx.run()).state).toBe("failed");
+  expect(ctx.wait).not.toHaveBeenCalled();
+  const other = await scenario();
+  other.read.mockResolvedValueOnce({
+    ...other.pending,
+    status: "unavailable",
+    checks: checks.map((c) => ({ ...c, status: "unavailable" })),
+  });
+  expect((await other.run()).state).toBe("unavailable");
+  expect(other.wait).not.toHaveBeenCalled();
+});

@@ -19,6 +19,14 @@ const intervals = [
 const sleep = (ms: number, signal: AbortSignal) =>
   delay(ms, undefined, { signal });
 
+function waiting({ status, sonar, checks }: Gate) {
+  if (status === "stale" || status === "unavailable") return false;
+  // A failure can arrive before the other checks needed for a repair decision.
+  return [sonar, ...checks].some(
+    (c) => c.status === "pending" || c.status === "missing",
+  );
+}
+
 export async function review(
   work: Work,
   start: Entry,
@@ -52,11 +60,7 @@ export async function review(
         gateRef,
       });
     const ms = intervals[i];
-    if (
-      (gate.status !== "pending" && gate.status !== "missing") ||
-      !ms ||
-      now + ms >= work.lease.deadline
-    )
+    if (!waiting(gate) || !ms || now + ms >= work.lease.deadline)
       return current;
     await wait(ms, signal);
   }
