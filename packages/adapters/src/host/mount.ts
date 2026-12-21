@@ -1,4 +1,13 @@
 import { lstatSync, realpathSync } from "node:fs";
+import { isAbsolute } from "node:path";
+
+export function isMountPath(path: string) {
+  return (
+    isAbsolute(path) &&
+    !path.split("/").includes("..") &&
+    !/[\p{Cc}",']/u.test(path)
+  );
+}
 
 export function isBindSource(
   path: string,

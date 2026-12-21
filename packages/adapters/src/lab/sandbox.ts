@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import { moduleName, timeZone } from "../../../contracts/src";
 import {
   type Installation,
@@ -10,7 +10,7 @@ import {
   execute,
   type Result,
 } from "../host";
-import { isBindSource } from "../host/mount";
+import { isBindSource, isMountPath } from "../host/mount";
 import { worker } from "./worker";
 import { workspace, workspaceMount } from "./workspace";
 
@@ -41,11 +41,7 @@ const targetPaths = [
 function mount(root: string, destination: string, path: string) {
   const source = join(root, path);
   const kind = path.endsWith("/package.json") ? "file" : "directory";
-  if (
-    !isAbsolute(root) ||
-    /[\p{Cc}",']/u.test(root) ||
-    !isBindSource(source, kind)
-  )
+  if (!isMountPath(root) || !isBindSource(source, kind))
     throw Error("Invalid sandbox mount");
   return [
     "--mount",

@@ -529,3 +529,21 @@ test("a competing preparation cannot touch an in-flight install", async () => {
   }
   expect(existsSync(join(root, "installed", "version.json"))).toBe(true);
 });
+
+test.each(["O'Brien", "folder\tname", "folder\x7f", "folder\x85"])(
+  "refuses unsupported sandbox mount %j before installing dependencies",
+  async (name) => {
+    root = join(base, name, "cache");
+    await expect(setup()).rejects.toThrow(/^Invalid cache$/);
+    expect(calls).toHaveLength(0);
+    expect(existsSync(root)).toBe(false);
+  },
+);
+
+test("also checks the resolved mount path before any worker is started", async () => {
+  const target = join(base, "O'Brien");
+  mkdirSync(target);
+  symlinkSync(target, join(base, "private folder"));
+  await expect(setup()).rejects.toThrow(/^Invalid cache$/);
+  expect(calls).toHaveLength(0);
+});

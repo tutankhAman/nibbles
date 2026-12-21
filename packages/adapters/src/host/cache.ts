@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { execute, minimalEnv } from "./execute";
 import {
   fetchTarget,
@@ -10,7 +10,7 @@ import {
   type HostOptions,
   type Installation,
 } from "./git";
-import { isBindSource } from "./mount";
+import { isBindSource, isMountPath } from "./mount";
 import * as trusted from "./sources";
 import { CacheLockError, ensureInstalled } from "./ownership";
 
@@ -245,15 +245,14 @@ export async function prepareWithSources(
 ): Promise<Installation> {
   try {
     checkAbort(options);
-    if (!isAbsolute(root) || root.split("/").includes("..")) invalid();
-    checkMount(root);
+    if (!isMountPath(root)) invalid();
     root = resolve(root);
     if (!options.offline) await mkdir(root, { recursive: true, mode: 0o700 });
     if (options.offline && !(await lstat(root).catch(() => undefined)))
       throw new PreparationError("Offline cache unavailable");
     await privateDirectory(root);
     const cache = await realpath(root);
-    checkMount(cache);
+    if (!isMountPath(cache)) invalid();
     const stable = installation(join(cache, "installed"));
     const created = await ensureInstalled(
       cache,
@@ -279,9 +278,6 @@ function invalid(): never {
 }
 function checkAbort({ signal }: HostOptions) {
   if (signal?.aborted) throw Error("Preparation aborted");
-}
-function checkMount(path: string) {
-  if (/[,"\r\n\0]/.test(path)) invalid();
 }
 async function privateDirectory(path: string) {
   const info = await lstat(path);
