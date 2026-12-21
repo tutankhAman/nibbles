@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { digest, fingerprint, target } from "../../../contracts/src";
+import { digest, fingerprint, forkBase, target } from "../../../contracts/src";
 import { appendDiff, group, regenerate } from "./candidate";
 import { pair, source } from "./fixtures";
 import { changeSchema, type Change } from "./schema";
@@ -72,4 +72,21 @@ test("publication records are JSON-safe, linked and ordered with only generated 
     { diff: c.diff.replace("it(", "console.log(") },
   ])
     expect(changeSchema.safeParse({ ...c, ...tamper }).success).toBeFalse();
+});
+
+test("the current publication base and historical source cannot act as each other's repair parent or head", async () => {
+  const old = await exampleChange();
+  const base = forkBase;
+  const current = { ...old, base, parent: base };
+  expect(changeSchema.safeParse(current).success).toBeTrue();
+  for (const record of [
+    { ...old, base },
+    { ...old, parent: base },
+    { ...current, head: old.base },
+    { ...old, head: base },
+    { ...current, parent: "0".repeat(40) },
+    { ...old, head: "0".repeat(40) },
+  ]) {
+    expect(changeSchema.safeParse(record).success).toBeFalse();
+  }
 });

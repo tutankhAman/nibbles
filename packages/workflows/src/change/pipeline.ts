@@ -3,19 +3,30 @@ import { join } from "node:path";
 import { type Installation } from "../../../adapters/src/host";
 import { isBindSource } from "../../../adapters/src/host/mount";
 import { validateOwner } from "../../../adapters/src/host/workers";
-import { digest, parseAppend, target } from "../../../contracts/src";
+import {
+  baseSchema,
+  digest,
+  parseAppend,
+  target,
+  type Base,
+} from "../../../contracts/src";
 import type { Study } from "../bundle";
 import type { TrialTest } from "../proof";
 import { appendDiff, check, checkFormat, group, regenerate } from "./candidate";
 import type { format, WorkerOptions } from "./format";
 import type { OfflineGit } from "./git";
 import { replay } from "./replay";
-import { changeSchema, sha, type Change } from "./schema";
+import { headSchema } from "../../../adapters/src/fork/identity";
+import { changeSchema, type Change } from "./schema";
 
 type Repository = Pick<OfflineGit, "file" | "commit" | "verify">;
-type Options = WorkerOptions & { at: number; parent?: string };
+type Options = WorkerOptions & { at: number; base?: Base; parent?: string };
 type Ports = {
-  open: (install: Installation, signal?: AbortSignal) => Promise<Repository>;
+  open: (
+    install: Installation,
+    base: Base,
+    signal?: AbortSignal,
+  ) => Promise<Repository>;
   format: typeof format;
   lab: (
     install: Installation,
@@ -46,14 +57,16 @@ export function pipeline(ports: Ports) {
       signal?.throwIfAborted();
       validateOwner(owner);
       check(Number.isSafeInteger(at) && at >= 0 && typeof exec === "function");
-      const parent = sha.parse(options.parent ?? target.baseSha);
+      const base = baseSchema.default(target.baseSha).parse(options.base);
+      const { parent = base } = options;
+      if (parent !== base) headSchema.parse(parent);
       const entries = group(studies);
       const {
         study: { module, timezone },
         patch: { path },
       } = entries[0];
       stage = "source verification";
-      const db = await ports.open(install, signal);
+      const db = await ports.open(install, base, signal);
       const original = await pinned(db, install, path);
       const source = await pinned(
         db,
@@ -79,7 +92,7 @@ export function pipeline(ports: Ports) {
       stage = "commit";
       const record = {
         version: 1,
-        base: target.baseSha,
+        base,
         parent,
         module,
         timezone,
@@ -105,7 +118,7 @@ export function pipeline(ports: Ports) {
     try {
       signal?.throwIfAborted();
       const record = changeSchema.parse(input);
-      const db = await ports.open(install, signal);
+      const db = await ports.open(install, record.base, signal);
       const original = await db.file(record.path);
       const addition = parseAppend(record.diff, record.path);
       check(addition && record.beforeDigest === digest(original));

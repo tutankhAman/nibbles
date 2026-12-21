@@ -7,7 +7,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { digest, target } from "../../../contracts/src";
+import { digest, forkBase, target, type Base } from "../../../contracts/src";
 import { example } from "../bundle/example";
 import { source } from "./fixtures";
 import { pipeline } from "./pipeline";
@@ -18,7 +18,7 @@ afterEach(() => {
   for (const root of roots.splice(0))
     rmSync(root, { force: true, recursive: true });
 });
-async function setup() {
+async function setup(expectedBase: Base = target.baseSha) {
   const { study, patch, originalTest, testSource, test: run } = await example();
   const root = realpathSync(mkdtempSync(join(import.meta.dir, ".pipeline-")));
   roots.push(root);
@@ -43,7 +43,8 @@ async function setup() {
   };
   const formatted = testSource.replace("expect(", "expect(\n  ");
   const ports = pipeline({
-    async open() {
+    async open(_, base) {
+      expect(base).toBe(expectedBase);
       return {
         file: async (p: string) =>
           p === patch.path
@@ -56,7 +57,7 @@ async function setup() {
           expect([original, candidate, parent, at]).toEqual([
             originalTest,
             formatted,
-            target.baseSha,
+            expectedBase,
             options.at,
           ]);
           expect(record.afterDigest).toBe(digest(formatted));
@@ -67,7 +68,7 @@ async function setup() {
           expect([original, candidate, parent, commit]).toEqual([
             originalTest,
             formatted,
-            target.baseSha,
+            expectedBase,
             head,
           ]);
           expect(record.afterDigest).toBe(digest(formatted));
@@ -113,6 +114,34 @@ test("prepare the formatted candidate before committing and verify the stored ch
     ).rejects.toThrow();
   }
   expect(calls.filter((x) => x === "verify")).toHaveLength(1);
+});
+test("online publication prepares and verifies against the selected fork base", async () => {
+  const { ports, install, study, options, calls } = await setup(forkBase);
+  const change = await ports.prepareChange(install, [study], {
+    ...options,
+    base: forkBase,
+  });
+  expect(change.base).toBe(forkBase);
+  expect(change.parent).toBe(forkBase);
+  await ports.verifyChange(install, change);
+  expect(calls).toEqual([
+    "format",
+    ...Array(6).fill("test"),
+    "commit",
+    "verify",
+  ]);
+});
+test("cross-base and zero parents fail before formatting", async () => {
+  for (const base of [target.baseSha, forkBase] as const) {
+    const { ports, install, study, options, calls } = await setup(base);
+    const other = base === forkBase ? target.baseSha : forkBase;
+    for (const parent of [other, "0".repeat(40)]) {
+      await expect(
+        ports.prepareChange(install, [study], { ...options, base, parent }),
+      ).rejects.toThrow("Change validation failed");
+    }
+    expect(calls).toBeEmpty();
+  }
 });
 test("a stale local file, invalid owner, invalid parent, cancellation or missing pinned Git store stops the pipeline", async () => {
   const { ports, install, path, study, calls, options } = await setup();
