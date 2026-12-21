@@ -5,6 +5,7 @@ import { execute, minimalEnv } from "./execute";
 import {
   fetchTarget,
   verifyForkBase,
+  verifyForkTip,
   verifyTarget,
   withWorktree,
   targetSha,
@@ -222,6 +223,9 @@ async function buildCache(
   dockerUser();
   await checked("Git checkout failed", async () => {
     await fetchTarget(stage, options);
+    await checked("Fork base verification failed", () =>
+      verifyForkTip(stage, options),
+    );
     await withWorktree(
       stage,
       (dir) =>

@@ -136,6 +136,25 @@ export async function verifyTarget(
     throw new Error("Git verification failed");
 }
 
+// FETCH_HEAD is shared by all callers. Check main using this process's response.
+export async function verifyForkTip(
+  install: Installation,
+  options: HostOptions,
+) {
+  if (options.offline) throw Error("Git offline");
+  const branch = "refs/heads/main";
+  const tip = await run(
+    install,
+    options,
+    "ls-remote",
+    "--exit-code",
+    "--refs",
+    origin,
+    branch,
+  );
+  if (tip !== `${forkBase}\t${branch}`) invalid();
+}
+
 // The reviewed blobs differ only at line 7 (ubuntu-latest → ubuntu-24.04).
 // Match the complete raw tree delta, including modes and NUL delimiters.
 const forkDelta =
@@ -177,18 +196,7 @@ export async function verifyForkBase(
       )) !== forkDelta
     )
       invalid();
-    // FETCH_HEAD is shared by all callers. Check main using this process's response.
-    if (!options.offline) {
-      const branch = "refs/heads/main";
-      const tip = await git(
-        "ls-remote",
-        "--exit-code",
-        "--refs",
-        origin,
-        branch,
-      );
-      if (tip !== `${forkBase}\t${branch}`) invalid();
-    }
+    if (!options.offline) await verifyForkTip(install, options);
   } catch {
     if (options.signal?.aborted) throw new Error("Command aborted");
     throw new Error("Fork base verification failed");

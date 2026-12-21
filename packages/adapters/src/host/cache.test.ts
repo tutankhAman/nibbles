@@ -680,3 +680,23 @@ test("an old source-only cache remains replayable but a moved fork blocks live p
   expect(await setup({ exec: drift, offline: true })).toEqual(original);
   expect(calls.some((c) => c.argv.includes("fetch"))).toBeFalse();
 });
+
+test("fork drift on a cold cache stops before Docker and is checked again after installation", async () => {
+  const drift = (at: number) => {
+    let count = 0;
+    return setup({
+      exec: async (command) => {
+        const result = await exec(command);
+        if (command.argv.includes("ls-remote") && ++count === at)
+          return { ...result, stdout: targetSha + "\trefs/heads/main\n" };
+        return result;
+      },
+    });
+  };
+  await expect(drift(1)).rejects.toThrow("Fork base verification failed");
+  expect(imageCommands()).toHaveLength(0);
+  expect(existsSync(join(root, "installed"))).toBeFalse();
+  await expect(drift(2)).rejects.toThrow("Fork base verification failed");
+  expect(imageCommands()).toHaveLength(3);
+  expect(existsSync(join(root, "installed"))).toBeFalse();
+});
