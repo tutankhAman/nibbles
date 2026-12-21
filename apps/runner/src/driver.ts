@@ -40,10 +40,9 @@ import { livePublisher } from "./publish/live";
 import { runScope } from "./scope";
 import type { Work } from "./work";
 
-export type Session = ((
-  work: Work,
-  drain: AbortSignal,
-) => Promise<Study | null>) & {
+type RunSlot = (work: Work, drain: AbortSignal) => Promise<Study | null>;
+export type Session = RunSlot & {
+  scan?: RunSlot;
   publish?: (work: Work, study: Study, drain: AbortSignal) => Promise<void>;
 };
 type Pin = (binding: string) => void;
