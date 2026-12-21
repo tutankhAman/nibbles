@@ -34,7 +34,7 @@ function allowed(entry: Entry, method: Method, seen: Observation) {
     seen.state === "draft" && seen.head === entry.parent && seen.pr === entry.pr
   );
 }
-function confirmed(
+export function confirmed(
   entry: Entry,
   method: Method,
   seen?: Observation,
@@ -57,7 +57,7 @@ function blocked(entry: Entry, seen: Observation): Update {
   return { state: "conflict" };
 }
 
-function job(entry: Entry, method: Method) {
+export function job(entry: Entry, method: Method) {
   const { shiftId, slot, round, key, head, parent, changeRef } = entry;
   const jobId = slot + ".fork." + round + "." + method;
   return {
