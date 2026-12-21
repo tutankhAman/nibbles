@@ -195,3 +195,40 @@ test("finding links proof, patch, mutation and module", () => {
       c.findingSchema.safeParse({ ...finding, ...invalid }).success,
     ).toBeFalse();
 });
+
+test("evidence cannot certify removals, replacements or a mode change", () => {
+  const p = patchFor();
+  for (const diff of [
+    p.diff.replace("100644", "100755"),
+    p.diff.replace("+1,2", "+1").replace("\n existing", "\n-existing"),
+    p.diff
+      .replace("-1 +1,2", "-1,2 +1,2")
+      .replace("\n existing", "\n-removed\n existing"),
+    p.diff.replace("-1 +1,2", "-1 +8,2"),
+    p.diff.trimEnd(),
+  ])
+    expect(
+      c.patchSchema.safeParse({ ...p, diff, id: c.digest(diff) }).success,
+    ).toBeFalse();
+});
+
+test("an empty baseline or a previously killed mutant earns no verified finding", () => {
+  const finding = evidence();
+  const runs = finding.proof.runs.map((r) => ({ ...r, passed: r.passed - 3 }));
+  expect(
+    c.proofSchema.safeParse({ ...finding.proof, runs }).success,
+  ).toBeFalse();
+  for (const status of [
+    "Killed",
+    "Timeout",
+    "NoCoverage",
+    "Ignored",
+    "Invalid",
+  ])
+    expect(
+      c.findingSchema.safeParse({
+        ...finding,
+        mutation: { ...finding.mutation, status },
+      }).success,
+    ).toBeFalse();
+});

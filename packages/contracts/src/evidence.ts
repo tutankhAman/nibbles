@@ -64,28 +64,25 @@ export function makeMutation(fields: MutationFields): Mutation {
 function addedBlock(diff: string, path: string): string | undefined {
   const lines = diff.split("\n");
   if (lines.shift() !== `diff --git a/${path} b/${path}`) return;
-  if (/^index [\da-f]+\.\.[\da-f]+(?: \d{6})?$/.test(lines[0])) lines.shift();
+  if (/^index [\da-f]+\.\.[\da-f]+(?: 100644)?$/.test(lines[0])) lines.shift();
   if (lines.shift() !== `--- a/${path}` || lines.shift() !== `+++ b/${path}`)
     return;
-  if (lines.at(-1) === "") lines.pop();
-  let before = 0,
-    after = 0;
-  const additions: string[] = [];
-  for (const line of lines) {
-    const header = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
-    if (header) {
-      if (before || after) return;
-      before = Number(header[1] ?? 1);
-      after = Number(header[2] ?? 1);
-      continue;
-    }
-    if (!/^[ +-]/.test(line)) return;
-    if (line[0] !== "+") before--;
-    if (line[0] !== "-") after--;
-    if (line[0] === "+") additions.push(line.slice(1));
-  }
-  if (before || after || !additions.length) return;
-  return additions.join("\n") + "\n";
+  if (lines.pop() !== "") return;
+  const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(
+    lines.shift() ?? "",
+  );
+  if (!header || header[1] !== header[3]) return;
+  const context = Number(header[2] ?? 1);
+  if (lines.length !== Number(header[4] ?? 1) || context >= lines.length)
+    return;
+  if (!lines.every((line, i) => line.startsWith(i < context ? " " : "+")))
+    return;
+  return (
+    lines
+      .slice(context)
+      .map((line) => line.slice(1))
+      .join("\n") + "\n"
+  );
 }
 
 export const patchSchema = z
@@ -137,16 +134,19 @@ export type Run = z.infer<typeof runSchema>;
 function verified(runs: Run[]): boolean {
   if (runs.length !== stages.length) return false;
   const baseline = runs[0];
-  return runs.every((run, i) => {
-    const changed = run.stage === "changed";
-    return (
-      run.stage === stages[i] &&
-      run.skipped === baseline.skipped &&
-      run.outcome === (changed ? "assertion" : "passed") &&
-      run.failed === (changed ? 1 : 0) &&
-      run.passed === baseline.passed + Number(i >= 2 && !changed)
-    );
-  });
+  return (
+    baseline.passed > 0 &&
+    runs.every((run, i) => {
+      const changed = run.stage === "changed";
+      return (
+        run.stage === stages[i] &&
+        run.skipped === baseline.skipped &&
+        run.outcome === (changed ? "assertion" : "passed") &&
+        run.failed === (changed ? 1 : 0) &&
+        run.passed === baseline.passed + Number(i >= 2 && !changed)
+      );
+    })
+  );
 }
 export const proofSchema = z
   .strictObject({
@@ -176,6 +176,7 @@ export const findingSchema = z
   })
   .refine(
     ({ mutation, patch, proof, id }) =>
+      (proof.verdict !== "verified" || mutation.status === "Survived") &&
       mutation.module === patch.module &&
       mutation.id === proof.mutationId &&
       patch.id === proof.patchId &&
