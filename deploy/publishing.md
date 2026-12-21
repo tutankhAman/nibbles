@@ -22,6 +22,8 @@ A trial works without a SonarQube project. A full shift requires a fresh SonarQu
 
 Online preparation checks that fork main matches the pinned commit and that its first parent is the source revision. The first fetch goes into a separate staging directory. Later preparations reuse the verified Git objects and check the remote tip again. The only allowed change is [the browser workflow update](https://github.com/tutankhAman/date-fns/pull/2) from `ubuntu-latest` to `ubuntu-24.04`. Nibbles checks the path, file mode and both Git blobs. A different tip or delta stops preparation before model work. A full shift also requires the same SonarQube analysis ID and revision before and after reading the module measurements.
 
+Before each new model request, Nibbles reads the fork's main revision again. If the read fails or the revision changes, the runner stops with reason `preflight` before reserving that request. If the authorization check before a write or repair detects a changed base or an unprotected main branch, the runner keeps the committed local study and stops the shift. Cached model results and offline replay need no network check.
+
 Use the [current sample plan](local-plan.json) for a new shift. Historical plans, receipts and evidence retain their original fingerprints. An interrupted shift on the old base stops at preflight. Keep its records intact and use a fresh launch key for any separately approved run. Offline replay needs only the original prepared source cache and image.
 
 ### How Nibbles orders work
@@ -35,6 +37,8 @@ One frozen ranking determines scope order through restarts. Each score is a sum 
 | Complexity | One point per unit above one, up to 20 |
 | Recent changes | Three points per source edit in up to 99 first-parent commits, up to 15 |
 | Unresolved survivors | Five points each, up to 25 |
+
+The two approved revisions use identical test inputs. For each module, Nibbles can use the latest unresolved survivor count from either revision. The SonarQube measurements for a new shift must still match the current fork revision.
 
 Missing inputs remain unknown and earn no points. The [saved schedule](../examples/draft/ranking.json) includes the original position, resulting rank and where each module would rank without each factor. An unknown history means no usable prior result was found within the bounded search. Review the reported score alongside the number of mutations actually assessed.
 
