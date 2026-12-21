@@ -181,7 +181,12 @@ function project(
     );
   }
   const totals: Record<string, number> = {};
-  for (const key of ["inputTokens", "outputTokens", "totalTokens"] as const) {
+  for (const key of [
+    "inputTokens",
+    "outputTokens",
+    "reasoningTokens",
+    "totalTokens",
+  ] as const) {
     const n = usage?.[key];
     if (n != null) totals[key] = count.parse(n);
   }

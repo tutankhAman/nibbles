@@ -53,7 +53,7 @@ function setup(
   choice = "1",
   planner: ModelResponse = {
     content: "boundary",
-    usage: { inputTokens: 0 },
+    usage: { inputTokens: 0, reasoningTokens: 7 },
     raw: "private",
   },
 ) {
@@ -198,7 +198,7 @@ test("Omega resumes after engineering and publishes linked local evidence once",
   ).toEqual(["meta", "meta", "tirion"]);
   expect(JSON.parse(results.get(refs.get("planner")!)!)).toEqual({
     content: "boundary",
-    usage: { inputTokens: 0 },
+    usage: { inputTokens: 0, reasoningTokens: 7 },
   });
   expect(JSON.stringify([...results.values()])).not.toContain("private");
 });
