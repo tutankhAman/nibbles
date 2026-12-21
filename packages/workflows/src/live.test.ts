@@ -366,3 +366,43 @@ test("the runner generation reaches local worktrees and real Lab construction on
   await replay.patch(name, proposal);
   expect(JSON.stringify(exec.mock.calls)).not.toContain(owner);
 });
+
+test("live generation validates a local snapshot once and defers provider work", async () => {
+  const { live, dirs, exec } = fixture();
+  await expect(
+    live.prepareGeneration(mutation, "Bearer private"),
+  ).rejects.toThrow(/^Invalid proposal$/);
+  const send = await live.prepareGeneration(mutation, "check endpoint");
+  expect(exec).not.toHaveBeenCalled();
+  expect(dirs).toHaveLength(2);
+  rmSync(dirs[1], { recursive: true });
+  expect((await send()).proposal).toEqual(proposal);
+  expect(exec.mock.calls[0][0].input).toContain("check endpoint");
+  expect(exec.mock.calls[0][0].input).toContain(JSON.stringify(originalTest));
+  await expect(send()).rejects.toThrow(/^Invalid proposal$/);
+  expect(exec).toHaveBeenCalledTimes(1);
+  expect(dirs).toHaveLength(2);
+});
+
+test("cancelling after input preparation prevents dispatch", async () => {
+  const { live, controller, exec } = fixture();
+  const send = await live.prepareGeneration(mutation);
+  controller.abort("private");
+  await expect(send()).rejects.toThrow(/^Command cancelled$/);
+  expect(exec).not.toHaveBeenCalled();
+});
+
+test("a prompt guard rejects module documentation during preparation", async () => {
+  const annotated = source + "// token: private\n";
+  const { live, exec } = fixture((folder) =>
+    writeFileSync(join(folder, "index.ts"), annotated),
+  );
+  const current = makeMutation({
+    ...mutation,
+    sourceDigest: digest(annotated),
+  });
+  await expect(live.prepareGeneration(current)).rejects.toThrow(
+    /^Invalid proposal$/,
+  );
+  expect(exec).not.toHaveBeenCalled();
+});
