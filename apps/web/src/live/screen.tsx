@@ -4,6 +4,7 @@ import type { Actions } from "../navigation";
 import type { Route } from "../routes";
 import type { Dashboard } from "./api";
 import { download, logBlob, patchBlob } from "./download";
+import type { Refresh } from "./evidence";
 import { useEvidence } from "./queries";
 import { readWindow, type Snapshot } from "./snapshot";
 import { RecordedView } from "./views";
@@ -14,7 +15,7 @@ type Props = {
   data: Snapshot;
   actions: Actions;
   stale: boolean;
-  onRetry: () => void;
+  onRetry: Refresh;
   onBack: (route: Route) => void;
   onDone: () => void;
 };
@@ -24,7 +25,12 @@ type Operation = "end" | "pause" | "resume";
 export function ShiftScreen(props: Props) {
   const { api, route, data, onRetry } = props;
   const { shiftId: id, revision, cursor } = data.report;
-  const { page, proof, error, retry } = useEvidence(api, route, data);
+  const { pair, refreshing, error, retry } = useEvidence(
+    api,
+    route,
+    data,
+    onRetry,
+  );
   const [upper, setUpper] = useState<number>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string>();
@@ -92,16 +98,21 @@ export function ShiftScreen(props: Props) {
     }, "The command outcome is uncertain. Refresh the shift before trying again.");
   }
 
+  const failure = error && (
+    <div role="alert" className="live-tools">
+      {pair
+        ? "Could not update evidence. Showing the last confirmed version."
+        : "Could not load the requested evidence."}
+      <button type="button" onClick={retry}>
+        Retry evidence
+      </button>
+    </div>
+  );
+  if (failure && !pair) return failure;
   return (
     <>
-      {error && (
-        <div role="alert" className="live-tools">
-          Could not load the requested evidence.
-          <button type="button" onClick={() => void retry()}>
-            Retry evidence
-          </button>
-        </div>
-      )}
+      {failure}
+      {refreshing && !error && <p role="status">Updating evidence…</p>}
       {upper !== undefined && windowQuery.isError && (
         <div role="alert" className="live-tools">
           Could not load the event window.
@@ -131,9 +142,10 @@ export function ShiftScreen(props: Props) {
       {loading && <p role="status">Loading events…</p>}
       <RecordedView
         {...props}
-        data={{ ...data, events }}
-        page={page}
-        proof={proof}
+        data={pair?.snapshot ?? { ...data, events }}
+        page={pair?.page}
+        proof={pair?.proof}
+        stale={props.stale || refreshing || error}
         busy={busy || loading}
         {...(!loading && first !== undefined && first > 1
           ? { onOlder: () => setUpper(first - 1) }

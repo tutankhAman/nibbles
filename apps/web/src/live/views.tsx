@@ -168,7 +168,7 @@ export function RecordedView(props: RecordedViewProps) {
           }
           onProof={actions.onProof}
           onReport={() => actions.onReport()}
-          onDownload={props.onPatch}
+          onDownload={stale || busy ? undefined : props.onPatch}
         />
       );
   }

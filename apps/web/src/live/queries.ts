@@ -3,6 +3,7 @@ import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import type { Dashboard } from "./api";
 import type { Route } from "../routes";
 import type { createSession } from "./session";
+import { readEvidence, type Refresh } from "./evidence";
 import { readSnapshot, type Snapshot } from "./snapshot";
 import { watchShift } from "./watch";
 
@@ -14,7 +15,7 @@ export function useLiveSnapshot(
   data: Snapshot | null | undefined;
   loading: boolean;
   stale: boolean;
-  retry: () => void;
+  retry: Refresh;
 } {
   const id = "shiftId" in route ? route.shiftId : undefined;
   const { data, isLoading, isError, refetch } = useQuery({
@@ -72,8 +73,9 @@ export function useLiveSnapshot(
     data,
     loading: isLoading,
     stale: isError || (activeId !== undefined && disconnected === activeId),
-    retry: () => {
-      void refetch();
+    retry: async () => {
+      const next = await refetch();
+      return next.isError ? undefined : next.data;
     },
   };
 }
@@ -143,55 +145,41 @@ export function useRecent(
 export function useEvidence(
   api: Dashboard,
   route: Route,
-  data: Snapshot | null | undefined,
+  data: Snapshot,
+  refresh: Refresh,
 ) {
-  const findings = route.view === "findings" ? route : undefined;
-  const detail = route.view === "proof" ? route : undefined;
-  const cursor = data?.report.cursor;
-  const revision = data?.report.revision;
-  const page = useQuery({
-    queryKey: [
-      "findings",
-      findings?.shiftId,
-      findings?.query,
-      cursor,
-      revision,
-    ],
+  const request =
+    route.view === "findings" || route.view === "proof" ? route : undefined;
+  // Keep a matched snapshot and its evidence mounted through live updates.
+  // A different shift, filter, page, slot or mutation gets a separate entry.
+  const {
+    data: pair,
+    isError,
+    isFetching,
+    refetch,
+  } = useQuery({
+    queryKey: ["evidence", request],
     queryFn: ({ signal }) => {
-      if (!findings) throw new Error("Findings route required");
-      return api.findings(findings.shiftId, findings.query, signal);
+      if (!request) throw new Error("Evidence route required");
+      return readEvidence(api, request, data, refresh, signal);
     },
-    enabled: findings !== undefined && data != null,
+    enabled: request !== undefined,
     retry: false,
   });
-  const proof = useQuery({
-    queryKey: [
-      "proof",
-      detail?.shiftId,
-      detail?.slot,
-      detail?.mutationId,
-      cursor,
-      revision,
-    ],
-    queryFn: ({ signal }) => {
-      if (!detail) throw new Error("Proof route required");
-      return api.proof(detail.shiftId, detail.slot, detail.mutationId, signal);
-    },
-    enabled: detail !== undefined && data != null,
-    retry: false,
-  });
+  const seen = pair?.snapshot.report;
+  const behind =
+    seen !== undefined &&
+    (seen.cursor < data.report.cursor || seen.revision < data.report.revision);
+  useEffect(() => {
+    if (behind && !isFetching && !isError) void refetch();
+  }, [behind, isFetching, isError, refetch]);
 
   return {
-    page: findings && data ? page.data : undefined,
-    proof: detail && data ? proof.data : undefined,
-    error:
-      data != null &&
-      ((findings !== undefined && page.isError) ||
-        (detail !== undefined && proof.isError)),
+    pair,
+    refreshing: pair !== undefined && (behind || isFetching),
+    error: isError,
     retry: () => {
-      if (!data) return;
-      if (findings) void page.refetch();
-      if (detail) void proof.refetch();
+      void refetch();
     },
   };
 }
