@@ -161,8 +161,8 @@ export class Sessions {
     ) {
       return unauthorized();
     }
+    // Loopback cookies span ports. Require the independent in-memory key on reads too.
     if (
-      request.method !== "GET" &&
       !matches(
         request.headers.get("x-nibbles-csrf"),
         session.csrf,
@@ -230,9 +230,8 @@ export class Sessions {
     const lease = this.authorize(request);
     if (lease instanceof Response) return lease;
     if (path === "/v1/session") {
-      const session = this.#session;
-      if (!session || !lease.active()) return unauthorized();
-      return reply(200, { csrf: session.csrf });
+      if (!lease.active()) return unauthorized();
+      return reply(204);
     }
 
     const body = await readBody(request);

@@ -6,8 +6,8 @@ import { sessionSeconds } from "./loopback";
 
 const host = "127.0.0.1:3757";
 const origin = "http://" + host;
-function get(path = "/v1/session", cookie = "") {
-  return new Request(origin + path, { headers: { host, cookie } });
+function get(path = "/v1/session", headers: Record<string, string> = {}) {
+  return new Request(origin + path, { headers: { host, ...headers } });
 }
 function post(
   path: string,
@@ -41,7 +41,7 @@ async function login(sessions: Sessions, code = sessions.issue()) {
     header,
     cookie,
     csrf,
-    writes: { cookie, "x-nibbles-csrf": csrf },
+    authHeaders: { cookie, "x-nibbles-csrf": csrf },
   };
 }
 function lease(sessions: Sessions, request: Request) {
@@ -68,7 +68,10 @@ test("pairing uses an independent terminal code, session cookie and in-memory CS
   await denied(await auth(sessions, get()), 401);
   const code = sessions.issue();
   expect(code).toMatch(/^[0-9a-f]{32}$/);
-  const { response, header, cookie, csrf } = await login(sessions, code);
+  const { response, header, cookie, csrf, authHeaders } = await login(
+    sessions,
+    code,
+  );
   expect(header).toContain("SameSite=Strict");
   expect(header).toContain("HttpOnly");
   expect(header).toContain("Max-Age=" + sessionSeconds);
@@ -80,11 +83,12 @@ test("pairing uses an independent terminal code, session cookie and in-memory CS
   expect(header).not.toContain(code);
   expect(JSON.stringify(sessions)).not.toContain(csrf);
   expect(JSON.stringify(sessions)).not.toContain(cookie.split("=")[1]);
-  const refresh = await auth(sessions, get("/v1/session", cookie));
+  const refresh = await auth(sessions, get("/v1/session", authHeaders));
   expect(refresh.headers.has("set-cookie")).toBeFalse();
-  expect(await refresh.json()).toEqual({ csrf });
+  expect(refresh.status).toBe(204);
+  expect(await refresh.text()).toBe("");
   await denied(await auth(sessions, pair(code)));
-  const authorized = lease(sessions, get("/v1/shifts", cookie));
+  const authorized = lease(sessions, get("/v1/shifts", authHeaders));
   expect(authorized.active()).toBeTrue();
   expect(JSON.stringify(authorized)).toBe("{}");
 });
@@ -129,14 +133,17 @@ test("session lifetime is absolute and a clock rollback cannot revive access", a
   now += 1;
   await denied(await auth(sessions, pair(invalid)));
   const first = await login(sessions);
-  const view = lease(sessions, get("/v1/shifts", first.cookie));
+  const view = lease(sessions, get("/v1/shifts", first.authHeaders));
   now += sessionSeconds * 1000 - 1;
   expect(view.active()).toBeTrue();
   now += 1;
   expect(view.active()).toBeFalse();
-  await denied(await auth(sessions, get("/v1/session", first.cookie)), 401);
+  await denied(
+    await auth(sessions, get("/v1/session", first.authHeaders)),
+    401,
+  );
   const second = await login(sessions);
-  const active = lease(sessions, get("/v1/shifts", second.cookie));
+  const active = lease(sessions, get("/v1/shifts", second.authHeaders));
   now -= 1;
   expect(active.active()).toBeFalse();
   now += 1;
@@ -145,28 +152,32 @@ test("session lifetime is absolute and a clock rollback cannot revive access", a
 
 test("same-origin writes require both the cookie and matching CSRF token", async () => {
   const sessions = new Sessions(3757);
-  const { cookie, csrf, writes } = await login(sessions);
+  const { cookie, csrf, authHeaders } = await login(sessions);
   const send = (headers: Record<string, string>) =>
     post("/v1/shifts", "{}", headers);
-  expect(lease(sessions, send(writes)).active()).toBeTrue();
+  expect(lease(sessions, send(authHeaders)).active()).toBeTrue();
   await denied(sessions.authorize(send({ "x-nibbles-csrf": csrf })), 401);
   await denied(sessions.authorize(send({ cookie })));
-  await denied(sessions.authorize(send({ ...writes, origin: "null" })));
-  await denied(sessions.authorize(send({ ...writes, host: "localhost:3757" })));
+  await denied(sessions.authorize(send({ ...authHeaders, origin: "null" })));
   await denied(
-    sessions.authorize(send({ ...writes, "x-nibbles-csrf": "invalid" })),
+    sessions.authorize(send({ ...authHeaders, host: "localhost:3757" })),
   );
-  const duplicate = send(writes);
+  await denied(
+    sessions.authorize(send({ ...authHeaders, "x-nibbles-csrf": "invalid" })),
+  );
+  const duplicate = send(authHeaders);
   duplicate.headers.append("X-Nibbles-CSRF", csrf);
   await denied(sessions.authorize(duplicate));
   await denied(
-    sessions.authorize(send({ ...writes, cookie: cookie + "; " + cookie })),
+    sessions.authorize(
+      send({ ...authHeaders, cookie: cookie + "; " + cookie }),
+    ),
     401,
   );
-  const old = lease(sessions, get("/v1/shifts", cookie));
+  const old = lease(sessions, get("/v1/shifts", authHeaders));
   const replacement = await login(sessions);
   expect(old.active()).toBeFalse();
-  await denied(sessions.authorize(send(writes)), 401);
+  await denied(sessions.authorize(send(authHeaders)), 401);
   await denied(
     sessions.authorize(
       send({ cookie: replacement.cookie, "x-nibbles-csrf": csrf }),
@@ -176,22 +187,24 @@ test("same-origin writes require both the cookie and matching CSRF token", async
 
 test("logout requires a protected, empty JSON object and invalidates outstanding leases", async () => {
   const sessions = new Sessions(3757);
-  const { cookie, writes } = await login(sessions);
-  const view = lease(sessions, get("/v1/shifts", cookie));
+  const { cookie, authHeaders } = await login(sessions);
+  const view = lease(sessions, get("/v1/shifts", authHeaders));
   await denied(await auth(sessions, post("/v1/logout", "{}", { cookie })));
-  await denied(await auth(sessions, post("/v1/logout", '{"x":true}', writes)));
+  await denied(
+    await auth(sessions, post("/v1/logout", '{"x":true}', authHeaders)),
+  );
   expect(view.active()).toBeTrue();
-  const response = await auth(sessions, post("/v1/logout", "{}", writes));
+  const response = await auth(sessions, post("/v1/logout", "{}", authHeaders));
   expect(response.status).toBe(204);
   expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
   expect(await response.text()).toBe("");
   expect(view.active()).toBeFalse();
-  await denied(await auth(sessions, get("/v1/session", cookie)), 401);
+  await denied(await auth(sessions, get("/v1/session", authHeaders)), 401);
   const next = await login(sessions);
   const code = sessions.issue();
   sessions.revoke();
   await denied(await auth(sessions, pair(code)));
-  await denied(await auth(sessions, get("/v1/session", next.cookie)), 401);
+  await denied(await auth(sessions, get("/v1/session", next.authHeaders)), 401);
 });
 
 test("pairing accepts only a short unambiguous payload on its dedicated endpoint", async () => {
@@ -284,32 +297,32 @@ test("a delayed logout cannot invalidate a replacement session", async () => {
   const source = pendingBody();
   const pending = auth(
     sessions,
-    post("/v1/logout", source.body, previous.writes),
+    post("/v1/logout", source.body, previous.authHeaders),
   );
   await source.waiting;
   const replacement = await login(sessions);
   source.finish("{}");
   await denied(await pending, 401);
   expect(
-    lease(sessions, get("/v1/shifts", replacement.cookie)).active(),
+    lease(sessions, get("/v1/shifts", replacement.authHeaders)).active(),
   ).toBeTrue();
 });
 
 test("a session lease expires on request cancellation or invalid time", async () => {
   let now = 0;
   const sessions = new Sessions(3757, () => now);
-  const { cookie } = await login(sessions);
+  const { authHeaders } = await login(sessions);
   const abort = new AbortController();
   const current = lease(
     sessions,
     new Request(origin + "/v1/shifts", {
-      headers: { host, cookie },
+      headers: { host, ...authHeaders },
       signal: abort.signal,
     }),
   );
   abort.abort();
   expect(current.active()).toBeFalse();
-  const second = lease(sessions, get("/v1/shifts", cookie));
+  const second = lease(sessions, get("/v1/shifts", authHeaders));
   now = Number.NaN;
   expect(second.active()).toBeFalse();
   expect(() => sessions.issue()).toThrow();
@@ -317,8 +330,11 @@ test("a session lease expires on request cancellation or invalid time", async ()
 
 test("logout fences a pending page of real recorded events", async () => {
   const sessions = new Sessions(3757);
-  const { cookie, writes } = await login(sessions);
-  const request = get("/v1/shifts/" + shiftId + "/events?after=61", cookie);
+  const { authHeaders } = await login(sessions);
+  const request = get(
+    "/v1/shifts/" + shiftId + "/events?after=61",
+    authHeaders,
+  );
   const access = lease(sessions, request);
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -337,9 +353,9 @@ test("logout fences a pending page of real recorded events", async () => {
   );
   const received = stream.text();
   await started.promise;
-  expect((await auth(sessions, post("/v1/logout", "{}", writes))).status).toBe(
-    204,
-  );
+  expect(
+    (await auth(sessions, post("/v1/logout", "{}", authHeaders))).status,
+  ).toBe(204);
   release.resolve();
   expect(await received).toBe(
     ': connected\n\nevent: expired\ndata: {"cursor":61}\n\n',
@@ -359,4 +375,36 @@ test("a body reader failure cannot leak its diagnostic or revoke the pending cod
   await consumed.text();
   await denied(await auth(sessions, consumed));
   await login(sessions, code);
+});
+
+test("a cookie alone cannot recover the session or authorize reads and event streams", async () => {
+  const sessions = new Sessions(3757);
+  const { cookie, csrf, authHeaders } = await login(sessions);
+  await denied(await auth(sessions, get("/v1/session", { cookie })));
+  for (const path of [
+    "/v1/session",
+    "/v1/shifts",
+    "/v1/shifts/" + shiftId + "/events?after=1",
+  ]) {
+    const read = (headers: Record<string, string>) =>
+      sessions.authorize(get(path, headers));
+    await denied(read({ cookie }));
+    await denied(read({ "x-nibbles-csrf": csrf }), 401);
+    await denied(read({ cookie, "x-nibbles-csrf": cookie.split("=")[1] }));
+    await denied(read({ ...authHeaders, origin: "http://127.0.0.1:8080" }));
+    const duplicate = get(path, authHeaders);
+    duplicate.headers.append("X-Nibbles-CSRF", csrf);
+    await denied(sessions.authorize(duplicate));
+    expect(lease(sessions, get(path, authHeaders)).active()).toBeTrue();
+  }
+  const replacement = await login(sessions);
+  await denied(
+    await auth(
+      sessions,
+      get("/v1/session", {
+        cookie: replacement.cookie,
+        "x-nibbles-csrf": csrf,
+      }),
+    ),
+  );
 });
