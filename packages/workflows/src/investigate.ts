@@ -32,7 +32,7 @@ export type Step = {
   input: unknown;
   charge?: "meta" | "tirion";
 };
-export type ForkReadRetry = (attempt: 2 | 3, delayMs: 300 | 1000) => void;
+export type ForkReadRetry = (attempt: 2 | 3, delayMs: number) => void;
 export type VerifyBase = (onRetry?: ForkReadRetry) => Promise<void>;
 export interface Tasks {
   perform<T>(
