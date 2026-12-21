@@ -1,6 +1,6 @@
 import type { ModelProvider } from "@future-agi/omega-core";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type {
   Installation,
   prepare,
@@ -16,17 +16,13 @@ import {
   investigate,
   type Ports,
 } from "../../../packages/workflows/src/investigate";
-import { summarize } from "../../../packages/workflows/src/proof";
 import { TrialLog } from "./trial-log";
-import { withReplayProgress } from "./trial-report";
+import { report, withReplayProgress, type TrialOutput } from "./trial-report";
 
-export type Io = {
-  dataRoot: string;
+export type Io = TrialOutput & {
   toolchain: string;
   apiKey?: string;
   signal?: AbortSignal;
-  out: (line: string) => void;
-  progress: (line: string) => void;
   prepare: typeof prepare;
   livePorts: (
     install: Installation,
@@ -66,89 +62,6 @@ const known = new Set([
   "Invalid investigation evidence",
   "Trial request limit reached",
 ]);
-
-const checks = {
-  baseline: "Original tests",
-  survivor: "Original tests on mutation",
-  clean: "New test on original",
-  repeat: "Repeat on original",
-  changed: "New test on mutation",
-  regression: "Regression and quality",
-};
-
-function report(io: Io, json: boolean, study: Study, studyPath: string) {
-  const { finding, shiftId: runId, holdout, property } = study;
-  const summary = summarize(study.mutations, finding ? [finding] : []);
-  const verdict = finding?.proof.verdict ?? "no-survivors";
-  const ok = verdict === "verified" || !finding;
-  if (json) {
-    io.out(
-      JSON.stringify({
-        runId,
-        studyPath,
-        verdict,
-        summary,
-        module: study.module,
-        timezone: study.timezone,
-        ...(!ok && { step: "proof", error: finding?.proof.reason }),
-      }),
-    );
-    return ok ? 0 : 1;
-  }
-  const { killed, survived, uncovered, detected, timeout, ignored, invalid } =
-    summary;
-  const total = killed + survived + uncovered;
-  const label =
-    verdict === "verified"
-      ? "Verified locally"
-      : finding
-        ? `${verdict}: ${finding.proof.reason}`
-        : "No surviving mutations";
-  io.out(`Nibbles · ${label}`);
-  io.out(`${study.module} · ${study.timezone} · ${runId.slice(0, 8)}`);
-  io.out(
-    `Caught before ${killed}/${total} → after ${killed + detected}/${total}`,
-  );
-  io.out(
-    `Excluded: ${timeout} timeouts · ${invalid} invalid · ${ignored} ignored`,
-  );
-  if (finding) {
-    const { mutation, patch, proof } = finding;
-    io.out(
-      `Mutation ${mutation.id.slice(0, 12)} · index.ts line ${mutation.start.line}`,
-    );
-    io.out(`Test: ${patch.title}`);
-    for (const run of proof.runs) {
-      const status =
-        run.stage === "changed" &&
-        run.outcome === "assertion" &&
-        (verdict === "verified" || proof.runs.length === 6)
-          ? "intended failure"
-          : run.outcome;
-      io.out(
-        `${run.stage.padEnd(11)} ${checks[run.stage].padEnd(27)} ${status.padEnd(16)} ${run.passed} passed, ${run.failed} failed, ${run.skipped} skipped`,
-      );
-    }
-  }
-  if (holdout)
-    io.out(`Holdout ${holdout.mutationId.slice(0, 12)}: ${holdout.outcome}`);
-  if (property) {
-    const sample = (s: typeof property.original) =>
-      `${s.failed ? "failed" : "passed"} (${s.numRuns} runs)`;
-    io.out(
-      `Property: original ${sample(property.original)} · mutation ${sample(property.mutant)}`,
-    );
-  }
-  const path = relative(io.dataRoot, studyPath);
-  if (path.startsWith("../")) io.out("Proof: supplied study.json");
-  else if (path.length <= 84) io.out(`Proof (data): ${path}`);
-  else {
-    const split = path.lastIndexOf("/", 80) + 1;
-    io.out(`Proof (data): ${path.slice(0, split)}`);
-    io.out(`              ${path.slice(split)}`);
-  }
-  return ok ? 0 : 1;
-}
 
 function trialSignal(parent?: AbortSignal) {
   const deadline = AbortSignal.timeout(300_000);

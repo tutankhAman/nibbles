@@ -238,6 +238,99 @@ test("offline progress tracks each dispatch and stops at the failed check", asyn
   expect(progress.join(" ")).not.toContain(root);
 });
 
+test("offline human report shows only the fresh changed assertion", async () => {
+  const { io, study, ports, out, json } = await fixture();
+  const path = await saveStudy(root, study);
+  const run = ports.test;
+  const detail = `src/${study.module}/test.ts:126:57 · expected true to be false`;
+  ports.test = async (name, options) => {
+    const result = await run(name, options);
+    return {
+      ...result,
+      detail: result.outcome === "assertion" ? detail : root,
+    };
+  };
+  expect(await commands(["replay", path], io)).toBe(0);
+  expect(out.join("\n")).toContain(detail);
+  expect(out.join("\n")).not.toContain(root);
+  out.length = 0;
+  expect(JSON.stringify((await json("replay", path)).result)).not.toContain(
+    detail,
+  );
+});
+
+test("human output distinguishes original detections from additions and stays compact", async () => {
+  const { io, study, ports, progress, out } = await fixture();
+  const run = ports.test;
+  ports.test = async (name, options) => {
+    const result = await run(name, options);
+    return {
+      ...result,
+      passed: result.passed + 3147,
+      skipped: 19,
+      detail:
+        result.outcome === "assertion"
+          ? `src/${study.module}/test.ts:131:5 · expected true to be false`
+          : "",
+    };
+  };
+  expect(await commands(["trial", "--live"], io)).toBe(0);
+  expect(out.join("\n")).toContain(
+    "1/2 original · 1 newly verified · 2/2 total",
+  );
+  expect(out.join("\n")).toContain("3148 passed");
+  expect(out.join("\n")).toContain("19 skipped");
+  expect(out.join("\n")).toContain("Property");
+  expect(out.join("\n")).toContain("Holdout");
+  expect(out.join("\n")).toContain("study.json");
+  expect(out.join("\n")).not.toContain(root);
+  const lines = [...progress, ...out].join("\n").split("\n");
+  expect(lines.length).toBeLessThanOrEqual(30);
+  expect(lines.every((line) => line.length <= 100)).toBe(true);
+});
+
+test("replay never prints arbitrary paths or assertion text from worker results", async () => {
+  const { io, study, ports, out } = await fixture();
+  const path = await saveStudy(join(root, "private"), study);
+  const run = ports.test;
+  const prefix = `src/${study.module}/test.ts:126:57 · expected true to be `;
+  for (const detail of [
+    prefix + "fixture-secret",
+    prefix + "false\n" + root,
+    prefix.replace(study.module, "private") + "false",
+    prefix + "9".repeat(101),
+  ]) {
+    ports.test = async (name, options) => ({
+      ...(await run(name, options)),
+      detail,
+    });
+    expect(await commands(["replay", path], io)).toBe(0);
+    const text = out.splice(0).join("\n");
+    expect(text).toContain("supplied study.json");
+    expect(text).not.toContain("private");
+    expect(text).not.toContain(prefix);
+    expect(text).not.toContain(root);
+  }
+});
+
+test.each([
+  [null, "No mutations found"],
+  ["Timeout", "No measured mutations"],
+  ["NoCoverage", "1 uncovered"],
+  ["Killed", "No surviving mutations"],
+] as const)(
+  "human report distinguishes %s results from false detections",
+  async (status, label) => {
+    const { io, study, out } = await fixture("NONE");
+    study.mutations = status ? [{ ...study.mutations[1], status }] : [];
+    expect(await commands(["trial", "--live"], io)).toBe(0);
+    const text = out.join("\n");
+    expect(text).toContain(label);
+    expect(text).toContain("1 passed");
+    expect(text).not.toContain("0/0");
+  },
+);
+
 test("zero survivors and rejected proofs save different truthful outcomes", async () => {
   const zero = await fixture("NONE");
   zero.study.mutations = [];
