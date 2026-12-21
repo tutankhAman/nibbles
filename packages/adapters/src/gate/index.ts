@@ -35,6 +35,7 @@ export const gateSchema = z
   .strictObject({
     pr: request.shape.pr,
     branch: request.shape.branch,
+    base: request.shape.base,
     head: request.shape.head,
     url: z.string(),
     status: state,
@@ -89,6 +90,7 @@ export async function readGate(
     gateSchema.parse({
       pr,
       branch,
+      ...(e.base === undefined ? {} : { base: e.base }),
       head,
       url: `${fork}/pull/${pr}`,
       checks,

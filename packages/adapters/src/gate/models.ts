@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { canonicalJson, moduleName, target } from "../../../contracts/src";
+import { branchSchema, headSchema } from "../fork/identity";
+import {
+  baseSchema,
+  canonicalJson,
+  moduleName,
+  target,
+} from "../../../contracts/src";
 
 export const positive = z.int().positive();
 export const sha = z.string().regex(/^[a-f0-9]{40}$/);
@@ -13,8 +19,9 @@ export const path = z.string().refine((value) => {
 export const request = z
   .strictObject({
     pr: positive,
-    branch: z.string().regex(/^nibbles\/[a-f0-9]{64}$/),
-    head: sha.refine((value) => value !== target.baseSha),
+    branch: branchSchema,
+    base: baseSchema.optional(),
+    head: headSchema,
     marker: z.string(),
     paths: z.array(path).length(1),
   })

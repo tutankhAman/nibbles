@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { target } from "../../../contracts/src";
+import { forkBase, target } from "../../../contracts/src";
 import { expected, pull, files, merge, owner } from "./example";
 import { parseExpected } from "./models";
 import { association, addedLines, mappedMerge, snapshot } from "./snapshot";
@@ -95,4 +95,35 @@ test("only additive edits on the approved test path qualify", () => {
   ])
     expect(addedLines([{ ...file, ...patch }], expected)).toBeUndefined();
   expect(addedLines([...files, ...files], expected)).toBeUndefined();
+});
+
+test("a current fork draft requires its own base in the PR, workflow association and synthetic merge", () => {
+  const base = forkBase;
+  const request = { ...expected, base } as const;
+  const current = { ...pull, base: { ...pull.base, sha: base } };
+  expect(snapshot(current, request)).toBe(merge);
+  expect(snapshot(pull, request)).toBeUndefined();
+  expect(association([current], request)).toBeTrue();
+  expect(association([owner], request)).toBeFalse();
+  const head = { sha: expected.head };
+  const fork = { sha: base };
+  expect(
+    mappedMerge({ sha: merge, parents: [fork, head] }, merge, request),
+  ).toBeTrue();
+  for (const parents of [
+    [head, fork],
+    [{ sha: target.baseSha }, head],
+    [fork, head, head],
+  ]) {
+    expect(mappedMerge({ sha: merge, parents }, merge, request)).toBeFalse();
+  }
+  for (const patch of [
+    { base: "1".repeat(40) },
+    { head: base },
+    { head: "0".repeat(40) },
+  ]) {
+    expect(() => parseExpected({ ...request, ...patch })).toThrow(
+      "Invalid gate request",
+    );
+  }
 });

@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
+import { forkBase, target, type Base } from "../../../contracts/src";
 import { expected, merge } from "./example";
 import { records } from "./records";
 import { analysis } from "./analysis";
 import { readGate, gateSchema } from "./index";
 
-function fixture() {
-  const gh = records(),
+function fixture(base?: Base) {
+  const gh = records(base),
     cloud = analysis();
   return { gh, cloud, github: gh.github, sonar: cloud.sonar };
 }
@@ -52,6 +53,86 @@ test("a verified draft is ready only after GitHub and Sonar agree and the PR is 
     },
   ])
     expect(gateSchema.safeParse({ ...result, ...patch }).success).toBeFalse();
+});
+
+test("legacy reports omit base while explicit pins survive serialization and merge checks", async () => {
+  const legacy = await readGate(expected, fixture());
+  expect(legacy).not.toHaveProperty("base");
+  const bytes = JSON.stringify(legacy);
+  expect(JSON.stringify(gateSchema.parse(JSON.parse(bytes)))).toBe(bytes);
+  for (const base of [target.baseSha, forkBase] as const) {
+    const ports = fixture(base);
+    ports.gh.runs[0].head_sha = ports.gh.checks[0].head_sha = merge;
+    const request = { ...expected, base };
+    const report = await readGate(request, ports);
+    expect(report).toEqual({ ...legacy, base });
+    expect(gateSchema.parse(JSON.parse(JSON.stringify(report)))).toEqual(
+      report,
+    );
+    ports.gh.parents[0].sha = base === forkBase ? target.baseSha : forkBase;
+    expect(await readGate(request, ports)).toMatchObject({
+      base,
+      status: "unavailable",
+    });
+  }
+  expect(gateSchema.safeParse({ ...legacy, base: merge }).success).toBeFalse();
+});
+
+test("cross-base PRs, workflow runs, checks and fallback links cannot authorize a gate", async () => {
+  for (const [base, other] of [
+    [forkBase, target.baseSha],
+    [target.baseSha, forkBase],
+  ] as const) {
+    const request = { ...expected, base };
+    const wrong = fixture(other);
+    expect(await readGate(request, wrong)).toMatchObject({
+      base,
+      status: "stale",
+    });
+    if (other === forkBase)
+      expect((await readGate(expected, wrong)).status).toBe("stale");
+    const ports = fixture(base);
+    const { runs, checks, links } = ports.gh;
+    runs[0].pull_requests = wrong.gh.links;
+    expect(await readGate(request, ports)).toMatchObject({
+      base,
+      status: "stale",
+    });
+    runs[0].pull_requests = links;
+    checks[0].pull_requests = wrong.gh.links;
+    expect(await readGate(request, ports)).toMatchObject({
+      base,
+      status: "missing",
+    });
+    checks[0].pull_requests = [];
+    ports.gh.links = wrong.gh.links;
+    expect(await readGate(request, ports)).toMatchObject({
+      base,
+      status: "missing",
+    });
+  }
+});
+
+test("a moved fork draft never replaces the requested head", async () => {
+  const ports = fixture(forkBase);
+  const request = { ...expected, base: forkBase } as const;
+  const sonar = async (path: string) => {
+    ports.gh.pull.head = { ...ports.gh.pull.head, sha: "a".repeat(40) };
+    return ports.sonar(path);
+  };
+  const report = await readGate(request, { ...ports, sonar });
+  expect(report).toMatchObject({
+    base: forkBase,
+    head: expected.head,
+    status: "stale",
+  });
+  expect(gateSchema.parse(report)).toEqual(report);
+  for (const head of [forkBase, target.baseSha, "0".repeat(40)]) {
+    expect(gateSchema.safeParse({ ...report, head }).success).toBeFalse();
+    await expect(readGate({ ...expected, head }, ports)).rejects.toThrow(
+      "Invalid gate request",
+    );
+  }
 });
 
 test("a human edit at either end of verification invalidates all attempts and repair evidence", async () => {
