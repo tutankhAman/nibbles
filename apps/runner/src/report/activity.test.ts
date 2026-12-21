@@ -203,6 +203,45 @@ test("overlapping missed heartbeats and inferred silence count the same time onc
     elapsedMs: 60000,
     longestMs: 5000,
     gapMs: 55000,
+    interruptions: 1,
+  });
+  expect(
+    runtime.breaks.filter((entry) => entry.kind === "interruption"),
+  ).toHaveLength(3);
+});
+
+test("separate observation gaps and zero-time restarts stay visible", () => {
+  const points = [
+    [500, 150],
+    [750, 100],
+    [900, 0],
+  ];
+  const at = (ms: number) => new Date(status.created + ms).toISOString();
+  const clip = [
+    events[0],
+    ...points.map(([ms, gapMs]) => ({ ...events[13], at: at(ms), gapMs })),
+    { ...events[1], at: at(1000) },
+  ].map((event, i) => ({ ...event, seq: i + 1 }));
+  const totals = {
+    ...status.totals,
+    requests: 0,
+    tokens: 0,
+    estimatedUsdMicros: 0,
+    coveredUsdMicros: 0,
+  };
+  const { runtime } = inspectActivity({
+    events: clip,
+    status: {
+      ...status,
+      totals,
+      latest: clip.at(-1)!,
+      ended: status.created + 1000,
+    },
+  });
+  expect(runtime).toMatchObject({
+    gapMs: 250,
+    interruptions: 3,
+    longestMs: 350,
   });
 });
 

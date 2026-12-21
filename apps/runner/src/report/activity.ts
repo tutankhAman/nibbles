@@ -184,6 +184,9 @@ function trackTime(created: number, upper: number) {
       }
 
       if (cut.start < cut.end) {
+        // Inferred silence can overlap the subsequent heartbeat gap.
+        // Keep both records, but count their shared interval only once.
+        if (cut.end > gapRight) runtime.interruptions--;
         gapMs += Math.max(0, Math.min(cut.end, gapRight) - cut.start);
         gapRight = Math.min(gapRight, cut.start);
       }
