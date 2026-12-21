@@ -49,6 +49,17 @@ test("commands use expected revision, persist before reply and replay without an
   ).toThrow(/transaction/);
   db.close();
 });
+test("a corrupt checkpoint suspends without counting a user intervention", () => {
+  const { db, id, c } = setup();
+  c.move(id, "prepared", 1010);
+  expect(c.move(id, "incompatible", 1030).state).toBe("paused");
+  expect(c.events(id).at(-1)).toMatchObject({
+    kind: "state",
+    message: "Incompatible checkpoint, shift paused",
+  });
+  expect(() => c.move(id, "incompatible", 1040)).toThrow();
+  db.close();
+});
 test("a restart recovers leases, accounts for silence and maintains a stop from pause", () => {
   const { db, id, c } = setup();
   const user = c.act("pausing", id, "pause", 1, 1010);

@@ -19,7 +19,13 @@ export type Stop =
   | "clock";
 export type Action = "pause" | "resume" | "end";
 export type Transition =
-  Action | Stop | "prepared" | "boundary" | "restart" | "finish";
+  | Action
+  | Stop
+  | "incompatible"
+  | "prepared"
+  | "boundary"
+  | "restart"
+  | "finish";
 export type Lifecycle = {
   state: State;
   desired: "run" | "pause" | "end";
@@ -48,6 +54,9 @@ function requested(current: Lifecycle, action: Transition): Lifecycle {
       if (current.state !== "preparing" && current.state !== "recovering")
         throw new TransitionError();
       return { ...initial, state: "running" };
+    case "incompatible":
+      if (current.desired !== "run") throw new TransitionError();
+      return { ...paused };
     case "pause":
       if (current.desired !== "run") throw new TransitionError();
       return { ...paused, state: "pausing" };

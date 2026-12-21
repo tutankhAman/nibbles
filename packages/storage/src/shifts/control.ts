@@ -47,6 +47,12 @@ export class Control extends Registry {
     const next = this.get(s.shiftId);
     if (action === "pause" || action === "resume" || action === "end") {
       this.append(next, at, { kind: "command", message: commands[action] });
+    } else if (action === "incompatible") {
+      this.append(next, at, {
+        kind: "state",
+        message: "Incompatible checkpoint, shift paused",
+        outcome: "inconclusive",
+      });
     } else {
       const suffix = after.reason ? " (" + after.reason + ")" : "";
       this.append(next, at, {
