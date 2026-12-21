@@ -337,3 +337,35 @@ test("a revoked reader cannot request a new snapshot after a failed page", async
     connected + 'event: expired\ndata: {"cursor":2}\n\n',
   );
 });
+
+test.each([32, 48])(
+  "a latest sequence falling from 63 to %i resyncs at the last delivered event",
+  async (count) => {
+    let poll = 0;
+    const source = playback({
+      status: async () => (++poll === 1 ? snapshot(63, null) : snapshot(count)),
+    });
+    const stream = reader(
+      new EventStreams().response(request(), shiftId, source, live),
+    );
+    expect(await next(stream)).toBe(connected);
+    expect(await next(stream)).toContain("id: 32\n");
+    const notice = await next(stream);
+    expect(notice?.split("\n")[0]).toBe("event: resync");
+    expect(notice).toBe('event: resync\ndata: {"cursor":32}\n\n');
+    expect(await next(stream)).toBeNull();
+  },
+);
+
+test("remember a rising committed sequence before later regression", async () => {
+  const snapshots = [snapshot(1, null), snapshot(63, null), snapshot(33)];
+  const source = playback({ status: async () => snapshots.shift() ?? null });
+  const stream = reader(
+    new EventStreams().response(request(), shiftId, source, live),
+  );
+  expect(await next(stream)).toBe(connected);
+  expect(await next(stream)).toContain("id: 1\n");
+  expect(await next(stream)).toContain("id: 33\n");
+  expect(await next(stream)).toBe('event: resync\ndata: {"cursor":33}\n\n');
+  expect(await next(stream)).toBeNull();
+});

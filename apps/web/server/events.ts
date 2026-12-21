@@ -103,6 +103,7 @@ export class EventStreams {
     let controller: Controller;
     let idle: ReturnType<typeof setTimeout> | undefined;
     let cursor = after;
+    let committed = after;
     let connected = false;
     let nextKeepalive = 0;
 
@@ -148,10 +149,11 @@ export class EventStreams {
       const status = await reader.status(signal);
       if (!live()) return true;
       const latest = latestSeq(status, shiftId, cursor);
-      if (latest === undefined || !status) {
+      if (latest === undefined || latest < committed || !status) {
         finish("resync");
         return true;
       }
+      committed = latest;
       if (latest === cursor) {
         if (status.ended === null) return false;
         finish("done");
