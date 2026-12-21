@@ -2,6 +2,8 @@
 
 Nibbles finds behavior the test suite would miss. Its Omega agents change one expression temporarily, ask Tirion for a regression test, then try the test on the original code and on the changed copy. A maintainer decides what to merge.
 
+**[Open the local dashboard](docs/dashboard/README.md)** to explore a read-only report, set up the fork or follow a live shift. The browser and terminal share one runner and one event log.
+
 **[Explore a real finding](examples/interval/README.md)** · Existing tests accepted a version of `isWithinInterval` that ignored the end date. A new test for one millisecond past the end detected that change. Trials and the example shift keep all output local. An explicitly approved draft shift can publish to [one controlled date-fns fork](https://github.com/tutankhAman/date-fns). Follow [a real draft through its checks](examples/draft/README.md).
 
 ## Replay without API keys
@@ -85,7 +87,7 @@ bun run test:integration
 bun run build
 ```
 
-The offline tests exercise the actual Omega SDK with injected responses. They require no API keys. The built commands are `bun dist/nibbles.js` and `bun dist/handoff.js`. Keep the installed workspace dependencies beside it.
+The offline tests exercise the actual Omega SDK with injected responses. They require no API keys. The built commands are `bun dist/nibbles.js` and `bun dist/handoff.js`. Keep the complete `dist` directory and installed workspace dependencies together. The CLI loads its runner and dashboard modules on demand.
 
 ## Check the live handoff
 
