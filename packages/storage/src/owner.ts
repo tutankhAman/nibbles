@@ -9,6 +9,7 @@ import {
   mkdirSync,
   openSync,
   realpathSync,
+  readSync,
   writeFileSync,
 } from "node:fs";
 import { join, dirname, isAbsolute, resolve } from "node:path";
@@ -136,4 +137,26 @@ export function persist(
     closeSync(fd);
   }
   publish(stage, path);
+}
+
+export function readPrivate(path: string, maximum: number) {
+  const { size, ino, dev } = privateFile(path);
+  check(size > 0 && size <= maximum);
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const stat = fstatSync(fd);
+    check(stat.ino === ino && stat.dev === dev && stat.size === size);
+    const bytes = Buffer.alloc(size);
+    let offset = 0;
+    while (offset < size) {
+      const count = readSync(fd, bytes, offset, size - offset, offset);
+      check(count > 0);
+      offset += count;
+    }
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      bytes,
+    );
+  } finally {
+    closeSync(fd);
+  }
 }
