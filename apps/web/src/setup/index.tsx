@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { ArrowLeft, Check, CircleAlert } from "lucide-react";
+import { ArrowLeft, CircleAlert } from "lucide-react";
+import { SetupProgress, steps } from "./progress";
 import { Brand } from "../shell";
 import { Account, Repository } from "./selection";
 import { Checks, Review } from "./readiness";
@@ -27,65 +28,21 @@ export type SetupProps = SetupState & {
   onLaunch: (draft: SetupDraft) => void;
 };
 
-const steps = ["github", "repository", "checks", "review"] as const;
 const stepDetails = {
   github: [
-    "GitHub",
-    "Choose your account",
     "Choose a GitHub account",
-    "Use an account that can list your repositories.",
+    "Use the account that has access to your fork.",
   ],
   repository: [
-    "Repository",
-    "Set scope and limits",
     "Configure your run",
-    "Choose a preset for the supported personal fork.",
+    "Choose what to test and how long to run.",
   ],
   checks: [
-    "Checks",
-    "Verify the local setup",
     "Check your setup",
-    "Pass all required checks before reviewing your run.",
+    "We’ll check your tools and run the original test suite.",
   ],
-  review: [
-    "Review",
-    "Confirm your run",
-    "Review your run",
-    "Confirm the scope, limits and permissions before starting.",
-  ],
+  review: ["Review your run", "Check the scope and limits before you start."],
 } as const;
-
-function Navigation({ step }: { step: SetupStep }) {
-  const current = steps.indexOf(step);
-  return (
-    <aside className="setup-sidebar">
-      <Brand />
-      <nav aria-label="Setup steps">
-        <ol className="setup-steps">
-          {steps.map((id, index) => (
-            <li
-              key={id}
-              className="setup-step"
-              aria-current={id === step ? "step" : undefined}
-            >
-              <span className="setup-step-number">
-                {index < current ? (
-                  <Check size={16} aria-hidden="true" />
-                ) : (
-                  index + 1
-                )}
-              </span>
-              <div>
-                <strong>{stepDetails[id][0]}</strong>
-                <p>{stepDetails[id][1]}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
-      </nav>
-    </aside>
-  );
-}
 
 export type StepProps = {
   state: SetupProps;
@@ -139,7 +96,15 @@ export function Setup(props: SetupProps) {
 
   return (
     <div className="setup">
-      <Navigation step={step} />
+      <aside className="setup-sidebar">
+        <Brand />
+        <SetupProgress
+          step={step}
+          onReturn={(target) =>
+            navigate({ ...draft, step: target, editing: false })
+          }
+        />
+      </aside>
       <main className="setup-main">
         <header className="setup-topbar">
           <button
@@ -167,9 +132,9 @@ export function Setup(props: SetupProps) {
           )}
           <div className="setup-heading">
             <h1 ref={heading} tabIndex={-1}>
-              {stepDetails[step][2]}
+              {stepDetails[step][0]}
             </h1>
-            <p>{stepDetails[step][3]}</p>
+            <p>{stepDetails[step][1]}</p>
           </div>
           {props.notice}
           {step === "github" && <Account state={props} advance={advance} />}

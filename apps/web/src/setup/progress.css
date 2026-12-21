@@ -1,0 +1,248 @@
+.setup .setup-rail {
+  --step-size: 34px;
+  --step-gap: 30px;
+  width: 100%;
+  min-width: 0;
+  color: var(--ink);
+}
+
+.setup .setup-rail-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+}
+
+.setup .setup-rail-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.setup .setup-rail-track {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  margin-bottom: 38px;
+}
+
+.setup .setup-rail-segment {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  transition: background-color 180ms ease;
+}
+
+.setup .setup-rail-segment[data-filled="true"] {
+  background: var(--action);
+}
+
+.setup .setup-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--step-gap);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup .setup-step {
+  position: relative;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.setup .setup-step:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: calc(var(--step-size) + 9px);
+  bottom: calc(6px - var(--step-gap));
+  left: calc(var(--step-size) / 2 - 0.5px);
+  width: 1px;
+  background: var(--border);
+  pointer-events: none;
+}
+
+.setup .setup-step[data-state="complete"]::after {
+  background: color-mix(in srgb, var(--lime) 65%, var(--border));
+}
+
+.setup .setup-step .setup-step-content {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.setup .setup-step button.setup-step-content {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.setup .setup-step-number {
+  display: grid;
+  flex: 0 0 var(--step-size);
+  place-items: center;
+  width: var(--step-size);
+  height: var(--step-size);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    color 180ms ease;
+}
+
+.setup .setup-step[data-state="complete"] .setup-step-number {
+  border-color: var(--lime);
+  background: var(--lime);
+  color: var(--ink);
+}
+
+.setup .setup-step[aria-current="step"] .setup-step-number {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: white;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--lime) 35%, transparent);
+}
+
+.setup .setup-step-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.setup .setup-step-label {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+  letter-spacing: -0.015em;
+}
+
+.setup .setup-step[data-state="upcoming"] .setup-step-label {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.setup .setup-step-caption {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 17px;
+  letter-spacing: -0.005em;
+}
+
+.setup .setup-step button.setup-step-content:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 5px;
+}
+
+@media (hover: hover) {
+  .setup .setup-step button.setup-step-content:hover {
+    background: transparent;
+  }
+
+  .setup .setup-step button.setup-step-content:hover .setup-step-number {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--lime) 35%, transparent);
+  }
+
+  .setup .setup-step button.setup-step-content:hover .setup-step-label {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+}
+
+@media (max-width: 800px) {
+  .setup .setup-rail-heading,
+  .setup .setup-step-caption {
+    display: none;
+  }
+
+  .setup .setup-rail-track {
+    margin-bottom: 20px;
+  }
+
+  .setup .setup-steps {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0;
+  }
+
+  .setup .setup-step .setup-step-content {
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 9px;
+    text-align: center;
+  }
+
+  .setup .setup-step:not(:last-child)::after {
+    top: calc(var(--step-size) / 2 - 0.5px);
+    right: calc(-50% + var(--step-size) / 2 + 8px);
+    bottom: auto;
+    left: calc(50% + var(--step-size) / 2 + 8px);
+    width: auto;
+    height: 1px;
+  }
+
+  .setup .setup-step-label {
+    font-size: 13px;
+    line-height: 18px;
+    white-space: nowrap;
+  }
+
+  .setup .setup-step button.setup-step-content:focus-visible {
+    outline-offset: 2px;
+  }
+}
+
+@media (max-width: 375px) {
+  .setup .setup-rail {
+    --step-size: 30px;
+  }
+
+  .setup .setup-step-label {
+    font-size: clamp(11px, 3.2vw, 12px);
+    letter-spacing: -0.025em;
+  }
+
+  .setup .setup-step-number {
+    font-size: 13px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .setup .setup-rail-segment,
+  .setup .setup-step-number,
+  .setup .setup-step .setup-step-content {
+    transition: none;
+  }
+}

@@ -24,45 +24,10 @@
   align-self: start;
   padding-top: clamp(40px, 9vh, 104px);
 }
-.setup-steps {
-  display: grid;
-  gap: 32px;
-}
-.setup-step {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  color: var(--muted);
-}
-.setup-step-number {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 34px;
-  aspect-ratio: 1;
-  border: 1px solid #d7dfe0;
-  border-radius: 50%;
-  font-size: 14px;
-  font-weight: 600;
-}
-.setup-step[aria-current],
-.setup-step:has(svg) {
-  color: var(--ink);
-}
-.setup-step[aria-current] .setup-step-number {
-  background: var(--action);
-  border-color: var(--action);
-  color: white;
-}
-.setup-step-number:has(svg) {
-  background: var(--lime);
-  border-color: transparent;
-}
 .setup strong,
 .setup dt {
   font-weight: 600;
 }
-.setup-step p,
 .setup-note,
 .setup-progress,
 .setup-command p,
@@ -335,19 +300,6 @@
     top: 0;
     right: var(--gutter);
     height: 72px;
-  }
-  .setup-steps {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 4px;
-  }
-  .setup-step {
-    flex-direction: column;
-    gap: 5px;
-    font-size: 14px;
-    text-align: center;
-  }
-  .setup-step p {
-    display: none;
   }
   .setup-form {
     margin-top: 20px;
