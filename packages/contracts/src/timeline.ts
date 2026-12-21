@@ -3,7 +3,7 @@ import { hash } from "./identity";
 import { eventSchema, moduleName, roleSchema, timeZone } from "./index";
 
 const counter = z.int().nonnegative();
-const usage = z.strictObject({
+export const usageSchema = z.strictObject({
   inputTokens: counter.optional(),
   outputTokens: counter.optional(),
   reasoningTokens: counter.optional(),
@@ -41,7 +41,7 @@ export const timeline = z.strictObject({
     ),
   resultRef: hash.optional(),
   checkpoint: counter.optional(),
-  usage: usage.optional(),
+  usage: usageSchema.optional(),
   gapMs: counter.optional(),
   durationMs: counter.optional(),
   generation: counter.optional(),
