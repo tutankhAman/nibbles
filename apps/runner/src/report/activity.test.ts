@@ -37,6 +37,39 @@ test("the reviewed restart separates elapsed time, actual silence and estimated 
   expect(scopes.get(0)).toEqual(events[49]);
 });
 
+test("only recorded shift time counts, even when a remote operation is confirmed later", () => {
+  const ended = status.ended!;
+  const later = {
+    ...events[14],
+    role: "publisher" as const,
+    message: "Remote operation confirmed after shift",
+    seq: events.length + 1,
+    at: new Date(ended + 120000).toISOString(),
+  };
+  for (const log of [events, [...events, later]]) {
+    const snapshot = { ...status, latest: log.at(-1)! };
+    expect(
+      inspectActivity({ status: snapshot, events: log }).runtime.longestMs,
+    ).toBe(28869);
+    const extended = ended + 60000;
+    expect(() =>
+      inspectActivity({
+        status: { ...snapshot, ended: extended, updated: extended },
+        events: log,
+      }),
+    ).toThrow("unobserved runtime bound");
+  }
+});
+
+test("the active snapshot cannot extend the runtime beyond its latest observation", () => {
+  expect(() =>
+    inspectActivity({
+      status: { ...status, ended: null, updated: status.updated + 60000 },
+      events,
+    }),
+  ).toThrow("unobserved runtime bound");
+});
+
 test("reports reject discontinuous or inconsistent records", () => {
   for (const bad of [
     events.slice(0, -1),

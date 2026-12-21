@@ -212,6 +212,7 @@ export function inspectActivity({
   const scopes = new Map<number, TimelineEvent>();
   const publications = new Map<string, TimelineEvent>();
   let previous = created;
+  let observedEnd = false;
   let last: TimelineEvent | undefined;
   for (const raw of events) {
     const event = timeline.parse(raw);
@@ -223,6 +224,10 @@ export function inspectActivity({
       "invalid timeline sequence",
     );
     requireValid(at >= previous, "timestamps moved backwards");
+    // A final transition records ended and emits a state event atomically.
+    // Its timestamp can be clamped by the previous event. Later publisher
+    // reconciliations can advance the cursor but cannot extend the shift.
+    if (event.kind === "state") observedEnd = at === Math.max(upper, previous);
     if (!last)
       requireValid(
         at === created &&
@@ -250,6 +255,10 @@ export function inspectActivity({
   requireValid(
     !!last && fingerprint(last) === fingerprint(latest),
     "incomplete timeline",
+  );
+  requireValid(
+    ended === null ? previous === upper : observedEnd,
+    "unobserved runtime bound",
   );
   return {
     runtime: clock.finish(),

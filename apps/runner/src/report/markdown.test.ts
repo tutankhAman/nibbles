@@ -55,7 +55,12 @@ test("Markdown links to public recorded checks without promoting later observati
 
 test("an interrupted shift without settlements shows unknown metrics, reservations and no invented cost", () => {
   const { status, events, input } = recording();
-  const clip = events.slice(0, 2);
+  const latest = {
+    ...events.at(-1)!,
+    seq: 3,
+    message: "Shift partial (worker)",
+  };
+  const clip = [events[0], events[1], latest];
   const totals = {
     ...status.totals,
     requests: 0,
@@ -73,7 +78,7 @@ test("an interrupted shift without settlements shows unknown metrics, reservatio
     results: [],
     status: {
       ...status,
-      latest: clip[1],
+      latest,
       state: "partial",
       reason: "worker",
       accepted: 0,
