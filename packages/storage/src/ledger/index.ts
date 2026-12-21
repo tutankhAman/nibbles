@@ -73,6 +73,12 @@ function expiry(now: number, deadline: number) {
   return Math.min(now + 30_000, deadline);
 }
 
+export class LeaseLostError extends Error {
+  constructor() {
+    super("Inactive or expired claim");
+  }
+}
+
 export class Ledger {
   constructor(private readonly db: Database) {}
 
@@ -224,7 +230,7 @@ export class Ledger {
       action(row);
       return true;
     });
-    if (!accepted) throw Error("Inactive or expired claim");
+    if (!accepted) throw new LeaseLostError();
   }
 
   finish(claim: Claim, now: number, ref: string, usage?: Usage): void {

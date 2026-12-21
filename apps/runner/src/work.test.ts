@@ -212,3 +212,37 @@ test.each(["stop", "pause", "restart", "timeout"])(
     }
   },
 );
+
+test.each(["fulfilled", "rejected"])(
+  "expired %s charges stay held when settlement races the heartbeat",
+  async (at) => {
+    const { q, id, tick, work } = setup();
+    let calls = 0;
+    const invoke = async () => {
+      calls++;
+      tick(30_000);
+      if (at === "rejected") throw Error("failed");
+      return { usage: { totalTokens: 1 } };
+    };
+    await expect(work.perform(planner, invoke)).rejects.toThrow();
+    expect(work.failure).toBe("expired");
+    expect(q.status(id)).toMatchObject({
+      activeJob: null,
+      totals: { reservedRequests: 1, reservedTokens: 8192, unknown: 1 },
+    });
+    expect(work.renew()).toBeFalse();
+    await expect(work.perform(scan, invoke)).rejects.toThrow();
+    await expect(work.perform(planner, invoke)).rejects.toThrow();
+    expect(calls).toBe(1);
+  },
+);
+
+test("a database write failure is distinct from losing a lease", async () => {
+  const { v, q, work, id } = setup();
+  v.db.run(
+    "CREATE TRIGGER reject_write BEFORE UPDATE ON ledger_attempts BEGIN SELECT RAISE(ABORT,'failed'); END",
+  );
+  await expect(work.perform(scan, async () => 1)).rejects.toThrow("storage");
+  expect(work.failure).toBe("storage");
+  expect(q.status(id)?.activeJob).toBe("0.scan");
+});

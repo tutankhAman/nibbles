@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { Ledger, ledgerSql, type Claim } from "./index";
+import { Ledger, ledgerSql, LeaseLostError, type Claim } from "./index";
 
 const shiftId = "shift-A";
 const limits = { requests: 2, tokens: 1_000, prs: 1 };
@@ -99,8 +99,10 @@ test("expires at the earlier of 30 seconds and the absolute deadline", () => {
     kind: "expired",
   });
   const second = claim(ledger, { ...work, jobId: "other" });
-  expect(() => ledger.fail(second, now + 30_000)).toThrow();
-  expect(() => ledger.finish(second, now + 30_000, "late")).toThrow();
+  expect(() => ledger.fail(second, now + 30_000)).toThrow(LeaseLostError);
+  expect(() => ledger.finish(second, now + 30_000, "late")).toThrow(
+    LeaseLostError,
+  );
   expect(
     ledger.begin({ ...work, jobId: "unstarted", now: work.deadline }),
   ).toEqual({ kind: "expired" });

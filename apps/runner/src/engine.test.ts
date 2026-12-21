@@ -495,3 +495,153 @@ test("all legacy owners must agree on a home before any binding commits", async 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test.each(["success", "failure", "heartbeat"])(
+  "lease loss detected by %s restarts local work before accepting a result",
+  async (at) => {
+    const order: string[] = [];
+    let calls = 0;
+    const { q, e, tick } = fixture({
+      async prepare() {
+        order.push("prepare");
+        return async (work, drain) => {
+          await work.perform(
+            {
+              key: "scan",
+              role: "investigator",
+              summary: "Run scan",
+              input: {},
+            },
+            async () => {
+              if (++calls > 1) return "verified";
+              tick(30_000);
+              if (at === "heartbeat") e.pulse();
+              if (at === "failure") throw Error("late worker failure");
+              return "late";
+            },
+          );
+          return recorded(work, drain);
+        };
+      },
+      async reap() {
+        order.push("cleanup");
+        return 0;
+      },
+    });
+    await e.boot();
+    const { shiftId } = e.start("local", plan);
+    await e.idle();
+    expect(q.get(shiftId)).toMatchObject({
+      state: "completed",
+      reason: "scope",
+      accepted: 1,
+      blocked: 0,
+      epoch: 3,
+    });
+    expect(calls).toBe(2);
+    expect(order).toEqual(["prepare", "cleanup", "prepare", "cleanup"]);
+    expect(q.ledger.ref(shiftId, "0.scan")).toBe(fingerprint("verified"));
+    const events = q.events(shiftId);
+    expect(
+      events
+        .filter((e) => e.jobId === "0.scan")
+        .map((e) => [e.outcome, e.attempt]),
+    ).toEqual([
+      ["started", 1],
+      ["started", 2],
+      ["succeeded", 2],
+    ]);
+    expect(
+      events.some((e) => e.kind === "interruption" && e.gapMs === 30_000),
+    ).toBeTrue();
+    if (at !== "heartbeat")
+      expect(events.some((e) => e.kind === "heartbeat")).toBeFalse();
+  },
+);
+
+test.each(["success", "failure"])(
+  "a late model %s is fenced even if the workflow wraps the error",
+  async (at) => {
+    let calls = 0;
+    let setups = 0;
+    const { q, e, tick } = fixture({
+      async prepare() {
+        setups++;
+        return async (work) => {
+          try {
+            await work.perform(
+              {
+                key: "planner",
+                role: "planner",
+                summary: "Choose focus",
+                input: {},
+                charge: "meta",
+              },
+              async () => {
+                calls++;
+                tick(30_000);
+                if (at === "failure") throw Error("private");
+                return { usage: { totalTokens: 1 } };
+              },
+            );
+          } catch {
+            throw Error("Workflow tool failed");
+          }
+          return null;
+        };
+      },
+    });
+    await e.boot();
+    const { shiftId } = e.start("model", plan);
+    await e.idle();
+    expect(q.status(shiftId)).toMatchObject({
+      state: "failed",
+      reason: "budget",
+      activeJob: null,
+      totals: {
+        unknown: 1,
+        reservedRequests: 1,
+        reservedTokens: 8192,
+        requests: 0,
+      },
+    });
+    expect(calls).toBe(1);
+    expect(setups).toBe(2);
+    expect(q.ledger.ref(shiftId, "0.planner")).toBeUndefined();
+    expect(
+      q
+        .events(shiftId)
+        .filter((e) => e.kind === "step")
+        .map((e) => e.outcome),
+    ).toEqual(["started"]);
+  },
+);
+
+test("a stopped worker cannot trigger an additional recovery on late failure", async () => {
+  let reaps = 0;
+  const { q, e, tick } = fixture({
+    async prepare() {
+      return async (work) => {
+        await work.perform(
+          { key: "scan", role: "investigator", summary: "Run scan", input: {} },
+          async () => {
+            e.act("stop", work.lease.shiftId, "end", work.lease.revision);
+            tick(30_000);
+            throw Error("late failure");
+          },
+        );
+        return null;
+      };
+    },
+    async reap() {
+      reaps++;
+      return 0;
+    },
+  });
+  await e.boot();
+  const { shiftId } = e.start("stopped", plan);
+  await e.idle();
+  expect(q.get(shiftId)).toMatchObject({ state: "partial", reason: "user" });
+  expect(reaps).toBe(1);
+  expect(q.events(shiftId).some((e) => e.kind === "recovery")).toBeFalse();
+});

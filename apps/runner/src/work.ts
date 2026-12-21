@@ -1,5 +1,8 @@
 import { fingerprint, workAt } from "../../../packages/contracts/src";
-import type { Claim } from "../../../packages/storage/src/ledger";
+import {
+  LeaseLostError,
+  type Claim,
+} from "../../../packages/storage/src/ledger";
 import { TransitionError } from "../../../packages/storage/src/shifts/lifecycle";
 import type { Queue } from "../../../packages/storage/src/shifts/queue";
 import type { Snapshot } from "../../../packages/storage/src/shifts/registry";
@@ -12,6 +15,7 @@ type Failure =
 export type WorkOptions = {
   now: () => number;
   signal?: AbortSignal;
+  onLeaseLost?: () => void;
   boundary?: (at: "before-result" | "after-result", step: string) => void;
 };
 type Active = { step: Step; claim: Claim; digest: string; start: number };
@@ -78,10 +82,12 @@ export class Work implements Tasks {
     }
   }
   assertActive(finishing = true) {
+    if (this.failure === "expired") throw new LeaseLostError();
     this.options.signal?.throwIfAborted();
     return this.queue.assertWorker(this.lease, this.options.now(), finishing);
   }
   renew() {
+    if (this.failure === "expired") return false;
     return (
       !this.live || this.queue.ledger.heartbeat(this.live, this.options.now())
     );
@@ -128,37 +134,44 @@ export class Work implements Tasks {
       return { kind: "claimed" as const, active };
     });
   }
-  private release(job: Active) {
-    const { queue, lease } = this;
-    const now = this.options.now();
-    queue.atomic(() => {
-      queue.ledger.fail(job.claim, now);
+  private settle(
+    job: Active,
+    result?: { ref: string; usage: ReturnType<typeof usageFor> },
+  ) {
+    const { queue, options, lease } = this;
+    const lost = queue.atomic(() => {
+      if (result) this.assertActive();
+      const now = options.now();
+      try {
+        if (result)
+          queue.ledger.finish(job.claim, now, result.ref, result.usage);
+        else queue.ledger.fail(job.claim, now);
+      } catch (error) {
+        // Commit the expired claim's release before notifying the controller.
+        if (error instanceof LeaseLostError) return error;
+        throw error;
+      }
       queue.append(lease, now, {
         ...details(job),
-        outcome: job.step.charge ? "inconclusive" : "failed",
         durationMs: now - job.start,
+        ...(result
+          ? { outcome: "succeeded", resultRef: result.ref, usage: result.usage }
+          : { outcome: job.step.charge ? "inconclusive" : "failed" }),
       });
+      if (result) options.boundary?.("before-result", job.step.key);
     });
+    if (lost) {
+      this.failure = "expired";
+      this.options.onLeaseLost?.();
+      throw lost;
+    }
   }
   private save<T>(job: Active, value: T): T {
-    const { queue, options, lease } = this;
     this.assertActive();
     const usage = usageFor(job.step.charge, value);
     const ref = this.vault.write(value);
-    queue.atomic(() => {
-      this.assertActive();
-      const now = options.now();
-      queue.ledger.finish(job.claim, now, ref, usage);
-      queue.append(lease, now, {
-        ...details(job),
-        outcome: "succeeded",
-        resultRef: ref,
-        durationMs: now - job.start,
-        ...(usage && { usage }),
-      });
-      options.boundary?.("before-result", job.step.key);
-    });
-    options.boundary?.("after-result", job.step.key);
+    this.settle(job, { ref, usage });
+    this.options.boundary?.("after-result", job.step.key);
     return this.read<T>(ref);
   }
   private async attempt<T>(job: Active, run: () => Promise<T>) {
@@ -168,7 +181,7 @@ export class Work implements Tasks {
       try {
         value = await run();
       } catch {
-        this.release(job);
+        this.settle(job);
         if (job.step.charge) this.reject("held");
         if (job.claim.attempt === 3) this.reject("exhausted");
         return { retry: true as const };

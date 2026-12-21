@@ -197,10 +197,11 @@ export class Engine {
     const s = this.expire(active);
     this.sync(s);
     if (s.desired === "end") this.kick();
-    else if (this.work && !this.work.renew()) {
-      this.lost = true;
-      this.abort?.abort();
-    }
+    else if (this.work && !this.work.renew()) this.loseLease();
+  }
+  private loseLease() {
+    this.lost = true;
+    this.abort?.abort();
   }
   private kick() {
     this.pending = true;
@@ -370,6 +371,9 @@ export class Engine {
     const work = new Work(this.queue, this.vault, s, {
       now: this.clock.now,
       signal: this.abort.signal,
+      onLeaseLost: () => {
+        if (this.work === work && !this.abort?.signal.aborted) this.loseLease();
+      },
     });
     this.work = work;
     try {
