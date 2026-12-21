@@ -430,3 +430,48 @@ test("runner-owned workers carry labels for one cache and one generation", async
   );
   expect(calls[0].input).not.toContain(owner);
 });
+
+test("an interrupted owned worker never removes a live sibling by name", async () => {
+  const owner = "2".repeat(64);
+  const install = mountFixture();
+  const scope = digest(dirname(install.root));
+  const id = "c".repeat(64);
+  const imageId = "sha256:" + "e".repeat(64);
+  for (const foreign of [true, false]) {
+    let gone = false;
+    let name = "";
+    const { exec, calls } = record(async (c) => {
+      const { argv } = c;
+      if (argv[1] === "run") {
+        name = argv[argv.indexOf("--name") + 1];
+        throw Error("private");
+      }
+      let stdout = "";
+      if (argv[2] === "ls") stdout = gone ? "" : id;
+      if (argv[1] === "image") stdout = imageId;
+      if (argv[1] === "container" && argv[2] === "inspect") {
+        const found = foreign
+          ? "nibbles-lab-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+          : name;
+        stdout = JSON.stringify([
+          id,
+          "/" + found,
+          imageId,
+          image,
+          owner,
+          scope,
+          found,
+        ]);
+      }
+      if (argv[1] === "rm") gone = true;
+      return { code: 0, stdout, stderr: "" };
+    });
+    await expect(runSandbox(install, { exec, owner }, job)).rejects.toThrow(
+      foreign ? /^Sandbox cleanup failed$/ : /^Sandbox execution failed$/,
+    );
+    expect(calls[1].argv).toContain("label=io.nibbles.worker=" + name);
+    expect(calls.filter((c) => c.argv[1] === "rm").map((c) => c.argv)).toEqual(
+      foreign ? [] : [["docker", "rm", "-f", id]],
+    );
+  }
+});

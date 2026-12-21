@@ -141,3 +141,30 @@ export async function cleanupOwned(
     throw Error("Worker cleanup failed");
   }
 }
+
+// Cancelling one operation must not stop concurrent workers owned by the same runner.
+export async function cleanupWorker(
+  cwd: string,
+  cacheRoot: string,
+  name: string,
+  owner: string | undefined,
+  exec: Execute,
+): Promise<void> {
+  check(resource.test(name));
+  if (owner === undefined) {
+    await exec({
+      argv: ["docker", "rm", "-f", name],
+      env: minimalEnv(),
+      cwd,
+      timeoutMs: 5_000,
+      maxBytes: 4096,
+    });
+    return;
+  }
+  validateOwner(owner);
+  await removeOwned(docker(cwd, { exec }), {
+    name,
+    owner,
+    cache: digest(cacheRoot),
+  });
+}

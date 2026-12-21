@@ -572,3 +572,28 @@ test("both dependency jobs carry the owner's identity and the same cache scope",
     expect(argv).toContain("io.nibbles.worker=" + name);
   }
 });
+test("a failed owned dependency job only looks for its own immutable label", async () => {
+  const owner = "e".repeat(64);
+  const broken: Execute = async (c) => {
+    const result = await exec(c);
+    if (c.argv[1] === "run") throw Error("private");
+    if (c.argv[2] === "ls") return { ...result, stdout: "" };
+    return result;
+  };
+  await expect(setup({ owner, exec: broken })).rejects.toThrow(
+    /^Target dependency installation failed$/,
+  );
+  const [, run, lookup] = imageCommands();
+  const name = run.argv[run.argv.indexOf("--name") + 1];
+  expect(lookup.argv).toContain("label=io.nibbles.worker=" + name);
+  expect(lookup.argv).toContain(
+    "label=io.nibbles.scope=" + digest(realpathSync(root)),
+  );
+  expect(run.argv.slice(run.argv.indexOf(image) + 1, -1)).toEqual([
+    "timeout",
+    "600",
+    "sh",
+    "-ec",
+  ]);
+  expect(imageCommands().some((c) => c.argv.includes("rm"))).toBe(false);
+});

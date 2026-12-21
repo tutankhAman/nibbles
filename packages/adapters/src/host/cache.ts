@@ -13,7 +13,7 @@ import {
 import { isBindSource, isMountPath } from "./mount";
 import * as trusted from "./sources";
 import { CacheLockError, ensureInstalled } from "./ownership";
-import { image, validateOwner, workerLabels } from "./workers";
+import { cleanupWorker, image, validateOwner, workerLabels } from "./workers";
 export { image } from "./workers";
 const version = JSON.stringify({ targetSha, image, pins: trusted.pins });
 const targetScript =
@@ -106,7 +106,8 @@ async function dependencies(
   { root: cwd, targetDir, toolsDir }: Installation,
   options: HostOptions,
 ) {
-  const { exec = execute } = options;
+  const { exec = execute, owner } = options;
+  const cacheRoot = dirname(dirname(cwd));
   await pullImage(cwd, options);
   for (const [dir, script] of [
     [targetDir, targetScript],
@@ -123,7 +124,7 @@ async function dependencies(
         "--pull=never",
         "--name",
         name,
-        ...workerLabels(dirname(dirname(cwd)), name, options.owner),
+        ...workerLabels(cacheRoot, name, owner),
         "--user",
         dockerUser(),
         "--env",
@@ -140,18 +141,14 @@ async function dependencies(
         "-w",
         "/target",
         image,
+        ...(owner ? ["timeout", "600"] : []),
         "sh",
         "-ec",
         script,
       );
     } catch {
       await checked("Docker cleanup failed", () =>
-        exec({
-          argv: ["docker", "rm", "-f", name],
-          env: minimalEnv(),
-          cwd,
-          timeoutMs: 10_000,
-        }),
+        cleanupWorker(cwd, cacheRoot, name, owner, exec),
       );
       throw new PreparationError(
         dir === targetDir

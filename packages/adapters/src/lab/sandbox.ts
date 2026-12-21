@@ -11,7 +11,7 @@ import {
   type Result,
 } from "../host";
 import { isBindSource, isMountPath } from "../host/mount";
-import { workerLabels } from "../host/workers";
+import { cleanupWorker, workerLabels } from "../host/workers";
 import { worker } from "./worker";
 import { workspace, workspaceMount } from "./workspace";
 
@@ -70,6 +70,7 @@ export async function runSandbox(
   validate(job, timezone);
   const name = `nibbles-lab-${randomUUID()}`;
   const user = dockerUser();
+  const cacheRoot = dirname(install.root);
   const argv = [
     "docker",
     "run",
@@ -77,7 +78,7 @@ export async function runSandbox(
     "--pull=never",
     "--name",
     name,
-    ...workerLabels(dirname(install.root), name, owner),
+    ...workerLabels(cacheRoot, name, owner),
     "--init",
     "-i",
     "--network",
@@ -128,14 +129,9 @@ export async function runSandbox(
     return result;
   } catch (error) {
     try {
-      await exec({
-        ...base,
-        argv: ["docker", "rm", "-f", name],
-        timeoutMs: 5000,
-        maxBytes: 4096,
-      });
+      await cleanupWorker(install.root, cacheRoot, name, owner, exec);
     } catch {
-      /* --rm may already have removed it. */
+      if (owner) throw Error("Sandbox cleanup failed");
     }
     throw sandboxError(error, signal);
   }
