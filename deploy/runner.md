@@ -39,6 +39,14 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/dev.nibbles.runne
 
 Launchd throttles rapid failure restarts to 30 seconds. **Before the manual demo** or to stop recurring failures, run `launchctl bootout "gui/$(id -u)/dev.nibbles.runner"`. Confirm `launchctl print "gui/$(id -u)/dev.nibbles.runner"` can no longer find the job. Move the plist out of LaunchAgents to keep it unloaded across logins.
 
+## Upgrading the runner
+
+Keep the CLI and runner on the same revision. Finish or pause active work, stop the supervisor and retain the private data directory. Restart the service from the updated checkout. The CLI checks the local protocol version and authenticates the runner before sending a command. A stale port alone cannot establish readiness. If an older runner is still running, use its matching CLI until it stops.
+
+Use the original local Docker context and home during recovery. The runner pins the Docker daemon before launching workers and checks it again before claiming cleanup. Connect the original daemon if a context switch prevents recovery. For shifts started before the daemon was recorded, select the original context before the first restart. An old snapshot cannot identify an unrecorded daemon. Keep the private `worker-daemons` directory with the vault.
+
+If the controller stops while writing the final backup, its successor retries before accepting another shift. A crash just after publication can leave two valid archives. The completed shift and its model calls stay committed.
+
 ## Readiness and manual recovery
 
 Use `bun run nibbles health` to check readiness and the runner PID. Use `bun run nibbles status` to inspect the shift. Both services discard process output. A normal stop sends SIGTERM and preserves active work for recovery.
