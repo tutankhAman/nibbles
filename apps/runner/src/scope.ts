@@ -2,6 +2,7 @@ import type { ModelProvider } from "@future-agi/omega-core";
 import { fingerprint } from "../../../packages/contracts/src";
 import { ledgerSql } from "../../../packages/storage/src/ledger";
 import { shiftSql } from "../../../packages/storage/src/shifts/registry";
+import { scheduleSql } from "../../../packages/storage/src/shifts/schedule";
 import { resultSql } from "../../../packages/storage/src/shifts/queue";
 import {
   durableOmega,
@@ -30,6 +31,7 @@ export const migrations = [
     WHERE ended IS NULL OR shiftId IN (SELECT shiftId FROM shift_cleanup);`,
   "CREATE TABLE pending_backups(shiftId TEXT PRIMARY KEY REFERENCES shifts) STRICT;",
   "ALTER TABLE worker_origins ADD COLUMN daemon TEXT CHECK(daemon IS NULL OR length(daemon)=64);",
+  scheduleSql,
 ] as const;
 export async function runScope(
   work: Work,

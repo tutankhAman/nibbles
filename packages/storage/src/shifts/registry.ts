@@ -4,7 +4,6 @@ import {
   fingerprint,
   planSchema,
   target,
-  workAt,
   workCount,
   type Plan,
 } from "../../../contracts/src";
@@ -12,6 +11,12 @@ import { timeline, type TimelineEvent } from "../../../contracts/src/timeline";
 import { Ledger } from "../ledger";
 import { initial, type Lifecycle, type State } from "./lifecycle";
 import { activeFilter } from "./schema";
+import {
+  scheduledWork,
+  scheduleSchema,
+  validSchedule,
+  type Schedule,
+} from "./schedule";
 export { shiftSql } from "./schema";
 export type Receipt = {
   kind: "accepted" | "existing" | "conflict";
@@ -23,6 +28,7 @@ export type Snapshot = Lifecycle & {
   shiftId: string;
   repo: number;
   plan: Plan;
+  schedule?: Schedule;
   digest: string;
   revision: number;
   created: number;
@@ -36,7 +42,10 @@ export type Snapshot = Lifecycle & {
   accepted: number;
   blocked: number;
 };
-type Row = Omit<Snapshot, "plan"> & { plan: string };
+type Row = Omit<Snapshot, "plan" | "schedule"> & {
+  plan: string;
+  schedule?: string | null;
+};
 type Core =
   "shiftId" | "at" | "version" | "module" | "slot" | "timezone" | "seq";
 type EventData = Partial<Omit<TimelineEvent, Core>> &
@@ -45,16 +54,19 @@ const requestKey = z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/);
 const natural = z.int().nonnegative();
 const pageSize = z.int().min(1).max(300);
 
-function decode(row: Row): Snapshot {
+function decode({ schedule: raw, ...row }: Row): Snapshot {
   const plan = planSchema.parse(JSON.parse(row.plan));
+  const schedule =
+    raw == null ? undefined : scheduleSchema.parse(JSON.parse(raw));
   if (
+    !validSchedule({ plan, schedule }) ||
     row.repo !== plan.target.repoId ||
     row.planned !== workCount(plan) ||
     row.digest !== fingerprint(plan) ||
     row.deadline !== row.created + plan.durationSec * 1000
   )
     throw Error("Invalid shift");
-  return { ...row, plan };
+  return schedule ? { ...row, plan, schedule } : { ...row, plan };
 }
 export function receipt(
   { shiftId, state, revision }: Snapshot,
@@ -118,7 +130,7 @@ export class Registry {
       outcome: "succeeded",
       generation: s.epoch,
       ...data,
-      ...workAt(s.plan, slot),
+      ...scheduledWork(s, slot),
       slot,
       version: 1,
       seq,
@@ -131,6 +143,50 @@ export class Registry {
       .query("INSERT INTO shift_events VALUES(?,?,?)")
       .run(shiftId, seq, JSON.stringify(event));
     return event;
+  }
+  canSchedule(s: Snapshot) {
+    if (
+      s.plan.mode !== "shift" ||
+      s.schedule ||
+      s.slot ||
+      s.desired !== "run" ||
+      (s.state !== "preparing" && s.state !== "recovering")
+    )
+      return false;
+    // Upgraded runs may already have work bound to slot zero.
+    return !this.db
+      .query(
+        `SELECT 1 FROM ledger_attempts WHERE shift_id=?
+      UNION ALL SELECT 1 FROM shift_events WHERE shiftId=? AND json_extract(event,'$.kind') IN ('step','checkpoint','scope') LIMIT 1`,
+      )
+      .get(s.shiftId, s.shiftId);
+  }
+  pinSchedule(lease: Snapshot, value: Schedule, now: number) {
+    return this.atomic(() => {
+      const current = this.get(lease.shiftId);
+      if (
+        !this.canSchedule(current) ||
+        current.epoch !== lease.epoch ||
+        current.digest !== lease.digest ||
+        current.revision !== lease.revision ||
+        now < current.updated ||
+        now >= current.deadline
+      )
+        throw Error("Cannot schedule shift");
+      const schedule = scheduleSchema.parse(value);
+      this.db
+        .query("UPDATE shifts SET schedule=? WHERE shiftId=?")
+        .run(JSON.stringify(schedule), current.shiftId);
+      const pinned = this.get(current.shiftId);
+      this.append(pinned, now, {
+        kind: "step",
+        jobId: "schedule",
+        role: "planner",
+        resultRef: schedule.ref,
+        message: "Ranked " + schedule.order.length + " modules for this shift",
+      });
+      return pinned;
+    });
   }
   once(key: string, request: unknown, run: () => Receipt): Receipt {
     requestKey.parse(key);
