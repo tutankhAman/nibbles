@@ -16,7 +16,7 @@ import {
 import type { Report, FindingRow } from "../../runner/src/report";
 import type { TimelineEvent } from "../../../packages/contracts/src/timeline";
 import { Activity } from "./activity";
-import { reviewLink } from "./review/link";
+import { latestPublished, reviewLink } from "./review/link";
 
 type Props = {
   report: Report;
@@ -142,12 +142,6 @@ function checkLabel(state: Publication["state"]) {
 
 const waiting = new Set(["pending", "draft", "prepared", "pushed"]);
 
-function latestBySlot(publications: readonly Publication[]) {
-  // The report keeps every repair attempt in slot and revision order.
-  const last = new Map(publications.map((row) => [row.slot, row]));
-  return Array.from(last.values());
-}
-
 function unresolved(publications: readonly Publication[]) {
   const items = publications.filter(
     (row) => !["ready", "closed", "merged"].includes(row.state),
@@ -160,14 +154,16 @@ function Attention({
   publications,
   sample,
   onReview,
-}: Pick<Props, "report" | "sample" | "onReview"> & {
+  onReport,
+}: Pick<Props, "report" | "sample" | "onReview" | "onReport"> & {
   publications: readonly Publication[];
 }) {
   const latest = unresolved(publications);
   const pending = latest && waiting.has(latest.state);
   const review = report.summary.needsReview;
   if (!latest && !review && !report.blocked) return null;
-  const link = !sample && latest ? reviewLink(latest, report) : null;
+  const showReport = pending || !review || (!latest && report.blocked > 0);
+  const link = sample === false && latest ? reviewLink(latest, report) : null;
   const draft =
     latest?.pr && !["closed", "merged", "human"].includes(latest.state);
   return (
@@ -203,8 +199,12 @@ function Attention({
               : `${report.blocked} blocked ${report.blocked === 1 ? "task" : "tasks"}.`}
       </p>
       <div className="ov-actions">
-        <button type="button" onClick={onReview}>
-          Review findings <ArrowRight size={16} />
+        <button
+          type="button"
+          onClick={showReport ? () => onReport(report.shiftId) : onReview}
+        >
+          {showReport ? "View report" : "Review findings"}{" "}
+          <ArrowRight size={16} />
         </button>
         {link && (
           <a href={link} target="_blank" rel="noopener noreferrer">
@@ -338,7 +338,9 @@ export function Overview({
   onReview,
   onProof,
 }: Props) {
-  const publications = latestBySlot(report.checks.publications);
+  const publications = Array.from(
+    latestPublished(report.checks.publications).values(),
+  );
   const proof =
     report.accepted > 0 &&
     report.highlights.find((row) => row.verdict === "verified" && row.title);
@@ -365,8 +367,9 @@ export function Overview({
           publications={publications}
           sample={sample}
           onReview={onReview}
+          onReport={onReport}
         />
-        {!sample && (
+        {sample === false && (
           <ReadyForReview report={report} publications={publications} />
         )}
         {proof && <Proof row={proof} onProof={onProof} />}

@@ -221,3 +221,39 @@ test("a closed request or a passing check on another head cannot invite review",
   expect(home(data)).not.toContain("Ready for review");
   expect(home(data)).not.toContain("github.com/");
 });
+
+test("pending checks and blocked tasks lead to the report instead of an empty review filter", () => {
+  const pending = structuredClone(draft);
+  const row = pending.report.checks.publications[0];
+  pending.report.summary.needsReview = 0;
+  row.state = "pending";
+  row.gate!.status = "pending";
+  const blocked = structuredClone(recovery);
+  blocked.report.blocked = 1;
+  for (const data of [pending, blocked]) {
+    const html = home(data);
+    expect(html).toContain("Needs attention");
+    expect(html).toContain("View report");
+    expect(html).not.toContain("Review findings");
+  }
+  expect(home(draft)).toContain("Review findings");
+});
+
+test("an unpushed repair cannot become the linked revision on Home", () => {
+  const data = structuredClone(draft);
+  const row = data.report.checks.publications[0];
+  data.report.checks.publications.push({
+    ...row,
+    round: 1,
+    head: "7".repeat(40),
+    gate: null,
+    preWrite: true,
+    state: "blocked",
+  });
+  const html = home(data);
+  expect(html).toContain("898f5ab");
+  expect(html).toContain(
+    'href="https://github.com/tutankhAman/date-fns/pull/1"',
+  );
+  expect(html).not.toContain("7777777");
+});
