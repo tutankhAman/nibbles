@@ -8,6 +8,7 @@ import {
   Publications,
   publicationSql,
   publicationRetrySql,
+  abandonedPinSql,
 } from "./publications";
 const plan = {
   ...trialPlan("isWithinInterval"),
@@ -27,7 +28,12 @@ const change = {
 function fixture(local = false, prLimit = 1) {
   const db = new Database(":memory:", { strict: true });
   db.exec(
-    ledgerSql + shiftSql + resultSql + publicationSql + publicationRetrySql,
+    ledgerSql +
+      shiftSql +
+      resultSql +
+      publicationSql +
+      publicationRetrySql +
+      abandonedPinSql,
   );
   const q = new Queue(db);
   const { shiftId } = q.start(
@@ -180,6 +186,7 @@ test("an ended, blocked pre-write attempt remains immutable while a new approved
     expect(repinned.state).toBe("prepared");
     expect(s.entries(shiftId)).toEqual([blocked]);
     expect(q.events(shiftId)).toEqual(events);
+    s.mark(retry, repinned, 1650, { state: "pushed" });
     const another = later(q, retry.shiftId, 1700);
     expect(s.available(another, change.key)).toBeFalse();
     expect(() => direct(q, another.shiftId)).toThrow();
@@ -188,9 +195,14 @@ test("an ended, blocked pre-write attempt remains immutable while a new approved
   }
 });
 
-test.each(["push", "pr"] as const)(
-  "every %s intent keeps a blocked key reserved, even after settlement",
-  (charge) => {
+test.each([
+  ["push", "prepared"],
+  ["push", "blocked"],
+  ["pr", "prepared"],
+  ["pr", "blocked"],
+] as const)(
+  "every %s intent keeps a %s key reserved, even after settlement",
+  (charge, status) => {
     for (const state of ["active", "held", "done"]) {
       const { db, s, q, lease, shiftId } = fixture();
       try {
@@ -207,7 +219,8 @@ test.each(["push", "pr"] as const)(
         if (state === "held") q.ledger.fail(attempt.claim, 1251);
         if (state === "done")
           q.ledger.finish(attempt.claim, 1251, digest("remote"));
-        s.mark(lease, first, 1300, { state: "blocked" });
+        if (status === "blocked")
+          s.mark(lease, first, 1300, { state: "blocked" });
         const next = later(q, shiftId);
         expect(s.available(next, change.key)).toBeFalse();
         expect(() => direct(q, next.shiftId)).toThrow(
@@ -245,6 +258,58 @@ test.each([
       const next = later(q, shiftId);
       expect(s.available(next, change.key)).toBeFalse();
       expect(() => direct(q, next.shiftId)).toThrow();
+    } finally {
+      db.close();
+    }
+  },
+);
+
+test("a preparation abandoned at the deadline releases its key only after finalization", () => {
+  const { db, q, s, lease, shiftId } = fixture(false, 2);
+  try {
+    const pinned = s.pin(lease, change, 1200);
+    const next = q.settle(lease, 1250, { reason: "worker" });
+    expect(s.available(next, change.key)).toBeFalse();
+    const now = lease.deadline;
+    const closing = q.move(shiftId, "deadline", now);
+    expect(s.available(closing, change.key)).toBeFalse();
+    q.move(shiftId, "finish", now + 1);
+    const events = q.events(shiftId);
+    const retry = q.start("retry", plan, now + 2, true);
+    const active = q.move(retry.shiftId, "prepared", now + 3);
+    expect(s.available(active, change.key)).toBeTrue();
+    expect(s.pin(active, change, now + 4).state).toBe("prepared");
+    expect(s.entries(shiftId)).toEqual([pinned]);
+    expect(q.events(shiftId)).toEqual(events);
+  } finally {
+    db.close();
+  }
+});
+
+test.each(["missing", "extra", "unrelated"])(
+  "a prepared row with %s evidence cannot release its key",
+  (history) => {
+    const { db, q, s, lease, shiftId } = fixture();
+    try {
+      if (history === "extra") s.pin(lease, change, 1200);
+      else direct(q, shiftId);
+      if (history !== "missing")
+        q.atomic(() =>
+          q.append(lease, 1250, {
+            kind: "publication",
+            role: "publisher",
+            message: "Publication prepared",
+            inputDigest: change.key,
+            resultRef: change.changeRef,
+            outcome: "started",
+            jobId: "0.fork.0.push",
+          }),
+        );
+      const retry = later(q, shiftId);
+      expect(s.available(retry, change.key)).toBeFalse();
+      expect(() => direct(q, retry.shiftId)).toThrow(
+        "Publication key reserved",
+      );
     } finally {
       db.close();
     }

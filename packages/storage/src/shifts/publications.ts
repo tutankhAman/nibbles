@@ -44,6 +44,36 @@ CREATE TRIGGER reserve_publication BEFORE INSERT ON publications
  BEGIN SELECT RAISE(ABORT,'Publication key reserved'); END;
 `;
 
+// A stopped worker can leave a pin without its preflight result. Keep v12
+// reservations unless the only publication event is that exact original pin.
+const reclaimable = `(${releasable}) OR (
+ p.round=0 AND p.state='prepared' AND p.pr IS NULL AND p.gateRef IS NULL
+ AND EXISTS (SELECT 1 FROM shifts WHERE shiftId=p.shiftId AND ended IS NOT NULL)
+ AND NOT EXISTS (
+   SELECT 1 FROM ledger_attempts WHERE shift_id=p.shiftId
+   AND (job_id GLOB p.slot||'.fork.*' OR (charge IN ('push','pr') AND job_id GLOB p.slot||'.*'))
+ )
+ AND EXISTS (
+   SELECT 1 FROM shift_events WHERE shiftId=p.shiftId
+   AND json_extract(event,'$.slot')=p.slot AND json_extract(event,'$.kind')='publication'
+   GROUP BY shiftId HAVING count(*)=1 AND count(*) FILTER (
+     WHERE json_extract(event,'$.jobId')=p.slot||'.draft.0'
+     AND json_extract(event,'$.inputDigest')=p.key AND json_extract(event,'$.resultRef')=p.changeRef
+     AND json_extract(event,'$.role')='publisher' AND json_extract(event,'$.outcome')='started'
+     AND json_extract(event,'$.message')='Publication prepared'
+   )=1
+ ))`;
+
+export const abandonedPinSql = `
+DROP TRIGGER reserve_publication;
+DROP INDEX publication_owner;
+CREATE UNIQUE INDEX publication_owner ON publications(key,round)
+ WHERE state NOT IN ('blocked','prepared') OR round<>0 OR pr IS NOT NULL OR gateRef IS NOT NULL;
+CREATE TRIGGER reserve_publication BEFORE INSERT ON publications
+ WHEN EXISTS (SELECT 1 FROM publications p WHERE p.key=NEW.key AND p.shiftId<>NEW.shiftId AND NOT (${reclaimable}))
+ BEGIN SELECT RAISE(ABORT,'Publication key reserved'); END;
+`;
+
 const sha = z
   .string()
   .regex(/^[a-f0-9]{40}$/)
@@ -132,7 +162,7 @@ export class Publications {
       return false;
     return !this.queue.db
       .query(
-        `SELECT 1 FROM publications p WHERE p.key=? AND NOT (${releasable}) LIMIT 1`,
+        `SELECT 1 FROM publications p WHERE p.key=? AND NOT (${reclaimable}) LIMIT 1`,
       )
       .get(key);
   }

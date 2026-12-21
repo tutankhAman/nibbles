@@ -5,6 +5,7 @@ import { shiftSql } from "../../../packages/storage/src/shifts/registry";
 import {
   publicationSql,
   publicationRetrySql,
+  abandonedPinSql,
 } from "../../../packages/storage/src/shifts/publications";
 import { scheduleSql } from "../../../packages/storage/src/shifts/schedule";
 import { resultSql } from "../../../packages/storage/src/shifts/queue";
@@ -38,6 +39,7 @@ export const migrations = [
   scheduleSql,
   publicationSql,
   publicationRetrySql,
+  abandonedPinSql,
 ] as const;
 export async function runScope(
   work: Work,
