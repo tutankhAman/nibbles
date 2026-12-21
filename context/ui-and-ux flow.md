@@ -131,7 +131,7 @@ Back returns to the same filtered list, scroll position and selected row. A dire
 
 ## Reference map
 
-The supplied screenshot defines the desktop composition. These paths identify the Radarix worktrees under `~/repos` used for this design. The Nibbles labels, trial defaults and shift behavior are proposed product decisions.
+Open the [Radarix demo](https://radarix.aamn.dev/) and enter the sample workspace to compare the desktop dashboard. Use the layout dimensions and breakpoints in this document if the live site changes. The paths below are optional references for contributors with local Radarix worktrees under `~/repos`. The Nibbles labels, trial defaults and shift behavior are proposed product decisions.
 
 | Radarix source | Pattern carried into Nibbles |
 |---|---|
