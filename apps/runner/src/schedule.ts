@@ -51,7 +51,7 @@ export async function priorSurvivors(
   const earlier = vault.db
     .query<{ shiftId: string }, [string, number, string]>(
       `SELECT shiftId FROM shifts WHERE shiftId<>? AND ended<=? AND accepted>0
-       AND json_extract(plan,'$.target.baseSha')=? AND json_extract(plan,'$.output')='local'
+       AND json_extract(plan,'$.target.baseSha')=?
        ORDER BY created DESC,rowid DESC LIMIT 12`,
     )
     .all(current.shiftId, current.created, current.plan.target.baseSha);

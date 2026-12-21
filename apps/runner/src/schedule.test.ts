@@ -51,15 +51,17 @@ afterEach(() => {
 function start() {
   return q.get(q.start("next", plan, ++now).shiftId);
 }
-async function save(studies: Study[]) {
+async function save(studies: Study[], draft = false) {
   const { shiftId } = q.start(
     "prior-" + now,
     {
       ...plan,
       modules: [name],
       timezones: ["UTC", "Asia/Kolkata"].slice(0, studies.length),
+      ...(draft ? { output: "draft", prLimit: 1 } : {}),
     },
     ++now,
+    draft,
   );
   let lease = q.move(shiftId, "prepared", ++now);
   for (const study of studies) {
@@ -156,4 +158,13 @@ test("mismatched results are ignored and historical scans yield to cancellation"
   const scan = priorSurvivors(wrong, q, active, stop.signal);
   stop.abort(Error("cancelled"));
   await expect(scan).rejects.toThrow("cancelled");
+});
+
+test("the next planner includes unresolved evidence from a completed draft shift", async () => {
+  const { study } = await example();
+  await save([study]);
+  await save([{ ...study, proposal: null, finding: null }], true);
+  expect(await priorSurvivors(vault, q, start())).toEqual({
+    isWithinInterval: 1,
+  });
 });
