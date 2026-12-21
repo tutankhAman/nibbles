@@ -1,9 +1,9 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { readBody } from "./body";
 import { Loopback, sessionSeconds } from "./loopback";
 
 const pairLifetime = 120_000;
 const bodyLimit = 256;
-const bodyTimeout = 3_000;
 const codePattern = /^[0-9a-f]{32}$/;
 const tokenPattern = /^[0-9a-f]{64}$/;
 // The narrow wire format rejects duplicate JSON keys before they can be overwritten.
@@ -59,51 +59,6 @@ function forbidden(): Response {
 
 function unauthorized(): Response {
   return reply(401, { error: "unauthorized" });
-}
-
-async function readBytes(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  expected: number | undefined,
-  stopped: Promise<undefined>,
-) {
-  const bytes = new Uint8Array(bodyLimit);
-  let size = 0;
-  for (;;) {
-    const chunk = await Promise.race([reader.read(), stopped]);
-    if (!chunk) return;
-    if (chunk.done) break;
-    const length = chunk.value.byteLength;
-    if (!length || length > (expected ?? bodyLimit) - size) return;
-    bytes.set(chunk.value, size);
-    size += length;
-  }
-  if (expected !== undefined && size !== expected) return;
-  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-    bytes.subarray(0, size),
-  );
-}
-
-async function readBody(request: Request) {
-  const length = request.headers.get("content-length");
-  const expected = length === null ? undefined : Number(length);
-  if (expected !== undefined && (expected < 1 || expected > bodyLimit)) return;
-  const { body, signal } = request;
-  if (!body || body.locked || request.bodyUsed || signal.aborted) return;
-  const reader = body.getReader();
-  const stopped = Promise.withResolvers<undefined>();
-  const stop = () => stopped.resolve(undefined);
-  const timer = setTimeout(stop, bodyTimeout);
-  signal.addEventListener("abort", stop, { once: true });
-  try {
-    return await readBytes(reader, expected, stopped.promise);
-  } catch {
-    return undefined;
-  } finally {
-    clearTimeout(timer);
-    signal.removeEventListener("abort", stop);
-    void reader.cancel().catch(() => {});
-    reader.releaseLock();
-  }
 }
 
 export class Sessions {
@@ -183,7 +138,7 @@ export class Sessions {
     this.#tick();
     const pending = this.#pending;
     if (!pending) return forbidden();
-    const body = await readBody(request);
+    const body = await readBody(request, bodyLimit);
     const code = body === undefined ? undefined : pairBody.exec(body)?.[1];
     const now = this.#tick();
     if (!code || request.signal.aborted || this.#pending !== pending)
@@ -234,7 +189,7 @@ export class Sessions {
       return reply(204);
     }
 
-    const body = await readBody(request);
+    const body = await readBody(request, bodyLimit);
     if (body === undefined || !logoutBody.test(body) || request.signal.aborted)
       return forbidden();
     if (!lease.active()) return unauthorized();
