@@ -107,3 +107,81 @@ test("pricing distinguishes an explicit zero from unknown usage and ignores held
     unpricedRequests: 1,
   });
 });
+
+test("overlapping missed heartbeats and inferred silence count the same time once", () => {
+  const at = (ms: number) => new Date(status.created + ms).toISOString();
+  const clip = [
+    events[0],
+    { ...events[1], at: at(10000) },
+    { ...events[3], at: at(50000) },
+    { ...events[13], at: at(54000), gapMs: 54000 },
+    { ...events[13], at: at(55000), gapMs: 55000 },
+    { ...events[1], at: at(60000) },
+  ].map((e, index) => ({ ...e, seq: index + 1 }));
+  const totals = {
+    ...status.totals,
+    requests: 0,
+    tokens: 0,
+    estimatedUsdMicros: 0,
+    coveredUsdMicros: 0,
+  };
+  const { runtime } = inspectActivity({
+    events: clip,
+    status: {
+      ...status,
+      latest: clip.at(-1)!,
+      ended: status.created + 60000,
+      totals,
+    },
+  });
+  expect(runtime).toMatchObject({
+    elapsedMs: 60000,
+    longestMs: 5000,
+    gapMs: 55000,
+  });
+});
+
+test("a long manual pause and a later remote observation cannot inflate unattended runtime", () => {
+  const at = (ms: number) => new Date(status.created + ms).toISOString();
+  const clip = [
+    events[0],
+    { ...events[0], message: "Pause requested", at: at(2000) },
+    { ...events[1], message: "Shift paused", at: at(3000) },
+    { ...events[0], message: "Resume requested", at: at(65000) },
+    {
+      ...events[1],
+      message: "Incompatible checkpoint, shift paused",
+      at: at(67000),
+    },
+    { ...events[1], message: "Shift partial (deadline)", at: at(90000) },
+    {
+      ...events[14],
+      message: "Remote operation confirmed after shift",
+      at: at(180000),
+    },
+  ].map((e, index) => ({ ...e, seq: index + 1 }));
+  const totals = {
+    ...status.totals,
+    requests: 0,
+    tokens: 0,
+    estimatedUsdMicros: 0,
+    coveredUsdMicros: 0,
+  };
+  const { runtime } = inspectActivity({
+    events: clip,
+    status: {
+      ...status,
+      latest: clip.at(-1)!,
+      ended: status.created + 90000,
+      totals,
+    },
+  });
+  expect(runtime).toMatchObject({
+    elapsedMs: 90000,
+    longestMs: 2000,
+    gapMs: 0,
+    interventions: 2,
+    interruptions: 0,
+    recoveries: 0,
+  });
+});

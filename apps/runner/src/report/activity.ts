@@ -81,6 +81,7 @@ function inspectPricing(
 }
 
 type Break = Runtime["breaks"][number];
+
 function trackTime(created: number, upper: number) {
   const runtime: Runtime = {
     elapsedMs: upper - created,
@@ -91,22 +92,25 @@ function trackTime(created: number, upper: number) {
     recoveries: 0,
     breaks: [],
   };
-  let start = created,
-    active = true;
-  function cut(end: number) {
-    if (active) runtime.longestMs = Math.max(runtime.longestMs, end - start);
-    start = end;
+
+  // Cuts are chronological by end time, even when gaps reach backwards.
+  // A zero-width cut splits an interval without adding gap time.
+  const cuts: { start: number; end: number; active: boolean }[] = [];
+  let active = true;
+
+  function cut(start: number, end: number = start) {
+    cuts.push({ start, end, active });
   }
+
   function record(event: Break) {
     if (runtime.breaks.length < MAX_BREAKS) runtime.breaks.push(event);
   }
+
   function gap(event: TimelineEvent, at: number, ms: number) {
     requireValid(ms >= 0 && ms <= at - created, "invalid observation gap");
-    // The missed heartbeat may precede the latest completed step.
-    cut(at - ms);
-    start = at;
+
+    cut(at - ms, at);
     runtime.interruptions++;
-    runtime.gapMs += ms;
     record({
       seq: event.seq,
       at: event.at,
@@ -118,12 +122,22 @@ function trackTime(created: number, upper: number) {
       gapMs: ms,
     });
   }
+
   function observe(event: TimelineEvent, time: number, previous: number) {
     if (time > upper) return;
+
     const { seq, kind, at, message } = event;
-    if (kind === "interruption") return gap(event, time, event.gapMs ?? -1);
-    if (time - previous >= MAX_OBSERVATION_MS)
+
+    if (kind === "interruption") {
+      return gap(event, time, event.gapMs ?? -1);
+    }
+
+    // Check the preceding interval before applying this event's transition.
+    // In particular, a resume must not turn a user pause into silence.
+    if (active && time - previous >= MAX_OBSERVATION_MS) {
       gap(event, time, time - previous);
+    }
+
     if (kind === "command" && seq > 1) {
       cut(time);
       active = message === "Resume requested";
@@ -141,16 +155,45 @@ function trackTime(created: number, upper: number) {
       if (!active) return;
       cut(time);
       active = false;
-    } else return;
+    } else {
+      return;
+    }
+
     record({ seq, kind, at, message });
   }
-  return {
-    observe,
-    finish() {
-      cut(upper);
-      return runtime;
-    },
-  };
+
+  function finish() {
+    let right = upper;
+    let gapRight = upper;
+    let running = active;
+    let longestMs = 0;
+    let gapMs = 0;
+
+    // Sweep backwards so later gaps can cover earlier cuts and activity.
+    for (let i = cuts.length - 1; i >= 0; i--) {
+      const cut = cuts[i];
+
+      if (running && cut.end < right) {
+        longestMs = Math.max(longestMs, right - cut.end);
+      }
+
+      if (cut.start < cut.end) {
+        gapMs += Math.max(0, Math.min(cut.end, gapRight) - cut.start);
+        gapRight = Math.min(gapRight, cut.start);
+      }
+
+      right = Math.min(right, cut.start);
+      running = cut.active;
+    }
+
+    if (running) longestMs = Math.max(longestMs, right - created);
+
+    runtime.gapMs = gapMs;
+    runtime.longestMs = longestMs;
+    return runtime;
+  }
+
+  return { observe, finish };
 }
 
 export function inspectActivity({
