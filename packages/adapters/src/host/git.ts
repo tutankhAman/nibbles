@@ -9,6 +9,7 @@ import {
 import { dirname, resolve, join } from "node:path";
 import { execute, minimalEnv, type Execute } from "./execute";
 import { validateOwner } from "./workers";
+import { forkBase, target } from "../../../contracts/src";
 
 export type Installation = {
   root: string;
@@ -16,7 +17,7 @@ export type Installation = {
   toolsDir: string;
   gitDir: string;
 };
-export const targetSha = "a9739fb3e5384a810e90d7376446f6d84ecc5029";
+export const targetSha = target.baseSha;
 export const origin = "https://github.com/tutankhAman/date-fns.git";
 export type HostOptions = {
   signal?: AbortSignal;
@@ -103,6 +104,7 @@ async function run(
     gitDir,
     ...args,
   ];
+  signal?.throwIfAborted();
   const result = await exec({
     argv,
     cwd: root,
@@ -110,8 +112,9 @@ async function run(
     signal,
     timeoutMs: 120_000,
   });
+  signal?.throwIfAborted();
   if (result.code !== 0) throw new Error("Git command failed");
-  return result.stdout.trim();
+  return args.includes("-z") ? result.stdout : result.stdout.trim();
 }
 
 export async function verifyTarget(
@@ -131,6 +134,52 @@ export async function verifyTarget(
     )) !== targetSha
   )
     throw new Error("Git verification failed");
+}
+
+// The reviewed blobs differ only at line 7 (ubuntu-latest → ubuntu-24.04).
+// Match the complete raw tree delta, including modes and NUL delimiters.
+const forkDelta =
+  ":100644 100644 1ef705723ca7dc455b1be128cade941e70428c63 0dd562dae2e8e8a835a6c4eadb0d907e260b353e M\0.github/workflows/browser_tests.yaml\0";
+
+export async function verifyForkBase(
+  install: Installation,
+  options: HostOptions,
+): Promise<void> {
+  try {
+    await verifyTarget(install, options);
+    const git = (...args: string[]) => run(install, options, ...args);
+    if (!options.offline) {
+      await git(
+        "fetch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--depth=2",
+        origin,
+        "refs/heads/main",
+      );
+    }
+    const ref = options.offline ? forkBase : "FETCH_HEAD";
+    if (
+      (await git("rev-parse", "--verify", `${ref}^{commit}`)) !== forkBase ||
+      (await git("rev-parse", "--verify", `${forkBase}^1`)) !== targetSha ||
+      (await git(
+        "diff-tree",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        "--no-commit-id",
+        "-r",
+        "-z",
+        targetSha,
+        forkBase,
+        "--",
+      )) !== forkDelta
+    )
+      invalid();
+  } catch {
+    if (options.signal?.aborted) throw new Error("Command aborted");
+    throw new Error("Fork base verification failed");
+  }
 }
 
 export async function fetchTarget(

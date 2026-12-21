@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execute, minimalEnv, type Execute } from "./execute";
 import * as git from "./git";
+import { forkBase } from "../../../contracts/src";
 
 let base: string;
 let install: git.Installation;
@@ -64,6 +65,67 @@ test("offline or occupied installations never start a fetch", async () => {
     /^Invalid Git installation$/,
   );
   expect(calls).toBe(0);
+});
+
+const beforeBlob = "1ef705723ca7dc455b1be128cade941e70428c63";
+const afterBlob = "0dd562dae2e8e8a835a6c4eadb0d907e260b353e";
+const delta = `:100644 100644 ${beforeBlob} ${afterBlob} M\0.github/workflows/browser_tests.yaml\0`;
+
+function forkFixture(overrides: Record<string, string> = {}) {
+  mkdirSync(install.gitDir);
+  const calls: string[][] = [];
+  const responses: Record<string, string> = {
+    "--is-bare-repository": "true",
+    [`${git.targetSha}^{commit}`]: git.targetSha,
+    "FETCH_HEAD^{commit}": forkBase,
+    [`${forkBase}^{commit}`]: forkBase,
+    [`${forkBase}^1`]: git.targetSha,
+    "--": delta,
+    ...overrides,
+  };
+  const exec: Execute = async ({ argv }) => {
+    calls.push(argv);
+    return ok(responses[argv.at(-1)!]);
+  };
+  return { calls, exec };
+}
+
+test("offline fork publication rechecks cached B without fetching or trusting FETCH_HEAD", async () => {
+  const { calls, exec } = forkFixture();
+  await git.verifyForkBase(install, { exec, offline: true });
+  expect(calls.map((argv) => argv.at(-1))).toEqual([
+    "--is-bare-repository",
+    `${git.targetSha}^{commit}`,
+    `${forkBase}^{commit}`,
+    `${forkBase}^1`,
+    "--",
+  ]);
+  expect(calls.some((argv) => argv.includes("fetch"))).toBeFalse();
+});
+
+test.each([
+  ["drift", "FETCH_HEAD^{commit}", git.targetSha],
+  ["wrong parent", `${forkBase}^1`, forkBase],
+  ["wrong path", "--", delta.replace("browser_tests", "other")],
+  ["old mode", "--", delta.replace(":100644", ":100755")],
+  ["new mode", "--", delta.replace(" 100644", " 100755")],
+  ["old blob", "--", delta.replace(beforeBlob, afterBlob)],
+  ["new blob", "--", delta.replace(afterBlob, beforeBlob)],
+  ["extra file", "--", delta + delta.replace("browser_tests", "extra")],
+  ["trailing bytes", "--", delta + "\n"],
+])("fork rejects %s", async (_, key, value) => {
+  const { exec } = forkFixture({ [key]: value });
+  await expect(git.verifyForkBase(install, { exec })).rejects.toThrow(
+    /^Fork base verification failed$/,
+  );
+});
+
+test("offline fork publication fails closed without cached B", async () => {
+  const { calls, exec } = forkFixture({ [`${forkBase}^{commit}`]: "" });
+  await expect(
+    git.verifyForkBase(install, { exec, offline: true }),
+  ).rejects.toThrow(/^Fork base verification failed$/);
+  expect(calls.some((argv) => argv.includes("fetch"))).toBeFalse();
 });
 
 async function local(cwd: string, ...args: string[]) {

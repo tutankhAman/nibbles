@@ -1,4 +1,4 @@
-import { digest } from "../../../contracts/src";
+import { digest, forkBase } from "../../../contracts/src";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -17,7 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { minimalEnv, type Command, type Execute } from "./execute";
-import { targetSha } from "./git";
+import { origin, targetSha } from "./git";
 import { pins } from "./sources";
 import { prepareWithSources } from "./cache";
 import { dockerUser, image, prepare } from "./index";
@@ -65,11 +65,13 @@ const exec: Execute = async (c) => {
       mkdirSync(join(dir, "pkgs/core/node_modules"), { recursive: true });
     }
   }
-  return {
-    code: 0,
-    stdout: argv.includes("--is-bare-repository") ? "true" : targetSha,
-    stderr: "",
-  };
+  let stdout: string = targetSha;
+  if (argv.includes("--is-bare-repository")) stdout = "true";
+  if (argv.includes("FETCH_HEAD^{commit}")) stdout = forkBase;
+  if (argv.includes("diff-tree"))
+    stdout =
+      ":100644 100644 1ef705723ca7dc455b1be128cade941e70428c63 0dd562dae2e8e8a835a6c4eadb0d907e260b353e M\0.github/workflows/browser_tests.yaml\0";
+  return { code: 0, stdout, stderr: "" };
 };
 const setup = (options: import("./git").HostOptions = {}) =>
   prepareWithSources(root, base, { exec, ...options }, sources);
@@ -91,6 +93,7 @@ test("uses the non-root Linux owner of private bind mounts", () => {
 
 test("publishes a private pinned installation after two isolated installs", async () => {
   const install = await setup();
+  expect(calls.filter((c) => c.argv.includes("diff-tree"))).toHaveLength(1);
   expect(dirname(install.root)).toBe(realpathSync(root));
   for (const path of [root, install.root])
     expect(statSync(path).mode & 0o777).toBe(0o700);
@@ -147,7 +150,45 @@ test("publishes a private pinned installation after two isolated installs", asyn
 const inspect = ["docker", "image", "inspect", "--format", "{{.Id}}", image];
 const imageCommands = () => calls.filter((c) => c.argv[0] === "docker");
 
-test("offline and online reuse verify locally without the toolchain", async () => {
+function expectReuse(commands: Command[], offline: boolean) {
+  const targetChecks = [
+    ["rev-parse", "--is-bare-repository"],
+    ["rev-parse", "--verify", `${targetSha}^{commit}`],
+  ];
+  expect(
+    commands.map(({ argv }) => argv.slice(argv.indexOf("--git-dir") + 2)),
+  ).toEqual(
+    offline
+      ? targetChecks
+      : [
+          ...targetChecks,
+          [
+            "fetch",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--depth=2",
+            origin,
+            "refs/heads/main",
+          ],
+          ["rev-parse", "--verify", "FETCH_HEAD^{commit}"],
+          ["rev-parse", "--verify", `${forkBase}^1`],
+          [
+            "diff-tree",
+            "--raw",
+            "--no-abbrev",
+            "--no-renames",
+            "--no-commit-id",
+            "-r",
+            "-z",
+            targetSha,
+            forkBase,
+            "--",
+          ],
+        ],
+  );
+}
+
+test("offline and online reuse verify without the toolchain", async () => {
   const ready = await setup();
   const { signal } = new AbortController();
   for (const offline of [true, false]) {
@@ -161,7 +202,7 @@ test("offline and online reuse verify locally without the toolchain", async () =
       ),
     ).toEqual(ready);
     expect(calls.length).toBeGreaterThan(1);
-    for (const c of calls.slice(0, -1)) expect(c.argv).toContain("rev-parse");
+    expectReuse(calls.slice(0, -1), offline);
     expect(imageCommands()).toEqual([
       {
         argv: inspect,
@@ -215,7 +256,7 @@ test("online preparation restores the pinned image without reinstalling", async 
     env: minimalEnv(),
     timeoutMs: 600_000,
   });
-  for (const c of calls.slice(0, -2)) expect(c.argv).toContain("rev-parse");
+  expectReuse(calls.slice(0, -2), false);
 });
 
 test("failed image recovery leaves a reusable cache and hides diagnostics", async () => {
@@ -596,4 +637,43 @@ test("a failed owned dependency job only looks for its own immutable label", asy
     "-ec",
   ]);
   expect(imageCommands().some((c) => c.argv.includes("rm"))).toBe(false);
+});
+
+test("cancelling fork verification stops after fetch and hides the reason", async () => {
+  await setup();
+  calls = [];
+  const controller = new AbortController();
+  await expect(
+    setup({
+      signal: controller.signal,
+      exec: async (c) => {
+        const result = await exec(c);
+        if (c.argv.includes("fetch")) controller.abort("private");
+        return result;
+      },
+    }),
+  ).rejects.toThrow(/^Preparation aborted$/);
+  expect(calls.at(-1)?.argv).toContain("fetch");
+});
+
+test("an old source-only cache remains replayable but a moved fork blocks live preparation", async () => {
+  const original = await setup();
+  calls = [];
+  const drift: Execute = async (command) => {
+    const result = await exec(command);
+    if (command.argv.includes("fetch"))
+      return { ...result, code: 1, stderr: "private" };
+    return result;
+  };
+  await expect(setup({ exec: drift })).rejects.toThrow(
+    "Fork base verification failed",
+  );
+  expect(
+    calls.some(
+      (c) => c.argv.includes("refs/heads/main") && c.argv.includes("fetch"),
+    ),
+  ).toBeTrue();
+  calls = [];
+  expect(await setup({ exec: drift, offline: true })).toEqual(original);
+  expect(calls.some((c) => c.argv.includes("fetch"))).toBeFalse();
 });

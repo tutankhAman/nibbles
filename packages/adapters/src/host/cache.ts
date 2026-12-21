@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { execute, minimalEnv } from "./execute";
 import {
   fetchTarget,
+  verifyForkBase,
   verifyTarget,
   withWorktree,
   targetSha,
@@ -164,9 +165,10 @@ async function verify(
   options: HostOptions,
   sources: Sources,
 ) {
-  await checked("Git verification failed", () =>
-    verifyTarget(install, options),
-  );
+  if (options.offline)
+    await checked("Git verification failed", () =>
+      verifyTarget(install, options),
+    );
   await checked("Source verification failed", () =>
     sources.verifySources(install.targetDir, install.toolsDir),
   );
@@ -174,6 +176,10 @@ async function verify(
     verifyDependencies(install),
   );
   checkAbort(options);
+  if (!options.offline)
+    await checked("Fork base verification failed", () =>
+      verifyForkBase(install, options),
+    );
 }
 
 async function verifyDependencies(install: Installation) {
