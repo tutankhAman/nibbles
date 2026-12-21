@@ -1,3 +1,7 @@
+import type { Ranking } from "../../../packages/adapters/src/ranking";
+import type { Signals } from "../../../packages/adapters/src/signals";
+import { scheduledWork } from "../../../packages/storage/src/shifts/schedule";
+import { loadRanking, priorSurvivors, validateRanking } from "./schedule";
 import { fingerprint } from "../../../packages/contracts/src";
 import type { Vault } from "../../../packages/storage/src/vault";
 import { Queue } from "../../../packages/storage/src/shifts/queue";
@@ -25,6 +29,7 @@ export class Engine {
   private drain?: AbortController;
   private work?: Work;
   private execute?: Unit;
+  private signals?: Map<string, Signals>;
   private running?: Promise<void>;
   private pending = false;
   private alarm?: ReturnType<typeof setTimeout>;
@@ -263,6 +268,7 @@ export class Engine {
   }
   private async finish(s: Snapshot) {
     this.execute = undefined;
+    this.signals = undefined;
     clearTimeout(this.alarm);
     this.queue.ledger.recover(s.shiftId, Math.max(this.clock.now(), s.updated));
     let failed = false;
@@ -293,27 +299,63 @@ export class Engine {
     this.flushBackups();
     if (failed) this.fault();
   }
+  private preparing(lease: Snapshot) {
+    if (!this.ready) return false;
+    const current = this.expire(this.queue.get(lease.shiftId));
+    return (
+      current.epoch === lease.epoch &&
+      current.desired === "run" &&
+      (current.state === "preparing" || current.state === "recovering")
+    );
+  }
+  private async ranking(s: Snapshot, signal: AbortSignal) {
+    if (s.schedule) return loadRanking(this.vault, s);
+    if (!this.runtime.rank || !this.queue.canSchedule(s)) return;
+    const history = await priorSurvivors(this.vault, this.queue, s, signal);
+    if (!this.preparing(s)) return;
+    const result = await this.runtime.rank(
+      [...s.plan.modules],
+      history,
+      signal,
+    );
+    return validateRanking(s, result);
+  }
+  private readySession(
+    s: Snapshot,
+    ranking: Ranking | undefined,
+    execute: Unit,
+  ) {
+    this.queue.atomic(() => {
+      if (ranking && !s.schedule) {
+        const ref = this.vault.write(ranking);
+        if (!this.preparing(s)) throw Error("Preparation interrupted");
+        const order = ranking.rows.map((row) => row.module);
+        this.queue.pinSchedule(s, { ref, order }, this.clock.now());
+      }
+      this.queue.move(s.shiftId, "prepared", this.clock.now());
+    });
+    this.signals =
+      ranking && new Map(ranking.rows.map((row) => [row.module, row.signals]));
+    this.execute = execute;
+  }
   private async setup(s: Snapshot) {
     this.abort = new AbortController();
+    this.drain = this.abort;
     try {
-      this.execute = await this.runtime.prepare(
+      const execute = await this.runtime.prepare(
         owner(s),
         this.abort.signal,
         this.daemonBinding(s.shiftId),
       );
-      if (
-        this.ready &&
-        this.expire(this.queue.get(s.shiftId)).desired === "run"
-      )
-        this.queue.move(s.shiftId, "prepared", this.clock.now());
+      if (!this.preparing(s)) return;
+      const ranking = await this.ranking(s, this.abort.signal);
+      if (this.preparing(s)) this.readySession(s, ranking, execute);
     } catch {
-      if (
-        this.ready &&
-        this.expire(this.queue.get(s.shiftId)).desired === "run"
-      )
+      if (this.preparing(s))
         this.queue.move(s.shiftId, "preflight", this.clock.now());
     } finally {
       this.abort = undefined;
+      this.drain = undefined;
     }
   }
   private async pump() {
@@ -327,6 +369,7 @@ export class Engine {
           return;
         case "pausing":
           this.execute = undefined;
+          this.signals = undefined;
           this.queue.move(s.shiftId, "boundary", this.clock.now());
           return;
         case "paused":
@@ -398,6 +441,7 @@ export class Engine {
     const work = new Work(this.queue, this.vault, s, {
       now: this.clock.now,
       signal: this.abort.signal,
+      signals: this.signals?.get(scheduledWork(s, s.slot).module),
       onLeaseLost: () => {
         if (this.work === work && !this.abort?.signal.aborted) this.loseLease();
       },
