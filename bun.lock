@@ -24,6 +24,9 @@
     },
     "packages/adapters": {
       "name": "@nibbles/adapters",
+      "dependencies": {
+        "zod": "4.6.7",
+      },
     },
     "packages/contracts": {
       "name": "@nibbles/contracts",
@@ -40,6 +43,7 @@
         "@future-agi/omega-core": "1.9.0",
         "@future-agi/omega-memory": "1.9.0",
         "@future-agi/omega-sdk": "1.9.0",
+        "zod": "4.6.7",
       },
     },
   },
