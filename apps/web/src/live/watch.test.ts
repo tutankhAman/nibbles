@@ -1,0 +1,229 @@
+import { expect, test } from "bun:test";
+import { watchShift } from "./watch";
+
+type Options = Parameters<typeof watchShift>[0];
+
+function setup(overrides: Partial<Options> = {}) {
+  const controller = new AbortController();
+  const states: string[] = [];
+  let refreshes = 0;
+  let follows = 0;
+  const options: Options = {
+    id: "shift-1",
+    after: 0,
+    signal: controller.signal,
+    batchMs: 1,
+    retryMs: 1,
+    follow: async (_, cursor) => ({ reason: "expired", cursor }),
+    refresh: async () => 0,
+    connection: (state) => states.push(state),
+    ...overrides,
+  };
+  const run = () =>
+    watchShift({
+      ...options,
+      follow: (...args) => {
+        if (++follows > 4) {
+          controller.abort();
+          throw new Error("Unexpected follow loop");
+        }
+        return options.follow(...args);
+      },
+      refresh: () => {
+        if (++refreshes > 6) {
+          controller.abort();
+          throw new Error("Unexpected refresh loop");
+        }
+        return options.refresh();
+      },
+    });
+  return {
+    controller,
+    states,
+    run,
+    follows: () => follows,
+    refreshes: () => refreshes,
+  };
+}
+
+function deferred<T>() {
+  return Promise.withResolvers<T>();
+}
+
+const delay = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+for (const reason of ["expired", "aborted"] as const) {
+  test(`${reason} finishes without refreshing or reconnecting`, async () => {
+    const watcher = setup({
+      follow: async (_, cursor) => ({ reason, cursor }),
+    });
+    await watcher.run();
+    expect(watcher.follows()).toBe(1);
+    expect(watcher.refreshes()).toBe(0);
+  }, 2500);
+}
+
+test("pre-aborted signal skips follow and refresh", async () => {
+  const watcher = setup();
+  watcher.controller.abort();
+  await watcher.run();
+  expect(watcher.follows()).toBe(0);
+  expect(watcher.refreshes()).toBe(0);
+}, 2500);
+
+test("done performs exactly one final refresh", async () => {
+  const watcher = setup({
+    follow: async () => ({ reason: "done", cursor: 7 }),
+  });
+  await watcher.run();
+  expect(watcher.follows()).toBe(1);
+  expect(watcher.refreshes()).toBe(1);
+}, 2500);
+
+test("synchronous commits are batched before a later done", async () => {
+  const refreshed = deferred<void>();
+  const finish = deferred<void>();
+  const watcher = setup({
+    follow: async (_, __, ___, commit) => {
+      for (let cursor = 1; cursor <= 6; cursor++) commit(cursor);
+      await finish.promise;
+      return { reason: "done", cursor: 6 };
+    },
+    refresh: async () => {
+      refreshed.resolve(undefined);
+      return 6;
+    },
+  });
+  const running = watcher.run();
+  try {
+    await refreshed.promise;
+    await delay(10);
+    expect(watcher.refreshes()).toBe(1);
+    finish.resolve(undefined);
+    await running;
+    expect(watcher.refreshes()).toBe(2);
+    expect(watcher.follows()).toBe(1);
+  } finally {
+    watcher.controller.abort();
+    finish.resolve(undefined);
+  }
+}, 2500);
+
+test("commits during a pending refresh never start a concurrent refresh", async () => {
+  const started = deferred<void>();
+  const release = deferred<void>();
+  const next = deferred<void>();
+  const finish = deferred<void>();
+  let active = 0;
+  let peak = 0;
+  let reads = 0;
+  const watcher = setup({
+    follow: async (_, __, ___, commit) => {
+      commit(1);
+      await started.promise;
+      commit(2);
+      commit(3);
+      await finish.promise;
+      return { reason: "expired", cursor: 3 };
+    },
+    refresh: async () => {
+      peak = Math.max(peak, ++active);
+      const read = ++reads;
+      try {
+        if (read === 1) {
+          started.resolve(undefined);
+          await release.promise;
+          return 1;
+        }
+        next.resolve(undefined);
+        return 3;
+      } finally {
+        active--;
+      }
+    },
+  });
+  const running = watcher.run();
+  try {
+    await started.promise;
+    await delay(10);
+    expect(watcher.refreshes()).toBe(1);
+    release.resolve(undefined);
+    await next.promise;
+    finish.resolve(undefined);
+    await running;
+    expect(peak).toBe(1);
+    expect(watcher.refreshes()).toBe(2);
+  } finally {
+    watcher.controller.abort();
+    release.resolve(undefined);
+    finish.resolve(undefined);
+  }
+}, 2500);
+
+for (const reason of ["resync", "disconnected"] as const) {
+  for (const retry of [false, true]) {
+    test(`${reason} waits for an authoritative refresh${retry ? " and retries undefined" : ""} before reconnecting`, async () => {
+      const cursors: number[] = [];
+      const events: string[] = [];
+      const started = deferred<void>();
+      const snapshot = deferred<number>();
+      let reads = 0;
+      const watcher = setup({
+        after: 10,
+        connection: (state) => {
+          events.push(state);
+        },
+        follow: async (id, after, signal) => {
+          expect(id).toBe("shift-1");
+          expect(signal).toBe(watcher.controller.signal);
+          cursors.push(after);
+          events.push(`follow:${after}`);
+          if (cursors.length === 1) return { reason, cursor: 99 };
+          return { reason: "expired", cursor: after };
+        },
+        refresh: async () => {
+          events.push("refresh");
+          if (++reads === 1 && retry) return undefined;
+          started.resolve(undefined);
+          return snapshot.promise;
+        },
+      });
+      const running = watcher.run();
+      try {
+        await started.promise;
+        expect(cursors).toEqual([10]);
+        expect(watcher.refreshes()).toBe(retry ? 2 : 1);
+        const stale = events.indexOf("stale");
+        expect(stale).toBeGreaterThanOrEqual(0);
+        expect(stale).toBeLessThan(events.indexOf("refresh"));
+        expect(events.slice(stale + 1)).not.toContain("connected");
+        snapshot.resolve(42);
+        await running;
+        expect(cursors).toEqual([10, 42]);
+        expect(watcher.refreshes()).toBe(retry ? 2 : 1);
+        expect(events.lastIndexOf("connected")).toBeGreaterThan(
+          events.lastIndexOf("refresh"),
+        );
+        expect(watcher.follows()).toBe(2);
+      } finally {
+        watcher.controller.abort();
+        snapshot.resolve(42);
+      }
+    }, 2500);
+  }
+}
+
+test("abort after commit cancels the pending debounce and all future refreshes", async () => {
+  const watcher = setup({
+    follow: async (_, __, ___, commit) => {
+      commit(1);
+      watcher.controller.abort();
+      return { reason: "aborted", cursor: 1 };
+    },
+  });
+  await watcher.run();
+  await delay(10);
+  expect(watcher.follows()).toBe(1);
+  expect(watcher.refreshes()).toBe(0);
+}, 2500);
