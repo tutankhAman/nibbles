@@ -21,6 +21,8 @@ test("overlapping stream pages produce one chronological log for this shift", ()
   expect(groupEvents(sorted)).toHaveLength(1);
   const scope = groupEvents(sorted)[0];
   expect(scope.jobs.flatMap((job) => job.events)).toEqual(events);
+  const gap = scope.jobs.find((job) => job.events[0].kind === "interruption");
+  expect(gap?.events.map((e) => e.seq)).toEqual([14]);
   expect(
     scope.jobs
       .filter((job) => job.jobId === "0.scan")

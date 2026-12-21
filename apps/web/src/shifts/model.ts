@@ -80,6 +80,7 @@ export function groupEvents(events: readonly TimelineEvent[]): ScopeGroup[] {
     let job = scope.jobs.at(-1);
     if (
       !job ||
+      job.events[0].kind !== event.kind ||
       job.role !== role ||
       job.jobId !== jobId ||
       job.attempt !== attempt
