@@ -152,13 +152,9 @@ test("reject extra arguments, unknown commands and duplicate JSON flags before a
   expect(existsSync(home)).toBe(false);
 });
 
-function stopped(v: Vault) {
+function stopped(v: Vault, plan = trialPlan("isWithinInterval")) {
   const r = new Control(v.db);
-  const { shiftId, revision } = r.start(
-    "trial",
-    trialPlan("isWithinInterval"),
-    1000,
-  );
+  const { shiftId, revision } = r.start("trial", plan, 1000);
   r.act("stop", shiftId, "end", revision, 1001);
   r.move(shiftId, "finish", 1002);
   return shiftId;
@@ -385,7 +381,23 @@ test("a paused original plan stays readable by its owner until explicitly finish
   expect(() => openVault(state, legacy)).toThrow("Incompatible vault schema");
 });
 
-test.each([4, 5, 6, 7, 8, 13])(
+test("a scan-enabled snapshot cannot resume under a reader without the hold policy", async () => {
+  const id = withVault((v) =>
+    stopped(v, {
+      ...trialPlan("isWithinInterval"),
+      mode: "shift",
+      onUncertainModel: "scan",
+    }),
+  );
+  const snapshot = (await run("backup")).out[0];
+  using db = new Database(join(snapshot, databaseName), { readonly: true });
+  expect(() => inspectDatabase(db, migrations.slice(0, 14))).toThrow(
+    "Incompatible vault schema",
+  );
+  expect(new Registry(db).get(id).plan.onUncertainModel).toBe("scan");
+});
+
+test.each([4, 5, 6, 7, 8, 13, 14])(
   "a closed runner snapshot from schema %d upgrades only in the staging copy",
   async (version) => {
     const old = openVault(state, migrations.slice(0, version));

@@ -9,6 +9,7 @@ import {
 } from "../../../packages/storage/src/shifts/publications";
 import { scheduleSql } from "../../../packages/storage/src/shifts/schedule";
 import { resultSql } from "../../../packages/storage/src/shifts/queue";
+import { modelHoldSql } from "../../../packages/storage/src/shifts/model-hold";
 import {
   durableOmega,
   omegaSql,
@@ -43,6 +44,8 @@ export const migrations = [
   // Schema 14 marks the first reader that supports plans with a separate fork pin.
   // Keep older readers from accepting archives they cannot safely interpret.
   "SELECT 1;",
+  // Readers before schema 15 cannot interpret scan-enabled plans and studies.
+  modelHoldSql,
 ] as const;
 export async function runScope(
   work: Work,
