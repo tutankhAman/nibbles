@@ -475,17 +475,20 @@ test("an unresolved charge takes priority over any further fork checks", async (
 test("a pause during the fork read fences the pending charge before reservation", async () => {
   const { work, q, id } = setup();
   let calls = 0;
+  const send = async () => {
+    calls++;
+  };
   await expect(
-    work.perform(
-      planner,
-      async () => {
-        calls++;
-      },
-      async () => {
-        q.act("pause", id, "pause", q.get(id).revision, 5030);
-      },
-    ),
+    work.perform(planner, send, async () => {
+      q.act("pause", id, "pause", q.get(id).revision, 5030);
+    }),
   ).rejects.toThrow("Shift state changed");
+  const paused = q.move(id, "boundary", 5030);
+  q.act("resume", id, "resume", paused.revision, 5030);
+  q.move(id, "prepared", 5030);
+  await expect(work.perform(planner, send, send)).rejects.toThrow(
+    "Shift state changed",
+  );
   expect(calls).toBe(0);
   expect(q.ledger.intent(id, "0.planner")).toBeUndefined();
 });

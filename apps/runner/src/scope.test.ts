@@ -10,7 +10,7 @@ import { Queue } from "../../../packages/storage/src/shifts/queue";
 import { openVault } from "../../../packages/storage/src/vault";
 import { type Ports } from "../../../packages/workflows/src/investigate";
 import type { ModelProvider } from "@future-agi/omega-core";
-import { Engine } from "./engine";
+import { Engine, type Unit } from "./engine";
 import { fixture } from "./fixtures/fault";
 import { Work } from "./work";
 import { migrations, runScope } from "./scope";
@@ -155,6 +155,74 @@ test.each([
       });
       expect(calls).toEqual(["planner", "scan", "investigator", "engineer"]);
       expect(checks).toBe(4);
+    } finally {
+      await engine.close();
+      vault.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each(["engineer", "repair"])(
+  "a failed %s preflight stops the shift and keeps previously committed proof",
+  async (stage) => {
+    const root = mkdtempSync(join(import.meta.dir, ".scope-"));
+    const { vault, queue, run, calls } = fixture(root);
+    let checks = 0;
+    const verify = async () => {
+      if (++checks === (stage === "repair" ? 4 : 3))
+        throw Error("Fork unavailable");
+    };
+    const unit: Unit = (work, drain) => run(work, drain, verify);
+    unit.publish = async (work) => {
+      await work.perform(
+        {
+          key: "repair.1.engineer",
+          charge: "tirion",
+          role: "engineer",
+          summary: "Revise the reported test",
+          input: {},
+        },
+        async () => calls.push("repair"),
+        verify,
+      );
+    };
+    const engine = new Engine(vault, {
+      checkDraft: async () => {},
+      reap: async () => 0,
+      save: async () => {},
+      prepare: async () => unit,
+    });
+    try {
+      await engine.boot();
+      const { shiftId } = engine.start("start", {
+        ...trialPlan("isWithinInterval"),
+        mode: "shift",
+        output: "draft",
+        prLimit: 1,
+        requestLimit: 4,
+        timezones: ["UTC", "Europe/Paris"],
+      });
+      await engine.idle();
+      const repair = stage === "repair";
+      expect(queue.status(shiftId)).toMatchObject({
+        state: repair ? "partial" : "failed",
+        reason: "preflight",
+        slot: 0,
+        accepted: Number(repair),
+        totals: { requests: repair ? 3 : 2, reservedRequests: 0, unknown: 0 },
+      });
+      expect(calls).toEqual([
+        "planner",
+        "scan",
+        "investigator",
+        ...(repair ? ["engineer"] : []),
+      ]);
+      if (repair) {
+        const ref = queue.ledger.ref(shiftId, "0.publish");
+        expect(ref).toBeDefined();
+        expect(queue.results(shiftId)).toMatchObject([{ slot: 0, ref }]);
+      }
     } finally {
       await engine.close();
       vault.close();
