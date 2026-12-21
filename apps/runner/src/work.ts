@@ -10,7 +10,11 @@ import { TransitionError } from "../../../packages/storage/src/shifts/lifecycle"
 import type { Queue } from "../../../packages/storage/src/shifts/queue";
 import type { Snapshot } from "../../../packages/storage/src/shifts/registry";
 import type { Vault } from "../../../packages/storage/src/vault";
-import type { Step, Tasks } from "../../../packages/workflows/src/investigate";
+import type {
+  Step,
+  Tasks,
+  VerifyBase,
+} from "../../../packages/workflows/src/investigate";
 import { usageFor } from "../../../packages/workflows/src/usage";
 
 type Failure =
@@ -293,8 +297,9 @@ export class Work implements Tasks {
     }
   }
   private async checkCharge(
+    key: string,
     charge: NonNullable<Step["charge"]>,
-    verifyBase: () => Promise<void>,
+    verifyBase: VerifyBase,
   ) {
     this.assertActive(false);
     const { ledger } = this.queue;
@@ -306,16 +311,50 @@ export class Work implements Tasks {
     if (!this.queue.atomic(() => this.mayDispatch(charge)))
       throw new TransitionError();
     try {
-      await verifyBase();
-    } catch {
+      await verifyBase((attempt, delayMs) =>
+        this.beforeRetry(key, charge, attempt, delayMs),
+      );
+    } catch (error) {
+      if (
+        error instanceof TransitionError ||
+        this.failure ||
+        this.options.signal?.aborted
+      )
+        throw error;
       this.interrupted = true;
       this.reject("preflight");
+    }
+  }
+  private beforeRetry(
+    key: string,
+    charge: NonNullable<Step["charge"]>,
+    attempt: 2 | 3,
+    delayMs: number,
+  ) {
+    try {
+      const ready = this.queue.atomic(() => {
+        this.assertActive(false);
+        if (!this.mayDispatch(charge)) return false;
+        this.queue.append(this.lease, this.options.now(), {
+          kind: "state",
+          jobId: this.lease.slot + ".fork." + key + "." + attempt,
+          outcome: "started",
+          attempt,
+          message: "Retrying fork read after " + delayMs + " ms",
+        });
+        return true;
+      });
+      if (!ready) throw new TransitionError();
+    } catch (error) {
+      if (error instanceof TransitionError || this.options.signal?.aborted)
+        throw error;
+      this.reject("storage");
     }
   }
   async perform<T>(
     step: Step,
     run: () => Promise<T>,
-    verifyBase?: () => Promise<void>,
+    verifyBase?: VerifyBase,
   ): Promise<T> {
     if (this.checking || this.live) this.reject("busy");
     if (this.failure === "preflight") this.reject("preflight");
@@ -324,7 +363,7 @@ export class Work implements Tasks {
       if (verifyBase && step.charge && !this.ref(step.key)) {
         this.checking = true;
         try {
-          await this.checkCharge(step.charge, verifyBase);
+          await this.checkCharge(step.key, step.charge, verifyBase);
         } finally {
           this.checking = false;
         }

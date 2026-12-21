@@ -32,16 +32,18 @@ export type Step = {
   input: unknown;
   charge?: "meta" | "tirion";
 };
+export type ForkReadRetry = (attempt: 2 | 3, delayMs: 300 | 1000) => void;
+export type VerifyBase = (onRetry?: ForkReadRetry) => Promise<void>;
 export interface Tasks {
   perform<T>(
     step: Step,
     run: () => Promise<T>,
-    verifyBase?: () => Promise<void>,
+    verifyBase?: VerifyBase,
   ): Promise<T>;
   read<T>(ref: string): T;
 }
 export type Ports = {
-  verifyBase?: () => Promise<void>;
+  verifyBase?: VerifyBase;
   test: TrialTest;
   scan: (
     module: string,

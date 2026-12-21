@@ -452,6 +452,85 @@ test("the fork check runs outside the ledger only for fresh model work", async (
   });
 });
 
+test("fork retries are committed before a single charge and never replayed for cached work", async () => {
+  const { work, q, v, id } = setup();
+  const run = async () => ({ usage: { totalTokens: 13 } });
+  const result = await work.perform(planner, run, async (retry) => {
+    for (const [attempt, delay] of [
+      [2, 300],
+      [3, 1000],
+    ] as const) {
+      await retry!(attempt, delay);
+      expect(v.db.inTransaction).toBeFalse();
+      expect(q.ledger.intent(id, "0.planner")).toBeUndefined();
+      expect(q.events(id).at(-1)).toMatchObject({
+        kind: "state",
+        role: "controller",
+        outcome: "started",
+        attempt,
+        jobId: "0.fork.planner." + attempt,
+        message: "Retrying fork read after " + delay + " ms",
+      });
+    }
+  });
+  expect(
+    await work.perform(planner, run, async () => {
+      throw Error();
+    }),
+  ).toEqual(result);
+  expect(q.ledger.totals(id)).toMatchObject({
+    requests: 1,
+    tokens: 13,
+    unknown: 0,
+  });
+  expect(
+    q.events(id).filter((e) => e.kind === "step" && e.outcome === "started"),
+  ).toHaveLength(1);
+});
+
+test.each(["pause", "deadline", "storage", "read failure"])(
+  "a fork retry stops before another read or reservation on %s",
+  async (cause) => {
+    const { work, q, v, id } = setup();
+    let reads = 0;
+    let sends = 0;
+    await expect(
+      work.perform(
+        planner,
+        async () => {
+          sends++;
+        },
+        async (retry) => {
+          reads++;
+          if (cause === "pause")
+            q.act("pause", id, "pause", q.get(id).revision, 5030);
+          if (cause === "deadline") work.options.mayDispatch = () => false;
+          if (cause === "read failure")
+            work.options.mayDispatch = () => {
+              throw Error("Read failed");
+            };
+          if (cause === "storage")
+            v.db.exec(
+              `CREATE TEMP TRIGGER reject_read BEFORE INSERT ON shift_events BEGIN SELECT RAISE(ABORT, 'blocked'); END`,
+            );
+          await retry!(2, 300);
+          reads++;
+        },
+      ),
+    ).rejects.toThrow(
+      cause === "storage" || cause === "read failure"
+        ? "storage"
+        : "Shift state changed",
+    );
+    expect(reads).toBe(1);
+    expect(sends).toBe(0);
+    expect(q.ledger.intent(id, "0.planner")).toBeUndefined();
+    expect(
+      q.events(id).find((e) => e.jobId === "0.fork.planner.2"),
+    ).toBeUndefined();
+  },
+);
+
 test("an unresolved charge takes priority over any further fork checks", async () => {
   const { work, q, id } = setup();
   const fail = async () => {
