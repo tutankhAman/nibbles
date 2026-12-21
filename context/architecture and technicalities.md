@@ -112,6 +112,7 @@ stateDiagram-v2
     [*] --> Preparing
     Preparing --> Running: Preflight passes
     Preparing --> Failed: Required check fails
+    Preparing --> Draining: Deadline or stop
     Running --> Pausing: Pause requested
     Pausing --> Paused: Work reaches a safe boundary
     Pausing --> Draining: Deadline or stop
@@ -131,6 +132,8 @@ stateDiagram-v2
 ```
 
 Persist the requested action before acknowledging it. On restart, reconcile every nonterminal shift. Preserve a pause, finish a pending stop, restart incomplete preflight and continue draining without accepting new jobs. A disconnected browser changes only client connectivity. A completed shift can have zero findings.
+
+If a stop or deadline occurs during preflight, persist the reason and enter Draining. Cancel the active check, terminate its process tree after the configured grace period, release its workspace and ignore late results. A restart must finish cleanup before any new work. Close as Partial with the untested scope listed if cleanup succeeds, or Failed if cleanup cannot be verified.
 
 Stop dispatching work at the deadline. Allow a short, bounded drain for recording evidence and terminating workers. Count unresolved CI checks as pending. A later check can update a PR’s live status while the original report remains a timestamped snapshot.
 

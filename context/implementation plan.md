@@ -155,7 +155,7 @@ Run the proof matrix above and replay it from an empty workspace. Assert an inef
 
 ### Acceptance tests
 
-Race two clients starting the same repository. Expect one shift and one cost reservation. Kill the process before and after artifact flush, result commit and checkpoint save. Restore the prior checkpoint and verify completed jobs are reused. Test stale lease results, a second restart, stop during pause, corrupted storage and backup recovery. Check that an unknown billing result holds its reservation.
+Race two clients starting the same repository. Expect one shift and one cost reservation. Kill the process before and after artifact flush, result commit and checkpoint save. Restore the prior checkpoint and verify completed jobs are reused. Stop or expire the shift during a slow preflight. Race the stop with a late success and restart mid-cleanup. Verify the child exits, the workspace is released and no agent jobs start. Test stale lease results, a second restart, stop during pause, corrupted storage and backup recovery. Check that an unknown billing result holds its reservation.
 
 ### Deliverables and PR handoff
 
