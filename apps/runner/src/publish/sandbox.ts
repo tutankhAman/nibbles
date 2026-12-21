@@ -1,4 +1,4 @@
-import { mock, afterEach } from "bun:test";
+import { mock, onTestFinished } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -16,20 +16,14 @@ import { migrations } from "../scope";
 import { Work } from "../work";
 import { sample } from "./sample";
 
-const clean = new Set<() => void>();
-afterEach(() => {
-  for (const f of clean) f();
-  clean.clear();
-});
-
 export async function sandbox(local = false, pin = true) {
   const home = mkdtempSync(join(import.meta.dir, ".draft-"));
+  const cleanup = new DisposableStack();
+  onTestFinished(() => cleanup.dispose());
+  cleanup.defer(() => rmSync(home, { recursive: true, force: true }));
   const vault = openVault(home, migrations);
+  cleanup.defer(vault.close);
   const queue = new Queue(vault.db);
-  clean.add(() => {
-    vault.close();
-    rmSync(home, { recursive: true });
-  });
   const base = trialPlan("isWithinInterval");
   const plan = local
     ? base
