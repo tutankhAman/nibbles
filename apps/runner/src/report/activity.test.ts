@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { timeline } from "../../../../packages/contracts/src/timeline";
 import type { ProjectInput } from "./schema";
-import { inspectActivity } from "./activity";
+import { inspectActivity, trackActivity } from "./activity";
 
 const folder = join(import.meta.dir, "../../../../examples/recovery");
 const status: ProjectInput["status"] = JSON.parse(
@@ -68,6 +68,32 @@ test("the active snapshot cannot extend the runtime beyond its latest observatio
       events,
     }),
   ).toThrow("unobserved runtime bound");
+});
+
+test("extending an activity cursor matches replay without mutating earlier reports", () => {
+  const cursor = trackActivity(status);
+  const split = events.length - 3;
+  const latest = events[split - 1];
+  const active = {
+    ...status,
+    latest,
+    updated: Date.parse(latest.at),
+    ended: null,
+  };
+  for (const event of events.slice(0, split)) cursor.append(event, null);
+  expect(cursor.cursor).toBe(split);
+  const before = cursor.finish(active).runtime;
+  const expected = inspectActivity({
+    status: active,
+    events: events.slice(0, split),
+  }).runtime;
+  expect(before).toEqual(expected);
+  expect(() => cursor.finish(status)).toThrow();
+  for (const event of events.slice(split)) cursor.append(event, status.ended);
+  expect(cursor.finish(status)).toEqual(inspectActivity({ status, events }));
+  expect(cursor.finish(status)).toEqual(inspectActivity({ status, events }));
+  expect(before).toEqual(expected);
+  expect(() => cursor.append(events[0], status.ended)).toThrow();
 });
 
 test("reports reject discontinuous or inconsistent records", () => {

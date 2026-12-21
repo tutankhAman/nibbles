@@ -88,9 +88,9 @@ function inspectPricing(
 
 type Break = Runtime["breaks"][number];
 
-function trackTime(created: number, upper: number) {
+function trackTime(created: number) {
   const runtime: Runtime = {
-    elapsedMs: upper - created,
+    elapsedMs: 0,
     longestMs: 0,
     gapMs: 0,
     interruptions: 0,
@@ -130,8 +130,6 @@ function trackTime(created: number, upper: number) {
   }
 
   function observe(event: TimelineEvent, time: number, previous: number) {
-    if (time > upper) return;
-
     const { seq, kind, at, message } = event;
 
     if (kind === "interruption") {
@@ -168,12 +166,13 @@ function trackTime(created: number, upper: number) {
     record({ seq, kind, at, message });
   }
 
-  function finish() {
+  function finish(upper: number): Runtime {
     let right = upper;
     let gapRight = upper;
     let running = active;
     let longestMs = 0;
     let gapMs = 0;
+    let interruptions = runtime.interruptions;
 
     // Sweep backwards so later gaps can cover earlier cuts and activity.
     for (let i = cuts.length - 1; i >= 0; i--) {
@@ -186,7 +185,7 @@ function trackTime(created: number, upper: number) {
       if (cut.start < cut.end) {
         // Inferred silence can overlap the subsequent heartbeat gap.
         // Keep both records, but count their shared interval only once.
-        if (cut.end > gapRight) runtime.interruptions--;
+        if (cut.end > gapRight) interruptions--;
         gapMs += Math.max(0, Math.min(cut.end, gapRight) - cut.start);
         gapRight = Math.min(gapRight, cut.start);
       }
@@ -197,47 +196,40 @@ function trackTime(created: number, upper: number) {
 
     if (running) longestMs = Math.max(longestMs, right - created);
 
-    runtime.gapMs = gapMs;
-    runtime.longestMs = longestMs;
-    return runtime;
+    return {
+      ...runtime,
+      elapsedMs: upper - created,
+      gapMs,
+      longestMs,
+      interruptions,
+      breaks: [...runtime.breaks],
+    };
   }
 
   return { observe, finish };
 }
 
-export function inspectActivity({
-  status,
-  events,
-}: Pick<ProjectInput, "status" | "events">): Activity {
-  const { shiftId, created, updated, ended, totals } = status;
-  const latest = timeline.parse(status.latest);
-  const upper = ended ?? Math.max(updated, eventTime(latest));
-  requireValid(
-    Number.isSafeInteger(upper) && upper >= created,
-    "invalid runtime bounds",
-  );
-  const clock = trackTime(created, upper);
+export function trackActivity({ shiftId, created }: ProjectInput["status"]) {
+  const clock = trackTime(created);
   const costs = newCosts();
   const scopes: Activity["scopes"] = new Map();
   const publications: Activity["publications"] = new Map();
   let previous = created;
   let earliest = created;
-  let observedEnd = false;
+  let state: { at: number; previous: number } | undefined;
   let last: TimelineEvent | undefined;
-  for (const raw of events) {
-    const event = timeline.parse(raw);
+
+  function append(event: TimelineEvent, ended: number | null) {
     const at = eventTime(event);
     requireValid(
-      event.shiftId === shiftId &&
-        event.seq === (last?.seq ?? 0) + 1 &&
-        event.seq <= latest.seq,
+      event.shiftId === shiftId && event.seq === (last?.seq ?? 0) + 1,
       "invalid timeline sequence",
     );
     requireValid(at >= previous, "timestamps moved backwards");
     // A final transition records ended and emits a state event atomically.
     // Its timestamp can be clamped by the previous event. Later publisher
     // reconciliations can advance the cursor but cannot extend the shift.
-    if (event.kind === "state") observedEnd = at === Math.max(upper, previous);
+    if (event.kind === "state") state = { at, previous };
     if (!last)
       requireValid(
         at === created &&
@@ -247,7 +239,8 @@ export function inspectActivity({
       );
     if (event.kind === "scope") {
       requireValid(
-        (at <= upper || at === previous) && !scopes.has(event.slot),
+        (ended === null || at <= ended || at === previous) &&
+          !scopes.has(event.slot),
         "invalid scope settlement",
       );
       scopes.set(event.slot, { event, previous, earliest });
@@ -267,22 +260,54 @@ export function inspectActivity({
     )
       earliest = at;
     recordCosts(costs, event);
-    clock.observe(event, at, previous);
+    if (ended === null || at <= ended) clock.observe(event, at, previous);
     previous = at;
     last = event;
   }
-  requireValid(
-    !!last && fingerprint(last) === fingerprint(latest),
-    "incomplete timeline",
-  );
-  requireValid(
-    ended === null ? previous === upper : observedEnd,
-    "unobserved runtime bound",
-  );
+
+  function finish(status: ProjectInput["status"]): Activity {
+    const { updated, ended, totals } = status;
+    const latest = timeline.parse(status.latest);
+    const upper = ended ?? Math.max(updated, eventTime(latest));
+    requireValid(
+      status.shiftId === shiftId &&
+        status.created === created &&
+        Number.isSafeInteger(upper) &&
+        upper >= created,
+      "invalid runtime bounds",
+    );
+    requireValid(
+      !!last && fingerprint(last) === fingerprint(latest),
+      "incomplete timeline",
+    );
+    requireValid(
+      ended === null
+        ? previous === upper
+        : !!state && state.at === Math.max(upper, state.previous),
+      "unobserved runtime bound",
+    );
+    return {
+      runtime: clock.finish(upper),
+      pricing: inspectPricing(costs, totals),
+      scopes: new Map(scopes),
+      publications: new Map(publications),
+    };
+  }
+
   return {
-    runtime: clock.finish(),
-    pricing: inspectPricing(costs, totals),
-    scopes,
-    publications,
+    append,
+    get cursor() {
+      return last?.seq ?? 0;
+    },
+    finish,
   };
+}
+
+export function inspectActivity({
+  status,
+  events,
+}: Pick<ProjectInput, "status" | "events">): Activity {
+  const activity = trackActivity(status);
+  for (const raw of events) activity.append(timeline.parse(raw), status.ended);
+  return activity.finish(status);
 }
