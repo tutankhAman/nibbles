@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { gateSchema } from "../../../../packages/adapters/src/gate";
 import { fingerprint } from "../../../../packages/contracts/src";
 import { recording } from "./recordings";
-import { projectReport } from "./index";
+import { markdown, projectReport } from "./index";
 import type { ProjectInput } from "./schema";
 
 const first = { offset: 0, limit: 1 };
@@ -111,6 +111,7 @@ test("blocked settlements remain explicit and uncommitted studies cannot be read
     ],
     summary: { eligible: 0, before: null, after: null },
   });
+  expect(markdown(report)).toContain("missing signals");
 });
 
 test("inconsistent or foreign data never yields a successful report", () => {
@@ -247,5 +248,6 @@ test("draft readiness requires a recorded result for the exact head", () => {
     expect(report.summary.needsReview).toBe(
       state === "ready" || state === "pending" ? 0 : 1,
     );
+    expect(markdown(report)).toContain("/actions/runs/50787004701");
   }
 });

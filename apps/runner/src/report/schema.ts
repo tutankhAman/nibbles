@@ -140,7 +140,12 @@ export const findingRowSchema = z
     review: reviewSchema,
     verdict: z.enum(["verified", "rejected", "inconclusive"]).nullable(),
     testId: hash.nullable(),
-    title: z.string().max(64).nullable(),
+    title: z
+      .string()
+      .min(3)
+      .max(64)
+      .regex(/^[A-Za-z][A-Za-z0-9 ,.'-]*[A-Za-z0-9.]$/)
+      .nullable(),
     operator: z.string().min(1).max(128),
     line: z.int().positive(),
     zones: z.int().min(1).max(64),

@@ -11,3 +11,4 @@ export {
   type ProjectInput,
 } from "./schema";
 export { projectReport } from "./project";
+export { markdown, textReport } from "./markdown";
