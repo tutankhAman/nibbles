@@ -20,7 +20,7 @@ function title(change: Change) {
 
 export function draftNote(value: Change): Draft {
   const change = changeSchema.parse(value);
-  const { branch, marker } = publication(change.mutationIds);
+  const { branch, marker } = publication(change.mutationIds, change.base);
   const { head, base, timezone, path, proofs } = change;
   const [suite] = proofs;
   const details = proofs.map((p) =>

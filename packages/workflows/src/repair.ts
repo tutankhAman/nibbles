@@ -7,6 +7,7 @@ import {
   fingerprint,
   parseAppend,
   proofSchema,
+  target,
 } from "../../contracts/src";
 import { parseStudy, responseSchema, type Study } from "./bundle/study";
 import { group, type Entry } from "./change/candidate";
@@ -41,8 +42,9 @@ function actionable(change: Change, gate: Gate) {
   return (
     gate.status === "failed" &&
     gate.head === change.head &&
+    (gate.base ?? target.baseSha) === change.base &&
     headSchema.safeParse(change.head).success &&
-    gate.branch === publication(change.mutationIds).branch &&
+    gate.branch === publication(change.mutationIds, change.base).branch &&
     gate.checks.every((c) => c.status === "ready") &&
     gate.sonar.revision === change.head &&
     gate.sonar.status === "failed" &&

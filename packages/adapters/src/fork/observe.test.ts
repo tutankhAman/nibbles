@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { digest, forkBase, target } from "../../../contracts/src";
 import { publication } from "./identity";
 import { observe } from "./observe";
-const mark = publication([digest("one")]);
+const mark = publication([digest("one")], target.baseSha);
 const sha = "c".repeat(40);
 const branch = {
   ref: "refs/heads/" + mark.branch,

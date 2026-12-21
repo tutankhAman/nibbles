@@ -9,11 +9,7 @@ import { gateSchema, type Gate } from "../../../../packages/adapters/src/gate";
 import { workflows } from "../../../../packages/adapters/src/gate/actions";
 import type { Expected } from "../../../../packages/adapters/src/gate/models";
 import { dashboard } from "../../../../packages/adapters/src/gate/sonar";
-import {
-  digest,
-  fingerprint,
-  target,
-} from "../../../../packages/contracts/src";
+import { digest, fingerprint } from "../../../../packages/contracts/src";
 import { parseStudy } from "../../../../packages/workflows/src/bundle";
 import { example } from "../../../../packages/workflows/src/bundle/example";
 import { appendDiff } from "../../../../packages/workflows/src/change/candidate";
@@ -56,11 +52,11 @@ function local(ctx: Context, original: string) {
           throw Error("Unrecognized fixture file");
         },
         async commit(_, before, after, parent) {
-          if (parent !== target.baseSha && !commits.has(parent))
+          if (parent !== ctx.change.base && !commits.has(parent))
             throw Error("Unknown parent");
           const data = fingerprint({ before, after, parent });
           const head =
-            parent === target.baseSha ? ctx.change.head : data.slice(0, 40);
+            parent === ctx.change.base ? ctx.change.head : data.slice(0, 40);
           commits.set(head, data);
           return head;
         },
@@ -75,6 +71,7 @@ function local(ctx: Context, original: string) {
   });
   const prepare: Publisher["prepare"] = (study, parent, at) =>
     prepareChange(install, [study], {
+      base: ctx.change.base,
       parent,
       at,
       owner: digest("local"),
@@ -164,6 +161,7 @@ function decision(e: Expected, round: number, ready: boolean): Gate {
   const status = ready ? "ready" : "failed";
   return gateSchema.parse({
     pr: e.pr,
+    base: e.base,
     head: e.head,
     branch: e.branch,
     status,
@@ -212,7 +210,7 @@ test.each(["ready", "failed"] as const)(
     expect(last).toEqual(rows[2]);
     expect(rows.map((e) => e.state)).toEqual(["failed", "failed", outcome]);
     expect(new Set(rows.map((e) => e.head)).size).toBe(3);
-    const prior = [target.baseSha, rows[0].head, rows[1].head];
+    const prior = [change.base, rows[0].head, rows[1].head];
     for (const [i, row] of rows.entries()) {
       expect(row).toMatchObject({
         round: i,
@@ -234,6 +232,7 @@ test.each(["ready", "failed"] as const)(
       expect(published.head).toEqual(row.head);
       expect(published.proofs[0].studyDigest).toBe(row.studyRef);
       expect(read.mock.calls[i][0]).toEqual({
+        base: change.base,
         pr: 7,
         branch: identity.branch,
         marker: identity.marker,
@@ -456,3 +455,15 @@ test.each(["moved", "unrelated", "wrong workflow", "unavailable"])(
     expect(generate).toHaveBeenCalledTimes(1);
   },
 );
+
+test("a fork that drifted after the first review blocks repair before model spend", async () => {
+  const ctx = await rounds();
+  const readGate = ctx.read.getMockImplementation()!;
+  ctx.read.mockImplementationOnce(async (expected) => {
+    ctx.remote.authorize.mockRejectedValueOnce(Error("Updated fork"));
+    return readGate(expected);
+  });
+  expect(await ctx.run()).toMatchObject({ round: 0, state: "failed" });
+  expect(ctx.generate).not.toHaveBeenCalled();
+  expect(ctx.remote.push).toHaveBeenCalledTimes(1);
+});

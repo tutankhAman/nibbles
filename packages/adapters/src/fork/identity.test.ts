@@ -10,7 +10,7 @@ test("one publication identity for the same findings in any order, independent o
     base: target.baseSha,
     mutationIds: [a, b].sort(),
   });
-  const result = publication(ids);
+  const result = publication(ids, target.baseSha);
   expect(result).toEqual({
     repoId: target.repoId,
     base: target.baseSha,
@@ -20,12 +20,12 @@ test("one publication identity for the same findings in any order, independent o
     marker: "<!-- nibbles:" + key + " -->",
   });
   expect(ids).toEqual([b, a]);
-  expect(publication([a, b])).toEqual(result);
-  expect(publication([a]).key).not.toBe(result.key);
+  expect(publication([a, b], target.baseSha)).toEqual(result);
+  expect(publication([a], target.baseSha).key).not.toBe(result.key);
   expect(identitySchema.parse(result)).toEqual(result);
 });
 test("reject conflicting markers, unpinned forks, path segments and abbreviated commits", () => {
-  const identity = publication([a, b]);
+  const identity = publication([a, b], target.baseSha);
   for (const override of [
     { marker: "wrong" },
     { extra: 1 },
@@ -45,7 +45,7 @@ test("reject conflicting markers, unpinned forks, path segments and abbreviated 
     ["../traversal"],
     Array.from({ length: 33 }, (_, i) => digest(String(i))),
   ])
-    expect(() => publication(mutations)).toThrow();
+    expect(() => publication(mutations, target.baseSha)).toThrow();
   for (const head of [
     "main",
     "abc1234",

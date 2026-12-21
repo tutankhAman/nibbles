@@ -7,7 +7,6 @@ import {
   baseSchema,
   digest,
   parseAppend,
-  target,
   type Base,
 } from "../../../contracts/src";
 import type { Study } from "../bundle";
@@ -20,7 +19,7 @@ import { headSchema } from "../../../adapters/src/fork/identity";
 import { changeSchema, type Change } from "./schema";
 
 type Repository = Pick<OfflineGit, "file" | "commit" | "verify">;
-type Options = WorkerOptions & { at: number; base?: Base; parent?: string };
+type Options = WorkerOptions & { at: number; base: Base; parent?: string };
 type Ports = {
   open: (
     install: Installation,
@@ -57,7 +56,7 @@ export function pipeline(ports: Ports) {
       signal?.throwIfAborted();
       validateOwner(owner);
       check(Number.isSafeInteger(at) && at >= 0 && typeof exec === "function");
-      const base = baseSchema.default(target.baseSha).parse(options.base);
+      const base = baseSchema.parse(options.base);
       const { parent = base } = options;
       if (parent !== base) headSchema.parse(parent);
       const entries = group(studies);

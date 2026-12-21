@@ -12,13 +12,16 @@ type Scene = Awaited<ReturnType<typeof sandbox>>;
 const read = (s: Scene) => recordedChecks(s.vault, s.queue, s.shiftId);
 async function fixture(state: "ready" | "missing" | "failed" = "ready") {
   const s = await sandbox();
-  const gh = records();
+  const gh = records(s.change.base);
   if (state === "missing") gh.runs.length = 0;
   if (state === "failed") gh.runs[0].conclusion = "failure";
-  const gate = await readGate(expected, {
-    github: gh.github,
-    sonar: analysis().sonar,
-  });
+  const gate = await readGate(
+    { ...expected, base: s.change.base },
+    {
+      github: gh.github,
+      sonar: analysis().sonar,
+    },
+  );
   expect(gate.status).toBe(state);
   const linked = gateSchema.parse({
     ...gate,
@@ -53,7 +56,8 @@ test("read pinned publication evidence without exposing source, proposal or chan
         module: s.change.module,
         timezone: s.change.timezone,
         path: s.change.path,
-        parent: target.baseSha,
+        base: s.change.base,
+        parent: s.change.base,
         head: s.change.head,
         changeRef: fingerprint(s.change),
         studyRef: fingerprint(s.study),
@@ -102,6 +106,7 @@ test("reject tampered public labels, links, history, gate statuses and revision 
     { url: "https://example.invalid" },
     { head: "e".repeat(40) },
     { parent: "e".repeat(40) },
+    { parent: target.baseSha },
     { pr: 2 },
     { state: "failed" },
     { gateRef: fingerprint("other") },
@@ -139,6 +144,7 @@ test("storage mismatches cannot claim a passing result from another PR or a diff
     ],
     ["studyRef", s.vault.write({ ...s.study, shiftId: crypto.randomUUID() })],
     ["key", fingerprint("other")],
+    ["gateRef", s.vault.write({ ...gate, base: target.baseSha })],
     ["pr", 2],
     [
       "gateRef",
@@ -196,7 +202,7 @@ test("preserve failed attempts and bind a gate-less repair to its original shift
 });
 
 function remote(s: Scene, head = s.current().head) {
-  const gh = records(),
+  const gh = records(s.change.base),
     cloud = analysis();
   function bind(value: unknown) {
     return JSON.parse(
@@ -407,4 +413,19 @@ test("an admitted repair cannot acquire a pre-write flag by editing the response
   expect(await refreshChecks(saved, api)).toEqual(saved);
   Object.assign(saved.publications[1], { preWrite: true });
   await expect(refreshChecks(saved, api)).rejects.toThrow();
+});
+
+test("a new report cannot lose its publication base even after recomputing the digest", async () => {
+  const { s } = await fixture();
+  const saved = read(s);
+  const { evidenceDigest, ...projection } = saved.publications[0];
+  delete projection.base;
+  const digest = fingerprint({ shiftId: s.shiftId, ...projection });
+  expect(digest).not.toBe(evidenceDigest);
+  expect(
+    checksSchema.safeParse({
+      ...saved,
+      publications: [{ ...projection, evidenceDigest: digest }],
+    }).success,
+  ).toBeFalse();
 });

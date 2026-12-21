@@ -35,6 +35,7 @@ async function setup(expectedBase: Base = target.baseSha) {
   const calls: string[] = [];
   const head = "1".repeat(40);
   const options = {
+    base: expectedBase,
     owner: digest("owner"),
     at: 1_800_000_000_123,
     exec: async () => {
@@ -117,10 +118,7 @@ test("prepare the formatted candidate before committing and verify the stored ch
 });
 test("online publication prepares and verifies against the selected fork base", async () => {
   const { ports, install, study, options, calls } = await setup(forkBase);
-  const change = await ports.prepareChange(install, [study], {
-    ...options,
-    base: forkBase,
-  });
+  const change = await ports.prepareChange(install, [study], options);
   expect(change.base).toBe(forkBase);
   expect(change.parent).toBe(forkBase);
   await ports.verifyChange(install, change);

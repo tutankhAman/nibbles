@@ -30,9 +30,10 @@ async function fixture() {
   const revise = mock(async () => {
     throw Error("Invalid test");
   });
-  const read = mock(async ({ head, pr, branch }: Expected) =>
+  const read = mock(async ({ head, pr, branch, base }: Expected) =>
     gateSchema.parse({
       pr,
+      base,
       head,
       branch,
       status: "ready",
@@ -116,6 +117,7 @@ test("a failure outside the test remains reviewable without requesting a repair"
   const { identity, change, run, revise, read } = await fixture();
   const expected = {
     pr: 7,
+    base: change.base,
     head: change.head,
     branch: identity.branch,
     marker: identity.marker,
@@ -135,6 +137,7 @@ test("a verified problem on the new lines reaches the bounded engineer and leave
     await fixture();
   const ready = await read({
     pr: 7,
+    base: change.base,
     head: change.head,
     branch: identity.branch,
     marker: identity.marker,
@@ -161,7 +164,10 @@ async function freshShift(ctx: Awaited<ReturnType<typeof fixture>>) {
   const next = queue.start("fresh", work.lease.plan, 1502, true);
   const lease = queue.move(next.shiftId, "prepared", 1503);
   const retry = new Work(queue, vault, lease, { now: () => 1600 });
-  const { study, change } = await sample(next.shiftId);
+  const { study, change } = await sample(
+    next.shiftId,
+    lease.plan.target.baseSha,
+  );
   await commitStudy(retry, study);
   ports.prepare.mockResolvedValueOnce(change);
   return publishStudy(retry, study, ports, drains.signal);

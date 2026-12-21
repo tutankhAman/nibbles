@@ -15,7 +15,7 @@ const mutations = z
   .max(32)
   .refine((values) => new Set(values).size === values.length);
 
-export function publication(ids: string[], base: Base = target.baseSha) {
+export function publication(ids: string[], base: Base) {
   return derive(mutations.parse(ids).sort(), baseSchema.parse(base));
 }
 function derive(mutationIds: string[], base: Base) {

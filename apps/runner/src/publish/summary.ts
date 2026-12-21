@@ -18,6 +18,8 @@ import {
   state,
 } from "../../../../packages/adapters/src/gate/models";
 import {
+  baseSchema,
+  forkBase,
   fingerprint,
   moduleName,
   target,
@@ -66,7 +68,8 @@ const item = z
     module: moduleName,
     timezone: timeZone,
     path,
-    parent: headSchema.or(z.literal(target.baseSha)),
+    base: z.literal(forkBase).optional(),
+    parent: headSchema.or(baseSchema),
     head: headSchema,
     pr: positive.nullable(),
     url: z.string().nullable(),
@@ -86,7 +89,7 @@ const item = z
         branch,
         marker,
         repoId: target.repoId,
-        base: target.baseSha,
+        base: row.base ?? target.baseSha,
       }).success ||
       row.path !== "pkgs/core/src/" + row.module + "/test.ts" ||
       row.url !== link(pr)
@@ -99,6 +102,7 @@ const item = z
       return false;
     if (gate)
       return (
+        (gate.base ?? target.baseSha) === (row.base ?? target.baseSha) &&
         gateRef === fingerprint(gate) &&
         row.state === gate.status &&
         pr === gate.pr &&
@@ -123,9 +127,11 @@ function ordered(rows: Item[]) {
     return false;
   return rows.every((row, index) => {
     const previous = rows[index - 1];
+    if (row.base !== rows[0].base) return false;
     if (row.round === 0)
       return (
-        row.parent === target.baseSha && (!previous || row.slot > previous.slot)
+        row.parent === (row.base ?? target.baseSha) &&
+        (!previous || row.slot > previous.slot)
       );
     return (
       previous?.state === "failed" &&
@@ -194,10 +200,14 @@ function project(vault: Vault, queue: Queue, s: Snapshot, entry: Entry): Item {
   const { shiftId, ...pin } = entry;
   const { module, timezone } = scheduledWork(s, entry.slot);
   const change = changeSchema.parse(vault.read(pin.changeRef));
-  const { key, branch, marker, mutationIds } = publication(change.mutationIds);
+  const { key, branch, marker, mutationIds } = publication(
+    change.mutationIds,
+    change.base,
+  );
   if (
     shiftId !== s.shiftId ||
     entry.slot > s.slot ||
+    change.base !== s.plan.target.baseSha ||
     pin.key !== key ||
     pin.head !== change.head ||
     pin.parent !== change.parent ||
@@ -210,6 +220,7 @@ function project(vault: Vault, queue: Queue, s: Snapshot, entry: Entry): Item {
   const gate = pin.gateRef ? gateSchema.parse(vault.read(pin.gateRef)) : null;
   const projection = {
     ...pin,
+    ...(change.base === forkBase ? { base: change.base } : {}),
     ...(stoppedBeforePush(queue, s, entry) ? { preWrite: true as const } : {}),
     module,
     timezone,
@@ -268,7 +279,14 @@ export async function refreshChecks(
     if (next?.slot === row.slot && !next.preWrite) continue;
     const { pr, branch, marker, head, path } = row;
     row.current = await readGate(
-      { pr, branch, marker, head, paths: [path] },
+      {
+        pr,
+        branch,
+        marker,
+        head,
+        base: row.base ?? target.baseSha,
+        paths: [path],
+      },
       api,
     );
     signal?.throwIfAborted();

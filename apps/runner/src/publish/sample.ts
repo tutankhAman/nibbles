@@ -1,4 +1,4 @@
-import { digest, target } from "../../../../packages/contracts/src";
+import { digest, target, type Base } from "../../../../packages/contracts/src";
 import { example } from "../../../../packages/workflows/src/bundle/example";
 import {
   appendDiff,
@@ -7,14 +7,14 @@ import {
 import { replay } from "../../../../packages/workflows/src/change/replay";
 import { changeSchema } from "../../../../packages/workflows/src/change";
 
-export async function sample(shiftId?: string) {
+export async function sample(shiftId?: string, base: Base = target.baseSha) {
   const { study, originalTest, testSource, patch, test } = await example();
   if (shiftId) study.shiftId = shiftId;
   const entries = group([study]);
   const change = changeSchema.parse({
     version: 1,
-    base: target.baseSha,
-    parent: target.baseSha,
+    base,
+    parent: base,
     head: "d".repeat(40),
     module: study.module,
     timezone: study.timezone,

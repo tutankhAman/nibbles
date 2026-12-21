@@ -39,7 +39,7 @@ async function setup() {
   const gate = gateSchema.parse({
     pr: 1,
     head,
-    branch: publication(mutationIds).branch,
+    branch: publication(mutationIds, target.baseSha).branch,
     status: "failed",
     url: "https://github.com/tutankhAman/date-fns/pull/1",
     checks: workflows.map(([name], i) => ({
@@ -88,7 +88,7 @@ test("a grouped publication is left for review even if all proofs pass", async (
     afterDigest: digest(combined),
     diff: appendDiff(change.path, originalTest, combined),
   });
-  const branch = publication(mutationIds).branch;
+  const branch = publication(mutationIds, target.baseSha).branch;
   for (const item of studies)
     expect(repairable(item, grouped, { ...gate, branch }, 1)).toBeFalse();
 });

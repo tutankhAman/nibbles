@@ -71,7 +71,7 @@ test("the live interval draft links one ranked scope, proposal, verification and
   expect(parseAppend(change.diff, change.path)!.block).toBe(
     parseAppend(finding.patch.diff, change.path)!.block,
   );
-  const { key, branch } = publication(change.mutationIds);
+  const { key, branch } = publication(change.mutationIds, change.base);
   const recorded = gateSchema.parse(read("recorded"));
   const current = gateSchema.parse(read("observed"));
   expect(recorded).toMatchObject({

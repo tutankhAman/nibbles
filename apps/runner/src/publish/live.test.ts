@@ -49,6 +49,7 @@ test("the publisher binds one worker and one abort signal to the current proof a
     owner,
     exec,
     signal,
+    base: work.lease.plan.target.baseSha,
     parent: change.parent,
     at: 42,
   });

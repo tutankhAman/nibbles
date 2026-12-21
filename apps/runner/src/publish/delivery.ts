@@ -77,13 +77,14 @@ class Delivery {
     private remote: Destination,
   ) {
     this.book = new Publications(work.queue);
-    this.id = publication(change.mutationIds);
+    this.id = publication(change.mutationIds, change.base);
   }
   async execute() {
     const { lease } = this.work;
     const entry = this.book.current(lease);
     if (
       lease.plan.output !== "draft" ||
+      lease.plan.target.baseSha !== this.id.base ||
       !entry ||
       entry.key !== this.id.key ||
       entry.changeRef !== fingerprint(this.change) ||
