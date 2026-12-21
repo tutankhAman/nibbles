@@ -78,3 +78,27 @@ test("Activity waits without fabricating timings when no steps have completed", 
     );
   }
 });
+
+test("Activity can scan a long shift even when nearly all its events have no timing", () => {
+  const heartbeats = Array<TimelineEvent>(150_000).fill(events[0]);
+  heartbeats.push(events[30]);
+  expect(render(heartbeats)).toContain("Replay survivor and test patch");
+});
+
+test("Activity bounds the chart and timing table to the latest 100 finished steps", () => {
+  const completed = Array.from({ length: 1500 }, (_, i) => ({
+    ...events[30],
+    seq: i + 1,
+    at: new Date(1_750_000_000_000 + 15_000 * i).toISOString(),
+    message: `Completed step ${i + 1}.`,
+  }));
+  const html = render(completed);
+  expect(html).toContain("Latest 100 of 1,500 timed steps");
+  expect(html.match(/class="activity-bar"/g)).toHaveLength(100);
+  expect(
+    html.match(/<tbody>[\s\S]*?<\/tbody>/)?.[0].match(/<tr>/g),
+  ).toHaveLength(100);
+  expect(html).not.toContain("Completed step 1400.");
+  expect(html).toContain("Completed step 1401.");
+  expect(html).toContain("Completed step 1500.");
+});

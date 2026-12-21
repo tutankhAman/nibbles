@@ -62,7 +62,10 @@ export function Activity({
   events: readonly TimelineEvent[];
   onOpen: () => void;
 }) {
-  const steps = timedSteps(events).map((event) => {
+  const completed = timedSteps(events);
+  const limit = 100;
+  const truncated = completed.length > limit;
+  const steps = completed.slice(-limit).map((event) => {
     const end = timestamp(event);
     return {
       event,
@@ -74,9 +77,21 @@ export function Activity({
   const measured = steps.filter(
     ({ end, lane }) => Number.isFinite(end) && lane >= 0,
   );
-  const times = events.map(timestamp).filter(Number.isFinite);
-  const origin = Math.min(...times, ...measured.map(({ start }) => start));
-  const extent = Math.max(...times) - origin;
+  let origin = Infinity;
+  let latest = -Infinity;
+  if (!truncated) {
+    for (const event of events) {
+      const time = timestamp(event);
+      if (!Number.isFinite(time)) continue;
+      origin = Math.min(origin, time);
+      latest = Math.max(latest, time);
+    }
+  }
+  for (const { start, end } of measured) {
+    origin = Math.min(origin, start);
+    latest = Math.max(latest, end);
+  }
+  const extent = latest - origin;
   const x = scaleLinear()
     .domain([0, extent > 0 ? extent : 1])
     .range([0, 100]);
@@ -90,7 +105,12 @@ export function Activity({
       <header className="activity-head">
         <div>
           <h2>Shift activity</h2>
-          <p>Timed steps{moduleName && ` · ${moduleName}`}</p>
+          <p>
+            {truncated
+              ? `Latest ${limit} of ${completed.length.toLocaleString("en-US")} timed steps`
+              : "Timed steps"}
+            {moduleName && ` · ${moduleName}`}
+          </p>
         </div>
         <button type="button" onClick={onOpen}>
           View log <ArrowUpRight size={16} aria-hidden="true" />
