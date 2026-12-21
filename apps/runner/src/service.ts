@@ -1,9 +1,8 @@
 import { join } from "node:path";
 import { ensureDirectory, location } from "../../../packages/storage/src/owner";
-import { openVault } from "../../../packages/storage/src/vault";
+import { openRunnerVault, vaultDiagnostic } from "./vault";
 import { Engine, type Machine } from "./engine";
 import { driver } from "./driver";
-import { migrations } from "./scope";
 import { recordedChecks } from "./publish/summary";
 import { RunnerError, serveRunner, type RequestData } from "./rpc";
 
@@ -38,7 +37,7 @@ function dispatch(engine: Engine, req: RequestData) {
 export async function openRunner(home: string, machine: Machine) {
   const root = location(home);
   ensureDirectory(root);
-  const vault = openVault(join(root, "state"), migrations);
+  const vault = openRunnerVault(join(root, "state"));
   const engine = new Engine(vault, machine);
   let rpc: ReturnType<typeof serveRunner> | undefined;
   let closing: Promise<void> | undefined;
@@ -106,9 +105,11 @@ export async function foreground(args: string[], io: IO) {
     const message =
       error instanceof RunnerError
         ? error.message
-        : error instanceof Error && error.message === "Vault already in use"
-          ? error.message
-          : "Cannot start or maintain the runner. Check private storage and runner health.";
+        : vaultDiagnostic(
+            error,
+            "Vault already in use",
+            "Cannot start or maintain the runner. Check private storage and runner health.",
+          );
     io.progress("Nibbles · " + message);
     return 1;
   }

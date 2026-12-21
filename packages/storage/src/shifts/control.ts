@@ -1,3 +1,4 @@
+import { forkBase } from "../../../contracts/src";
 import {
   advance,
   isFinal,
@@ -103,7 +104,11 @@ export class Control extends Registry {
     };
     return this.once(key, request, () => {
       const s = this.timed(this.get(shiftId), now);
-      if (s.revision !== revision) return receipt(s, "conflict");
+      if (
+        s.revision !== revision ||
+        (action === "resume" && s.plan.target.baseSha !== forkBase)
+      )
+        return receipt(s, "conflict");
       try {
         return receipt(this.persist(s, advance(s, action), action, now));
       } catch (error) {

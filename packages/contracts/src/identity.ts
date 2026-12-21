@@ -72,6 +72,19 @@ export const target = Object.freeze({
   baseSha: "a9739fb3e5384a810e90d7376446f6d84ecc5029",
   sonarProject: "tutankhAman_date-fns",
 } as const);
+
+// Studies and mutation IDs use the original source. Plans also pin the CI-only fork update.
+export const forkBase = "bc035107682cc34165ac243c7851834c92256c8c";
+export const baseSchema = z.literal([target.baseSha, forkBase]);
+export type Base = z.infer<typeof baseSchema>;
+
+export const headSchema = z
+  .string()
+  .regex(/^[a-f0-9]{40}$/)
+  .refine(
+    (s) => s !== target.baseSha && s !== forkBase && s !== "0".repeat(40),
+  );
+
 export const targetSchema = z.strictObject({
   owner: z.literal(target.owner),
   repo: z.literal(target.repo),

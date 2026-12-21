@@ -2,6 +2,7 @@ import { expect, mock, test } from "bun:test";
 import { workflows } from "../../../../packages/adapters/src/gate/actions";
 import { dashboard } from "../../../../packages/adapters/src/gate/sonar";
 import { gateSchema, type Gate } from "../../../../packages/adapters/src/gate";
+import { target, forkBase } from "../../../../packages/contracts/src";
 import { sandbox } from "./sandbox";
 import { review } from "./review";
 
@@ -14,6 +15,7 @@ async function scenario(durationSec = 300) {
   });
   const ready = gateSchema.parse({
     pr: 7,
+    base: change.base,
     head: change.head,
     branch: identity.branch,
     status: "ready",
@@ -205,4 +207,12 @@ test("the last time-zone workflow can finish after six minutes without losing a 
   expect((await run()).state).toBe("ready");
   expect(read.mock.calls.length).toBeLessThanOrEqual(12);
   expect(work.options.now() - started).toBeLessThan(480000);
+});
+
+test("the right head and branch cannot authorize a gate on the other base", async () => {
+  const ctx = await scenario();
+  const other = ctx.change.base === forkBase ? target.baseSha : forkBase;
+  ctx.read.mockResolvedValue({ ...ctx.ready, base: other });
+  await expect(ctx.run()).rejects.toThrow("Mismatched gate");
+  expect(ctx.current().state).toBe("draft");
 });

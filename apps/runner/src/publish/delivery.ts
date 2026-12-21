@@ -1,3 +1,4 @@
+import { ForkBaseError } from "../../../../packages/adapters/src/fork/access";
 import {
   publication,
   type Identity,
@@ -5,6 +6,7 @@ import {
 import type { Observation } from "../../../../packages/adapters/src/fork/observe";
 import type { Draft } from "../../../../packages/adapters/src/fork/transport";
 import { fingerprint } from "../../../../packages/contracts/src";
+import { TransitionError } from "../../../../packages/storage/src/shifts/lifecycle";
 import {
   Publications,
   type Entry,
@@ -77,13 +79,14 @@ class Delivery {
     private remote: Destination,
   ) {
     this.book = new Publications(work.queue);
-    this.id = publication(change.mutationIds);
+    this.id = publication(change.mutationIds, change.base);
   }
   async execute() {
     const { lease } = this.work;
     const entry = this.book.current(lease);
     if (
       lease.plan.output !== "draft" ||
+      lease.plan.target.baseSha !== this.id.base ||
       !entry ||
       entry.key !== this.id.key ||
       entry.changeRef !== fingerprint(this.change) ||
@@ -125,7 +128,9 @@ class Delivery {
       const seen = await remote.inspect(this.id).catch(() => undefined);
       return this.settle(entry, method, seen);
     }
-    const seen = await this.witness().catch(() => undefined);
+    const seen = await this.witness().catch((error: unknown) =>
+      error instanceof ForkBaseError ? error : undefined,
+    );
     const claim = queue.atomic(() => {
       const current = this.book.current(work.assertActive(false));
       if (
@@ -135,9 +140,15 @@ class Delivery {
       )
         throw Error("Publication changed");
       const now = options.now();
-      if (!seen) return this.book.mark(lease, entry, now, { state: "blocked" });
+      if (!seen || seen instanceof ForkBaseError) {
+        const result = this.book.mark(lease, entry, now, { state: "blocked" });
+        if (seen instanceof ForkBaseError) work.stopForFork(now);
+        return result;
+      }
       if (!allowed(entry, method, seen))
         return this.book.mark(lease, entry, now, blocked(entry, seen));
+      // Commit the deadline transition before throwing.
+      if (!work.mayDispatch()) return null;
       const admission = queue.ledger.begin({
         ...request,
         now,
@@ -159,6 +170,8 @@ class Delivery {
       });
       return admission.claim;
     });
+    if (claim === null) throw new TransitionError();
+    if (seen instanceof ForkBaseError) throw seen;
     if ("state" in claim) return claim;
     return work.external(claim, async () => {
       try {

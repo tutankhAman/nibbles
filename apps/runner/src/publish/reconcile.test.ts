@@ -276,12 +276,15 @@ test("repair reconciliation requires the pinned PR number and new revision toget
     s.setState({ state: "draft", pr, head: parent }),
   );
   const draft = await deliver(s.work, s.change, s.remote);
-  const gh = records();
+  const gh = records(s.change.base);
   gh.runs[0].conclusion = "failure";
-  const gate = await readGate(expected, {
-    github: gh.github,
-    sonar: analysis().sonar,
-  });
+  const gate = await readGate(
+    { ...expected, base: s.change.base },
+    {
+      github: gh.github,
+      sonar: analysis().sonar,
+    },
+  );
   const gateRef = s.vault.write({
     ...gate,
     branch: s.identity.branch,

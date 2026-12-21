@@ -3,6 +3,7 @@ import { target } from "../../../contracts/src";
 const key = "f".repeat(64);
 export const expected = {
   pr: 1,
+  base: target.baseSha,
   branch: "nibbles/" + key,
   marker: "<!-- nibbles:" + key + " -->",
   head: "b".repeat(40),

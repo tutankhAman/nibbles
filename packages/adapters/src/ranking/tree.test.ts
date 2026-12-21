@@ -1,10 +1,10 @@
 import { expect, mock, test } from "bun:test";
-import { target } from "../../../contracts/src";
+import { forkBase, target } from "../../../contracts/src";
 import { readTree } from "./tree";
 
 const root = "pkgs/core/src";
 const key = (path: string) => target.sonarProject + ":" + path;
-const latest = (revision: string = target.baseSha, id = "snapshot") => ({
+const latest = (revision: string = forkBase, id = "snapshot") => ({
   analyses: [{ revision, key: id }],
 });
 const measures = {
@@ -77,7 +77,7 @@ test("measures every page of the pinned Sonar tree and selects exact source file
   const rows = await readTree(names, undefined, transport);
   expect(rows.get("getMonth")).toEqual({
     status: "available",
-    revision: target.baseSha,
+    revision: forkBase,
     complexity: 5,
     ncloc: 16,
     issues: 6,
@@ -133,7 +133,7 @@ test("incomplete issue counts remain unknown and measured zeroes survive", async
     {
       ...blank,
       status: "available",
-      revision: target.baseSha,
+      revision: forkBase,
       coverage: 0,
       complexity: 0,
     },
@@ -149,7 +149,7 @@ test("stale or replaced analyses discard every measure, including a same-revisio
     revision: old,
   });
   expect(stale).toHaveBeenCalledTimes(1);
-  for (const revision of [old, target.baseSha]) {
+  for (const revision of [old, forkBase]) {
     const raced = source(
       latest(),
       page([file("getMonth/index.ts")]),
@@ -159,6 +159,23 @@ test("stale or replaced analyses discard every measure, including a same-revisio
     for (const name of names)
       expect(result.get(name)).toEqual({ ...blank, status: "stale", revision });
   }
+});
+
+test("the original study tree is stale and a missing second analysis discards all files", async () => {
+  const old = source(latest(target.baseSha));
+  const stale = await readTree(names, undefined, old);
+  expect(stale.get("getMonth")).toEqual({
+    ...blank,
+    status: "stale",
+    revision: target.baseSha,
+  });
+  expect(old).toHaveBeenCalledTimes(1);
+  const gone = source(latest(), page([file("getMonth/index.ts")]), {
+    analyses: [],
+  });
+  expect((await readTree(names, undefined, gone)).get("getMonth")).toEqual(
+    unavailable,
+  );
 });
 
 test("pagination gaps, repeated files, changing totals and failed reads never leak partial pages", async () => {

@@ -62,6 +62,7 @@ const known = new Set([
   "Target dependency installation failed",
   "Mutation tool installation failed",
   "Git verification failed",
+  "Fork base verification failed",
   "Source verification failed",
   "Git checkout failed",
   "Non-root Linux user required",
@@ -148,8 +149,8 @@ async function trial(call: Invocation, module: string) {
   call.step = "create run";
   const dir = await createRunDirectory(io.dataRoot, runId);
   const log = new TrialLog(runId, (event) => {
-    if (event.outcome !== "started") return;
     call.step = event.jobId;
+    if (event.outcome !== "started") return;
     const source =
       event.message === "Propose regression test" ? " · Tirion" : "";
     io.progress(`${event.at} ${event.role} · ${event.message}${source}`);
@@ -224,6 +225,8 @@ export async function commands(args: string[], io: Io): Promise<number> {
         call,
         io.signal?.aborted ? "Operation aborted" : "Trial timed out",
       );
+    if (call.step.startsWith("preflight."))
+      return fail(call, "Fork base verification failed");
     return fail(
       call,
       error instanceof Error && known.has(error.message)

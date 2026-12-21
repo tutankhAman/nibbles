@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { target } from "../../../contracts/src";
 import {
-  analysis,
+  readAnalysis,
   get,
   metrics,
   missing,
@@ -38,6 +38,7 @@ const tree = z.object({
 
 async function files(
   modules: string[],
+  revision: string,
   signal: AbortSignal | undefined,
   transport: Transport,
 ) {
@@ -82,7 +83,7 @@ async function files(
         found.set(name, {
           ...parseMeasures({ component: file }, file.path, file.key),
           status: "available",
-          revision: target.baseSha,
+          revision,
         });
     }
   }
@@ -94,14 +95,6 @@ export async function readTree(
   signal?: AbortSignal,
   transport: Transport = fetch,
 ) {
-  const latest = async () => {
-    const data = await get(
-      "project_analyses/search?project=" + target.sonarProject + "&ps=1",
-      signal,
-      transport,
-    );
-    return analysis.parse(data).analyses[0];
-  };
   const rows = (revision: string | null, found?: Map<string, Signals>) =>
     new Map<string, Signals>(
       modules.map((name) => [
@@ -114,14 +107,12 @@ export async function readTree(
       ]),
     );
   try {
-    const before = await latest();
-    if (before.revision !== target.baseSha) return rows(before.revision);
-    const found = await files(modules, signal, transport);
-    const after = await latest();
-    signal?.throwIfAborted();
-    if (before.key !== after.key || before.revision !== after.revision)
-      return rows(after.revision);
-    return rows(null, found);
+    const result = await readAnalysis(signal, transport, (revision) =>
+      files(modules, revision, signal, transport),
+    );
+    return result.status === "stale"
+      ? rows(result.revision)
+      : rows(null, result.values);
   } catch {
     signal?.throwIfAborted();
     return rows(null);

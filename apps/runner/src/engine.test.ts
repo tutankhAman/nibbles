@@ -1,3 +1,8 @@
+import {
+  checkBase,
+  checkFork,
+} from "../../../packages/adapters/src/fork/access";
+import { forkAccess, rule } from "../../../packages/adapters/src/fork/example";
 import { test, expect, afterEach } from "bun:test";
 import { mkdtempSync, rmSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -5,6 +10,7 @@ import { orderModules } from "../../../packages/adapters/src/ranking";
 import { missing } from "../../../packages/adapters/src/signals";
 import {
   target,
+  forkBase,
   trialPlan,
   fingerprint,
 } from "../../../packages/contracts/src";
@@ -15,6 +21,9 @@ import { DurableStateError } from "../../../packages/workflows/src/durable";
 import { migrations } from "./scope";
 import { AccountedRejection } from "../../../packages/contracts/src/rejection";
 import { Engine, type Machine, type Unit } from "./engine";
+import { sample } from "./publish/sample";
+import { publishStudy } from "./publish";
+import { Publications } from "../../../packages/storage/src/shifts/publications";
 
 const teardown = new Set<() => Promise<void>>();
 afterEach(async () => {
@@ -712,7 +721,7 @@ function ranked(modules: string[], history: Record<string, number> = {}) {
       signals: {
         ...missing,
         status: "available",
-        revision: target.baseSha,
+        revision: forkBase,
         complexity: index + 1,
       },
       changes: null,
@@ -1064,4 +1073,291 @@ test.each([
         .events(shiftId)
         .some((ev) => ev.kind === "publication" && ev.outcome === "failed"),
     ).toBe(true);
+});
+
+test("recovery stops an unfinished historical plan before model spend without changing its digest", async () => {
+  let prepared = false;
+  const { q, e, v } = fixture({
+    async prepare() {
+      prepared = true;
+      return recorded;
+    },
+  });
+  const { shiftId } = q.start("original", plan, 100000);
+  const original = { ...plan, target };
+  const digest = fingerprint(original);
+  v.db
+    .query("UPDATE shifts SET plan=?, digest=? WHERE shiftId=?")
+    .run(JSON.stringify(original), digest, shiftId);
+  v.db
+    .query("INSERT INTO worker_origins(shiftId,origin) VALUES(?,?)")
+    .run(shiftId, fingerprint(v.root));
+  await e.boot();
+  await e.idle();
+  expect(prepared).toBeFalse();
+  expect(q.get(shiftId)).toMatchObject({
+    state: "failed",
+    reason: "preflight",
+    plan: original,
+    digest,
+  });
+  expect(q.ledger.totals(shiftId)).toMatchObject({ requests: 0, prs: 0 });
+});
+
+test.each([
+  ["tip", 1],
+  ["tip", 2],
+  ["protection", 2],
+] as const)(
+  "fork %s drift stops further charges and retains the committed study with %i planned scopes",
+  async (change, count) => {
+    const run: Unit = async (work, drain) => {
+      await work.perform(
+        {
+          key: "planner",
+          role: "planner",
+          summary: "Choose ranking focus",
+          input: {},
+          charge: "meta",
+        },
+        async () => ({ content: "boundary", usage: { totalTokens: 199 } }),
+      );
+      return recorded(work, drain);
+    };
+    const weakened = forkAccess({
+      "branches/main/protection": {
+        ...rule,
+        allow_force_pushes: { enabled: true },
+      },
+    });
+    run.publish =
+      change === "protection"
+        ? attemptDraft(() => checkFork(weakened))
+        : () =>
+            checkBase(async () => ({
+              name: "main",
+              protected: true,
+              commit: { sha: "f".repeat(40) },
+            }));
+    const { q, e, saved, backups } = fixture({
+      checkDraft: () => checkFork(forkAccess()),
+      prepare: async () => run,
+    });
+    await e.boot();
+    const { shiftId } = e.start("fork", {
+      ...draftPlan,
+      timezones: ["UTC", "Asia/Kolkata"].slice(0, count),
+    });
+    await e.idle();
+    expect(q.status(shiftId)).toMatchObject({
+      state: "partial",
+      reason: "preflight",
+      slot: 0,
+      accepted: 1,
+      planned: count,
+      totals: { requests: 1, tokens: 199, unknown: 0, prs: 0 },
+    });
+    expect(q.results(shiftId).map((r) => r.ref)).toEqual(saved);
+    expect(saved).toHaveLength(1);
+    expect(q.ledger.intent(shiftId, "0.fork.0.push")).toBeUndefined();
+    if (change === "protection")
+      expect(new Publications(q).entries(shiftId)[0].state).toBe("blocked");
+    expect(
+      q
+        .events(shiftId)
+        .some((event) => event.slot === 1 && event.kind === "step"),
+    ).toBeFalse();
+    expect(backups()).toHaveLength(1);
+  },
+);
+
+function attemptDraft(
+  authorize: () => Promise<void>,
+  state: "absent" | "conflict" = "conflict",
+): Publish {
+  const never = async (): Promise<never> => {
+    throw Error("Unexpected draft write");
+  };
+  return async (work, study, drain) => {
+    const { change } = await sample(work.scope.shiftId, forkBase);
+    await publishStudy(
+      work,
+      study,
+      {
+        prepare: async () => change,
+        verify: async () => {},
+        authorize,
+        inspect: async () => ({ state }),
+        push: never,
+        create: never,
+        read: never,
+        revise: never,
+      },
+      drain,
+    );
+  };
+}
+
+test.each([
+  [19, "preflight", 1],
+  [20, "deadline", 0],
+  [30, "deadline", 0],
+] as const)(
+  "blocked fork authorization respects the monotonic deadline without a pulse (+%i ms)",
+  async (offset, reason, accepted) => {
+    const { q, e, saved, tick, ahead } = withDraft(
+      attemptDraft(() => {
+        tick(299980);
+        ahead(offset);
+        return checkBase(async () => ({
+          name: "main",
+          protected: true,
+          commit: { sha: target.baseSha },
+        }));
+      }),
+    );
+    await e.boot();
+    const { shiftId } = e.start("fork", draftPlan);
+    await e.idle();
+    expect(q.get(shiftId)).toMatchObject({
+      state: "partial",
+      reason,
+      accepted,
+    });
+    expect(saved).toHaveLength(1);
+    expect(q.results(shiftId).map((r) => r.ref)).toEqual(accepted ? saved : []);
+    expect(q.ledger.intent(shiftId, "0.fork.0.push")).toBeUndefined();
+    expect(new Publications(q).entries(shiftId)[0].state).toBe("blocked");
+  },
+);
+
+test("a successful fork check after the monotonic deadline cannot reserve a push", async () => {
+  let beforeCatch;
+  const { q, e, ahead } = withDraft(async (work, study, drain) => {
+    try {
+      await attemptDraft(async () => ahead(300000), "absent")(
+        work,
+        study,
+        drain,
+      );
+    } finally {
+      beforeCatch = q.get(work.lease.shiftId);
+    }
+  });
+  await e.boot();
+  const { shiftId } = e.start("late-push", draftPlan);
+  await e.idle();
+  expect(q.get(shiftId)).toMatchObject({ reason: "deadline", accepted: 0 });
+  expect(beforeCatch).toMatchObject({ state: "draining", reason: "deadline" });
+  expect(q.ledger.intent(shiftId, "0.fork.0.push")).toBeUndefined();
+  expect(new Publications(q).entries(shiftId)[0].state).toBe("prepared");
+});
+
+test("a successful fork check after the monotonic deadline cannot spend a model request", async () => {
+  let beforeCatch;
+  let calls = 0;
+  const { q, e, ahead } = fixture({
+    prepare: async () => async (work) => {
+      try {
+        await work.perform(
+          {
+            key: "planner",
+            role: "planner",
+            summary: "Select scope",
+            input: {},
+            charge: "meta",
+          },
+          async () => {
+            calls++;
+            return { content: "boundary", usage: { totalTokens: 110 } };
+          },
+          async () => ahead(300000),
+        );
+      } finally {
+        beforeCatch = q.get(work.lease.shiftId);
+      }
+      return null;
+    },
+  });
+  await e.boot();
+  const { shiftId } = e.start("late-spend", plan);
+  await e.idle();
+  expect(q.get(shiftId)).toMatchObject({ reason: "deadline", accepted: 0 });
+  expect(beforeCatch).toMatchObject({ state: "draining", reason: "deadline" });
+  expect(calls).toBe(0);
+  expect(q.ledger.intent(shiftId, "0.planner")).toBeUndefined();
+});
+
+test("a blocked fork check before any write allows a fresh approved shift to retry", async () => {
+  let attempts = 0;
+  const { q, e } = withDraft(
+    attemptDraft(() => {
+      attempts++;
+      return checkBase(async () => ({
+        name: "main",
+        protected: true,
+        commit: { sha: attempts === 1 ? target.baseSha : forkBase },
+      }));
+    }),
+  );
+  const book = new Publications(q);
+  await e.boot();
+  const first = e.start("blocked", draftPlan).shiftId;
+  await e.idle();
+  expect(q.get(first)).toMatchObject({ reason: "preflight", accepted: 1 });
+  expect(book.entries(first)[0].state).toBe("blocked");
+  expect(q.ledger.intent(first, "0.fork.0.push")).toBeUndefined();
+  const second = e.start("approved", draftPlan).shiftId;
+  await e.idle();
+  expect(attempts).toBe(2);
+  expect(book.entries(second)[0].state).toBe("conflict");
+  expect(
+    q
+      .events(first)
+      .filter((e) => e.kind === "publication")
+      .map((e) => e.message),
+  ).toEqual(["Publication prepared", "Publication blocked"]);
+  expect(
+    q
+      .events(first)
+      .some(
+        (e) => e.kind === "state" && e.message.includes("local proof retained"),
+      ),
+  ).toBeTrue();
+});
+
+test("historical paused shifts reject resume idempotently but allow explicit end", () => {
+  const { q, v } = fixture();
+  const { shiftId, revision } = q.start("original", plan, 100000);
+  const original = { ...plan, target };
+  const digest = fingerprint(original);
+  v.db
+    .query("UPDATE shifts SET plan=?, digest=? WHERE shiftId=?")
+    .run(JSON.stringify(original), digest, shiftId);
+  q.act("pause", shiftId, "pause", revision, 100001);
+  q.move(shiftId, "boundary", 100002);
+  q.restart(100003);
+
+  const paused = q.get(shiftId);
+  expect(paused).toMatchObject({ state: "paused", digest });
+  const before = q.events(shiftId);
+  const resume = (at: number) =>
+    q.act("resume", shiftId, "resume", paused.revision, at);
+  const conflict = resume(100004);
+  expect(conflict).toEqual({
+    kind: "conflict",
+    shiftId,
+    state: "paused",
+    revision: paused.revision,
+  });
+  expect(q.get(shiftId)).toEqual(paused);
+  expect(q.events(shiftId)).toEqual(before);
+
+  q.act("end", shiftId, "end", paused.revision, 100005);
+  const ended = q.move(shiftId, "finish", 100006);
+  expect(ended).toMatchObject({ state: "partial", reason: "user" });
+  const after = q.events(shiftId);
+  expect(resume(100007)).toEqual(conflict);
+  expect(q.get(shiftId)).toEqual(ended);
+  expect(q.events(shiftId)).toEqual(after);
 });

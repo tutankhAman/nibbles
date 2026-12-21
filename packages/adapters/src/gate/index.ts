@@ -35,6 +35,8 @@ export const gateSchema = z
   .strictObject({
     pr: request.shape.pr,
     branch: request.shape.branch,
+    // Historical gate records predate the explicit plan base.
+    base: request.shape.base.optional(),
     head: request.shape.head,
     url: z.string(),
     status: state,
@@ -89,6 +91,7 @@ export async function readGate(
     gateSchema.parse({
       pr,
       branch,
+      base: e.base,
       head,
       url: `${fork}/pull/${pr}`,
       checks,

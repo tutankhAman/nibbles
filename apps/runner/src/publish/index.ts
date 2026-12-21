@@ -1,6 +1,7 @@
+import { ForkBaseError } from "../../../../packages/adapters/src/fork/access";
 import { publication } from "../../../../packages/adapters/src/fork/identity";
 import { gateSchema, type Gate } from "../../../../packages/adapters/src/gate";
-import { fingerprint, target } from "../../../../packages/contracts/src";
+import { fingerprint } from "../../../../packages/contracts/src";
 import {
   Publications,
   type Entry,
@@ -38,6 +39,7 @@ function linked(work: Work, study: Study, change: Change, key: string) {
     study.shiftId !== work.scope.shiftId ||
     study.module !== work.scope.module ||
     study.timezone !== work.scope.timezone ||
+    change.base !== work.lease.plan.target.baseSha ||
     change.module !== study.module ||
     change.timezone !== study.timezone ||
     change.proofs.length !== 1 ||
@@ -46,7 +48,7 @@ function linked(work: Work, study: Study, change: Change, key: string) {
     proof.proofDigest !== fingerprint(finding.proof) ||
     proof.patchId !== finding.patch.id ||
     proof.testId !== finding.patch.testId ||
-    publication(change.mutationIds).key !== key
+    publication(change.mutationIds, change.base).key !== key
   )
     throw Error("Mismatched publication evidence");
 }
@@ -59,7 +61,7 @@ async function stage(
   previous?: Entry,
 ) {
   const { lease, vault, queue, options } = work;
-  const parent = previous?.head ?? target.baseSha;
+  const parent = previous?.head ?? lease.plan.target.baseSha;
   const round = previous ? previous.round + 1 : 0;
   const studyRef = vault.write(parseStudy(study));
   const input = { key, parent, studyRef };
@@ -131,7 +133,10 @@ export async function publishStudy(
     throw Error("Uncommitted study");
   drain.throwIfAborted();
   work.assertActive(false);
-  const { key } = publication([initial.finding.mutation.id]);
+  const { key } = publication(
+    [initial.finding.mutation.id],
+    lease.plan.target.baseSha,
+  );
   const book = new Publications(queue);
   if (!book.available(lease, key)) {
     note(work, "Local proof retained, draft limit or prior publication");
@@ -156,8 +161,12 @@ export async function publishStudy(
     let fixed: Study;
     try {
       await ports.verify(change);
+      await ports.authorize();
+      drain.throwIfAborted();
+      work.assertActive(false);
       fixed = await ports.revise(study, change, gate, attempt);
     } catch (error) {
+      if (error instanceof ForkBaseError) throw error;
       if (
         work.failure &&
         work.failure !== "rejected" &&

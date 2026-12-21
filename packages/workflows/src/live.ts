@@ -20,6 +20,7 @@ import {
   type Execute,
   type Installation,
 } from "../../adapters/src/host";
+import { verifyForkTip } from "../../adapters/src/host/git";
 import { Lab } from "../../adapters/src/lab";
 import { readSignals } from "../../adapters/src/signals";
 import {
@@ -203,6 +204,7 @@ export function livePorts(
   }
   return {
     ...ports,
+    verifyBase: () => verifyForkTip(install, { signal, exec: adapters.exec }),
     signals: (module: string) =>
       run(module, "Signals unavailable", () =>
         (adapters.signals ?? readSignals)(module, signal),

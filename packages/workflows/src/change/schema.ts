@@ -1,10 +1,11 @@
 import { z } from "zod";
+import { headSchema } from "../../../adapters/src/fork/identity";
 import { proposalSchema, renderTest } from "../../../adapters/src/engineer";
 import {
+  baseSchema,
   digest,
   moduleName,
   parseAppend,
-  target,
   timeZone,
 } from "../../../contracts/src";
 import { hash } from "../../../contracts/src/identity";
@@ -28,9 +29,9 @@ export type Summary = z.infer<typeof proof>;
 
 const record = z.strictObject({
   version: z.literal(1),
-  base: z.literal(target.baseSha),
+  base: baseSchema,
   parent: sha,
-  head: sha,
+  head: headSchema,
   module: moduleName,
   timezone: timeZone,
   path: z.string(),
@@ -86,7 +87,7 @@ export const changeSchema = record.refine((change) => {
       mutationIds,
     } = change;
     check(
-      head !== base &&
+      (parent === base || headSchema.safeParse(parent).success) &&
         head !== parent &&
         change.beforeDigest !== change.afterDigest,
     );

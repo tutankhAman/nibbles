@@ -18,7 +18,7 @@ import { orderModules } from "../../../packages/adapters/src/ranking";
 import type { readSignals } from "../../../packages/adapters/src/signals";
 import type { Command } from "../../../packages/adapters/src/host";
 import { Lab } from "../../../packages/adapters/src/lab";
-import { digest, target, trialPlan } from "../../../packages/contracts/src";
+import { digest, forkBase, trialPlan } from "../../../packages/contracts/src";
 import { openVault, type Vault } from "../../../packages/storage/src/vault";
 import { Queue } from "../../../packages/storage/src/shifts/queue";
 import { readStudy } from "../../../packages/workflows/src/bundle";
@@ -31,7 +31,7 @@ import { Engine } from "./engine";
 
 const fixed = {
   status: "available",
-  revision: target.baseSha,
+  revision: forkBase,
   complexity: 6,
   ncloc: 10,
   issues: 1,
@@ -653,3 +653,55 @@ test("an explicit draft binds preflight to the runner home and keeps the publish
   await expect(execute.publish!(work, study, drain.signal)).rejects.toThrow();
   expect(publish).toHaveBeenCalledTimes(1);
 });
+
+test.each([
+  [1, "budget"],
+  [2, "preflight"],
+] as const)(
+  "a request limit of %i stops the next call for %s when main moves during the scan",
+  async (requestLimit, reason) => {
+    const { deps, runtime } = fixture();
+    const original = deps.livePorts.getMockImplementation()!;
+    let checks = 0;
+    deps.livePorts.mockImplementation((...args) => ({
+      ...original(...args),
+      async verifyBase() {
+        if (++checks === 2) throw Error("private");
+      },
+    }));
+    const state = openVault(join(root, "checks"), migrations);
+    const engine = new Engine(state, runtime);
+    try {
+      await engine.boot();
+      const { shiftId } = engine.start("pin", {
+        ...trialPlan("getMonth"),
+        mode: "shift",
+        requestLimit,
+        timezones: ["UTC", "Europe/Paris"],
+      });
+      await engine.idle();
+      expect(checks).toBe(requestLimit);
+      expect(deps.transport).toHaveBeenCalledTimes(1);
+      expect(engine.queue.status(shiftId)).toMatchObject({
+        state: "failed",
+        reason,
+        slot: 0,
+        totals: {
+          requests: 1,
+          unknown: 0,
+          reservedRequests: 0,
+          reservedTokens: 0,
+        },
+      });
+      expect(
+        engine.queue.ledger.intent(shiftId, "0.investigator"),
+      ).toBeUndefined();
+      expect(JSON.stringify(engine.queue.events(shiftId))).not.toContain(
+        "private",
+      );
+    } finally {
+      await engine.close();
+      state.close();
+    }
+  },
+);

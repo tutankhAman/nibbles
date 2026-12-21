@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { target } from "../../../contracts/src";
+import { baseSchema, target } from "../../../contracts/src";
 import { owner } from "./access";
 import {
   branchSchema,
@@ -30,7 +30,7 @@ const pullsSchema = z
       head: z.object({ ref: branchSchema, sha: headSchema, repo }),
       base: z.object({
         ref: z.literal(target.branch),
-        sha: z.literal(target.baseSha),
+        sha: baseSchema,
         repo,
       }),
     }),
@@ -55,6 +55,7 @@ function interpret(id: Identity, refs: unknown, pulls: unknown): Observation {
       ? { state: "branch", head: branch.object.sha }
       : { state: "absent" };
   if (
+    pr.base.sha !== id.base ||
     pr.head.ref !== id.branch ||
     pr.body.split("<!-- nibbles:").length !== 2 ||
     !pr.body.split(/\r?\n/).includes(id.marker)

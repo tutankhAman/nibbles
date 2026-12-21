@@ -44,7 +44,14 @@ export function livePublisher(
     authorize: () => deps.checkFork(api),
     inspect: (identity) => deps.observe(api.github, identity),
     prepare: (study, parent, at) =>
-      deps.prepareChange(install, [study], { owner, exec, signal, parent, at }),
+      deps.prepareChange(install, [study], {
+        owner,
+        exec,
+        signal,
+        base: work.lease.plan.target.baseSha,
+        parent,
+        at,
+      }),
     verify: (change) => deps.verifyChange(install, change, { signal }),
     push: ({ head, parent }, identity) =>
       deps.pushTestCommit(install, { identity, head, parent }, { signal }),

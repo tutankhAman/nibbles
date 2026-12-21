@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { parseAppend, target } from "../../../contracts/src";
+import { headSchema } from "../fork/identity";
 import { positive, sha, type Expected } from "./models";
 
 const ref = z.object({
@@ -25,7 +26,7 @@ function matches({ number, head, base }: z.infer<typeof linked>, e: Expected) {
     head.ref === e.branch &&
     head.sha === e.head &&
     base.ref === target.branch &&
-    base.sha === target.baseSha
+    base.sha === e.base
   );
 }
 export const associations = z.array(linked);
@@ -81,9 +82,9 @@ export function mappedMerge(raw: unknown, merge: string, e: Expected) {
   return (
     commit.sha === merge &&
     merge !== e.head &&
-    merge !== target.baseSha &&
+    headSchema.safeParse(merge).success &&
     commit.parents.length === 2 &&
-    commit.parents[0].sha === target.baseSha &&
+    commit.parents[0].sha === e.base &&
     commit.parents[1].sha === e.head
   );
 }

@@ -40,6 +40,9 @@ export const migrations = [
   publicationSql,
   publicationRetrySql,
   abandonedPinSql,
+  // Schema 14 marks the first reader that supports plans with a separate fork pin.
+  // Keep older readers from accepting archives they cannot safely interpret.
+  "SELECT 1;",
 ] as const;
 export async function runScope(
   work: Work,

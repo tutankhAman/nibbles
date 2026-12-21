@@ -13,12 +13,21 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { trialPlan } from "../../../packages/contracts/src";
-import { databaseName } from "../../../packages/storage/src/database";
+import {
+  fingerprint,
+  target,
+  trialPlan,
+} from "../../../packages/contracts/src";
+import {
+  databaseName,
+  inspectDatabase,
+} from "../../../packages/storage/src/database";
 import { Control } from "../../../packages/storage/src/shifts/control";
 import { Registry } from "../../../packages/storage/src/shifts/registry";
 import { openVault, type Vault } from "../../../packages/storage/src/vault";
 import { migrations } from "../../runner/src/scope";
+import { openRunner } from "../../runner/src/service";
+import { reconcile } from "./reconcile";
 import { snapshots, snapshotHelp } from "./snapshots";
 
 let root: string, home: string, state: string;
@@ -310,7 +319,73 @@ function schemaVersion(directory: string) {
   }
 }
 
-test.each([4, 5, 6, 7, 8])(
+test("a fork plan archive rejects the original reader before publishing a home", async () => {
+  const id = withVault(stopped);
+  const snapshot = (await run("backup")).out[0];
+  using db = new Database(join(snapshot, databaseName), { readonly: true });
+  expect(() => inspectDatabase(db, migrations.slice(0, 13))).toThrow(
+    "Incompatible vault schema",
+  );
+  expect(inspectDatabase(db, migrations)).toBe(migrations.length);
+  expect(withVault((v) => new Registry(v.db).get(id).state)).toBe("partial");
+});
+
+test("a paused original plan stays readable by its owner until explicitly finished", async () => {
+  const legacy = migrations.slice(0, 13);
+  const old = openVault(state, legacy);
+  const control = new Control(old.db);
+  const plan = trialPlan("isLeapYear");
+  const { shiftId } = control.start("old", plan, 1000);
+  const original = { ...plan, target };
+  old.db
+    .query("UPDATE shifts SET plan=?,digest=? WHERE shiftId=?")
+    .run(JSON.stringify(original), fingerprint(original), shiftId);
+  control.act("pause", shiftId, "pause", 1, 1001);
+  const paused = control.move(shiftId, "boundary", 1002);
+  const events = control.events(shiftId);
+  old.close();
+  const result = await run("backup", "--json");
+  expect(result.code).toBe(1);
+  expect(JSON.parse(result.out[0]).error).toMatch(/original runner/i);
+  await expect(
+    openRunner(home, {
+      reap: async () => 0,
+      prepare: async () => {
+        throw Error("Unexpected work");
+      },
+      save: async () => {},
+    }),
+  ).rejects.toThrow(/original runner/i);
+  const diagnostics: string[] = [];
+  const io = {
+    dataRoot: home,
+    signal: new AbortController().signal,
+    progress: (message: string) => diagnostics.push(message),
+    out: (message: string) => diagnostics.push(message),
+  };
+  expect(
+    await reconcile(["reconcile", shiftId], io, () => {
+      throw Error("Unexpected GitHub access");
+    }),
+  ).toBe(1);
+  expect(diagnostics.join(" ")).toMatch(/original runner/i);
+  expect(existsSync(join(home, "runner.json"))).toBeFalse();
+  expect(existsSync(join(state, "backups"))).toBeFalse();
+  expect(schemaVersion(state)).toBe(13);
+  const previous = openVault(state, legacy);
+  const owner = new Control(previous.db);
+  expect(owner.get(shiftId)).toEqual(paused);
+  expect(owner.events(shiftId)).toEqual(events);
+  owner.act("stop", shiftId, "end", paused.revision, 1003);
+  const done = owner.move(shiftId, "finish", 1004);
+  previous.close();
+  expect((await run("backup")).code).toBe(0);
+  expect(schemaVersion(state)).toBe(migrations.length);
+  expect(withVault((v) => new Registry(v.db).get(shiftId))).toEqual(done);
+  expect(() => openVault(state, legacy)).toThrow("Incompatible vault schema");
+});
+
+test.each([4, 5, 6, 7, 8, 13])(
   "a closed runner snapshot from schema %d upgrades only in the staging copy",
   async (version) => {
     const old = openVault(state, migrations.slice(0, version));

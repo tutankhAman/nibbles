@@ -34,9 +34,12 @@ export async function sandbox(local = false, pin = true, durationSec = 300) {
   const active = () =>
     new Work(queue, vault, queue.move(shiftId, "prepared", time), options);
   const work = active();
-  const { study, change, test } = await sample(shiftId);
+  const { study, change, test } = await sample(
+    shiftId,
+    work.lease.plan.target.baseSha,
+  );
   const book = new Publications(queue);
-  const identity = publication(change.mutationIds);
+  const identity = publication(change.mutationIds, change.base);
   const save = () =>
     book.pin(
       work.lease,

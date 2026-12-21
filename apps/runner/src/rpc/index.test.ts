@@ -20,6 +20,8 @@ import {
   Registry,
   shiftSql,
 } from "../../../../packages/storage/src/shifts/registry";
+import { acquireOwner } from "../../../../packages/storage/src/owner";
+import { openRunner } from "../service";
 import { challenges, channel } from "./channel";
 import { endpoint } from "./endpoint";
 import {
@@ -192,7 +194,7 @@ afterEach(async () => {
 });
 function pointAt(port: number | undefined, token: string) {
   if (!port) throw Error("Missing test server port");
-  writeFileSync(file, JSON.stringify({ version: 2, port, token }), {
+  writeFileSync(file, JSON.stringify({ version: 3, port, token }), {
     mode: 0o600,
   });
 }
@@ -311,30 +313,64 @@ test("the loopback server uses a private rotating capability and cleans up only 
   expect(descriptor()).toEqual(old);
 });
 
-test("legacy descriptors are replaced on restart without contacting the old port", async () => {
-  const called = mock(() => Response.json(health));
-  const previous = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: called });
-  const old = { port: previous.port, token: "e".repeat(64) };
-  try {
-    writeFileSync(file, JSON.stringify(old), { mode: 0o600 });
-    await expect(sendRunner(root, { op: "health" })).rejects.toThrow(
-      "Runner unavailable",
-    );
-    expect(called).not.toHaveBeenCalled();
-    server = serveRunner(root, () => health);
-    expect(descriptor().version).toBe(2);
-    expect(descriptor().token).not.toBe(old.token);
-    expect(await sendRunner(root, { op: "health" })).toEqual(health);
-    await server.close();
-    expect(existsSync(file)).toBeFalse();
-    server = undefined;
-    const future = JSON.stringify({ ...old, version: 3 });
-    writeFileSync(file, future, { mode: 0o600 });
-    expect(() => serveRunner(root, () => health)).toThrow(RunnerError);
-    expect(readFileSync(file, "utf8")).toBe(future);
-  } finally {
-    await previous.stop(true);
-  }
+test.each([undefined, 2])(
+  "only the runner holding the vault lock replaces a stale descriptor (version %s)",
+  async (version) => {
+    const called = mock(() => Response.json(health));
+    const previous = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: called,
+    });
+    const old = { port: previous.port, token: "e".repeat(64), version };
+    const machine = {
+      reap: async () => 0,
+      save: async () => {},
+      async prepare(): Promise<never> {
+        throw Error("unexpected work");
+      },
+    };
+    try {
+      const original = JSON.stringify(old);
+      writeFileSync(file, original, { mode: 0o600 });
+      await expect(sendRunner(root, { op: "health" })).rejects.toThrow(
+        "Runner unavailable",
+      );
+      expect(called).not.toHaveBeenCalled();
+      const lock = acquireOwner(join(root, "state"));
+      try {
+        await expect(openRunner(root, machine)).rejects.toThrow(
+          "Vault already in use",
+        );
+        expect(readFileSync(file, "utf8")).toBe(original);
+      } finally {
+        lock.close();
+      }
+      const next = await openRunner(root, machine);
+      try {
+        expect(descriptor().version).toBe(3);
+        expect(descriptor().token).not.toBe(old.token);
+        expect(await sendRunner(root, { op: "health" })).toEqual(health);
+        expect(called).not.toHaveBeenCalled();
+      } finally {
+        await next.close();
+      }
+      expect(existsSync(file)).toBeFalse();
+    } finally {
+      await previous.stop(true);
+    }
+  },
+);
+
+test("a future descriptor is never replaced", () => {
+  const future = JSON.stringify({
+    port: 8123,
+    token: "e".repeat(64),
+    version: 4,
+  });
+  writeFileSync(file, future, { mode: 0o600 });
+  expect(() => serveRunner(root, () => health)).toThrow(RunnerError);
+  expect(readFileSync(file, "utf8")).toBe(future);
 });
 
 test("links, unsafe permissions and unrelated files fail closed", async () => {

@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { target } from "../../../../packages/contracts/src";
 import { publication } from "../../../../packages/adapters/src/fork/identity";
 import { gateSchema, type Gate } from "../../../../packages/adapters/src/gate";
 import type { Expected } from "../../../../packages/adapters/src/gate/models";
@@ -47,10 +48,11 @@ export async function review(
   drain: AbortSignal,
 ) {
   const book = new Publications(work.queue);
-  const { key, branch, marker } = publication(change.mutationIds);
+  const { key, branch, marker } = publication(change.mutationIds, change.base);
   const { pr, head } = start;
   if (
     !pr ||
+    change.base !== work.lease.plan.target.baseSha ||
     key !== start.key ||
     head !== change.head ||
     start.parent !== change.parent
@@ -64,9 +66,21 @@ export async function review(
     signal.throwIfAborted();
     work.assertActive(false);
     const gate = gateSchema.parse(
-      await read({ pr, head, branch, marker, paths: [change.path] }),
+      await read({
+        pr,
+        head,
+        branch,
+        marker,
+        base: change.base,
+        paths: [change.path],
+      }),
     );
-    if (gate.pr !== pr || gate.head !== head || gate.branch !== branch)
+    if (
+      (gate.base ?? target.baseSha) !== change.base ||
+      gate.pr !== pr ||
+      gate.head !== head ||
+      gate.branch !== branch
+    )
       throw Error("Mismatched gate");
     work.assertActive();
     const gateRef = work.vault.write(gate);

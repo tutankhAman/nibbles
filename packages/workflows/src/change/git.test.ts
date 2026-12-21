@@ -309,3 +309,61 @@ test("neither a merge nor a second path can hide in a repair ancestor", async ()
     ).rejects.toThrow();
   }
 });
+
+test("bringing the workflow update into the original draft cannot authorize an automatic repair", async () => {
+  const { db, record, base, originalTest, testSource, git, inspect, install } =
+    await fixture();
+  const draft = await db.commit(record, originalTest, testSource, base, at);
+  const workflow = ".github/workflows/browser_tests.yaml";
+  mkdirSync(dirname(join(install.root, workflow)), { recursive: true });
+  writeFileSync(join(install.root, workflow), "runs-on: ubuntu-24.04\n");
+  git("add", "--", workflow);
+  const tree = git("write-tree");
+  cpSync(join(install.root, ".git/objects"), join(install.gitDir, "objects"), {
+    recursive: true,
+  });
+  const make = (...args: string[]) =>
+    inspect(
+      "-c",
+      "user.name=Nibbles",
+      "-c",
+      "user.email=noreply@users.noreply.github.com",
+      "commit-tree",
+      ...args,
+    );
+  const fork = make(tree, "-p", base, "-m", "Update workflow");
+  const current = new OfflineGit(install, fork);
+  const fresh = await current.commit(
+    record,
+    originalTest,
+    testSource,
+    fork,
+    at,
+  );
+  const merged = make(
+    inspect("rev-parse", fresh + "^{tree}"),
+    "-p",
+    draft,
+    "-p",
+    fork,
+    "-m",
+    inspect("show", "--format=%B", "--no-patch", fresh),
+  );
+  expect(inspect("diff", fresh, merged)).toBe("");
+  expect(inspect("show", "-s", "--format=%P", merged)).toBe(draft + " " + fork);
+  await db.verify(record, originalTest, testSource, base, draft);
+  await current.verify(record, originalTest, testSource, fork, fresh);
+  await expect(
+    current.verify(record, originalTest, testSource, draft, merged),
+  ).rejects.toThrow();
+  const next = await repair(7);
+  await expect(
+    current.commit(
+      next.record,
+      originalTest,
+      next.testSource,
+      merged,
+      at + 1000,
+    ),
+  ).rejects.toThrow();
+});

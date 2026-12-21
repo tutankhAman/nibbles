@@ -1,10 +1,10 @@
 import { expect, mock, test } from "bun:test";
-import { target, digest } from "../../../contracts/src";
+import { forkBase, target, digest } from "../../../contracts/src";
 import { type Command } from "../host";
 import { publication } from "./identity";
 import { pushTestCommit } from "./push";
 
-const identity = publication([digest("first")]);
+const identity = publication([digest("first")], forkBase);
 const head = "a".repeat(40),
   prior = "f".repeat(40);
 const install = {
@@ -17,7 +17,7 @@ const ok = { code: 0, stdout: "", stderr: "" };
 function fixture() {
   const exec = mock(async (_cmd: Command) => ok);
   const signal = new AbortController();
-  const send = (parent = target.baseSha as string) =>
+  const send = (parent: string = forkBase) =>
     pushTestCommit(
       install,
       { identity, head, parent },
@@ -32,9 +32,10 @@ test("push one immutable SHA to an absent fork branch with the GitHub CLI creden
   const { argv, env, cwd, signal: active } = exec.mock.calls[0][0];
   const ref = "refs/heads/" + identity.branch;
   expect(active).toBe(signal.signal);
-  expect(cwd).toBe(install.root);
+  expect(cwd).toBe(install.root + "/fork/installed");
   expect(argv[0]).toBe("git");
-  expect(argv).toContain(install.gitDir);
+  expect(argv).toContain(cwd + "/target.git");
+  expect(argv).not.toContain(install.gitDir);
   expect(argv).toContain("core.hooksPath=/dev/null");
   expect(argv).toContain("credential.helper=");
   expect(argv).toContain(
@@ -79,6 +80,13 @@ test("refuse unowned destinations, noncommits, same-SHA repairs and pre-cancelle
   const { exec, send, signal } = fixture();
   for (const override of [
     { head: target.baseSha },
+    { head: forkBase },
+    { parent: target.baseSha },
+    { identity: publication(identity.mutationIds, target.baseSha) },
+    {
+      identity: publication(identity.mutationIds, target.baseSha),
+      parent: forkBase,
+    },
     { head: "HEAD" },
     { parent: head },
     { parent: "" },

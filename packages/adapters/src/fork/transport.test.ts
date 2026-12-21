@@ -4,7 +4,7 @@ import { publication } from "./identity";
 import { digest, target } from "../../../contracts/src";
 import { forkApi } from "./transport";
 
-const id = publication([digest("mutation")]);
+const id = publication([digest("mutation")], target.baseSha);
 const draft = {
   branch: id.branch,
   title: "Test the upper bound in isWithinInterval",

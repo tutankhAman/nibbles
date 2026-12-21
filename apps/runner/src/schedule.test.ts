@@ -5,6 +5,7 @@ import { orderModules } from "../../../packages/adapters/src/ranking";
 import { missing } from "../../../packages/adapters/src/signals";
 import {
   fingerprint,
+  forkBase,
   target,
   trialPlan,
 } from "../../../packages/contracts/src";
@@ -26,7 +27,7 @@ const plan = {
 const available = {
   ...missing,
   status: "available",
-  revision: target.baseSha,
+  revision: forkBase,
   complexity: 3,
 } as const;
 const ranking = orderModules(
@@ -129,6 +130,27 @@ test("recover and validate the pinned ranking, including the approved and effect
   ).toThrow("length");
 });
 
+test("the schedule must match its plan even when both revisions are recognized", () => {
+  const active = start();
+  const current = active;
+  const legacy = { ...active, plan: { ...plan, target } };
+  const rows = (revision: string) =>
+    orderModules(
+      plan.modules.map((module, changes) => ({
+        module,
+        signals: { ...available, revision },
+        changes,
+        survivors: null,
+      })),
+    );
+  const oldRanking = rows(target.baseSha);
+  expect(() => validateRanking(current, oldRanking)).toThrow("SonarQube");
+  const newRanking = rows(forkBase);
+  expect(validateRanking(current, newRanking)).toEqual(newRanking);
+  expect(validateRanking(legacy, oldRanking)).toEqual(oldRanking);
+  expect(() => validateRanking(legacy, newRanking)).toThrow("SonarQube");
+});
+
 test("a full shift requires a measured, revision-matched signal for every approved module", () => {
   const s = start();
   for (const signals of [
@@ -167,4 +189,21 @@ test("the next planner includes unresolved evidence from a completed draft shift
   expect(await priorSurvivors(vault, q, start())).toEqual({
     isWithinInterval: 1,
   });
+});
+
+test("the latest survivor count follows the unchanged study source across the fork update", async () => {
+  const { study } = await example();
+  await save([study]);
+  const id = await save([{ ...study, proposal: null, finding: null }], true);
+  const historical = { ...q.get(id).plan, target };
+  const digest = fingerprint(historical);
+  vault.db
+    .query("UPDATE shifts SET plan=?, digest=? WHERE shiftId=?")
+    .run(JSON.stringify(historical), digest, id);
+  const current = start();
+  expect(current.plan.target.baseSha).toBe(forkBase);
+  expect(await priorSurvivors(vault, q, current)).toEqual({
+    isWithinInterval: 1,
+  });
+  expect(q.get(id)).toMatchObject({ plan: historical, digest });
 });

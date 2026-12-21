@@ -14,6 +14,7 @@ import type { Step, Tasks } from "../../../packages/workflows/src/investigate";
 import { usageFor } from "../../../packages/workflows/src/usage";
 
 type Failure =
+  | "preflight"
   | "limited"
   | "expired"
   | "busy"
@@ -26,6 +27,7 @@ export type WorkOptions = {
   signal?: AbortSignal;
   signals?: Signals;
   onLeaseLost?: () => void;
+  mayDispatch?: () => boolean;
   boundary?: (at: "before-result" | "after-result", step: string) => void;
 };
 type Active = { step: Step; claim: Claim; digest: string; start: number };
@@ -57,6 +59,8 @@ export class Work implements Tasks {
   readonly inputDigest: string;
   failure?: Failure;
   private live?: Claim;
+  private checking = false;
+  private interrupted = false;
   private node?: string;
   constructor(
     readonly queue: Queue,
@@ -85,6 +89,24 @@ export class Work implements Tasks {
       this.lease.slot + "." + key,
     );
   }
+  mayDispatch() {
+    return this.options.mayDispatch?.() ?? true;
+  }
+  stopForFork(now: number) {
+    const { queue, lease } = this;
+    queue.atomic(() => {
+      if (!this.mayDispatch()) return;
+      const ref = this.ref("publish");
+      if (!ref) throw Error("Missing committed study");
+      // Publication events are the exact proof of whether a write was attempted.
+      queue.append(lease, now, {
+        kind: "state",
+        outcome: "failed",
+        message: "Fork base verification failed, local proof retained",
+      });
+      queue.settle(lease, now, { ref, stop: "preflight" });
+    });
+  }
   read<T>(ref: string): T {
     try {
       return this.vault.read<T>(ref);
@@ -95,6 +117,8 @@ export class Work implements Tasks {
   assertActive(finishing = true) {
     if (this.failure === "expired") throw new LeaseLostError();
     this.options.signal?.throwIfAborted();
+    // A failed fork check leaves the tool open even before the controller stops the shift.
+    if (this.interrupted) throw new TransitionError();
     return this.queue.assertWorker(this.lease, this.options.now(), finishing);
   }
   renew() {
@@ -104,7 +128,8 @@ export class Work implements Tasks {
     );
   }
   async external<T>(claim: Claim, action: () => Promise<T>): Promise<T> {
-    if (this.live || claim.shiftId !== this.lease.shiftId) this.reject("busy");
+    if (this.checking || this.live || claim.shiftId !== this.lease.shiftId)
+      this.reject("busy");
     this.live = claim;
     try {
       return await action();
@@ -123,15 +148,18 @@ export class Work implements Tasks {
   private begin(step: Step) {
     const { queue, lease: s } = this;
     const digest = fingerprint({ input: this.inputDigest, step });
-    return queue.atomic(() => {
+    const decision = queue.atomic(() => {
       const node = verifyTasks.has(step.key) ? "verify" : step.key;
       this.assertActive(!step.charge && this.node === node);
       this.node = node;
       const now = this.options.now(),
         jobId = s.slot + "." + step.key;
       const { ledger } = queue;
-      if (step.charge && !this.ref(step.key) && ledger.heldModel(s.shiftId))
-        return { kind: "held" as const };
+      if (step.charge && !this.ref(step.key)) {
+        if (ledger.heldModel(s.shiftId)) return { kind: "held" as const };
+        // Commit the deadline transition before throwing.
+        if (!this.mayDispatch()) return null;
+      }
       const admission = ledger.begin({
         shiftId: s.shiftId,
         jobId,
@@ -157,6 +185,8 @@ export class Work implements Tasks {
       queue.append(s, now, { ...details(active), outcome: "started" });
       return { kind: "claimed" as const, active };
     });
+    if (decision === null) throw new TransitionError();
+    return decision;
   }
   private settle(
     job: Active,
@@ -250,26 +280,57 @@ export class Work implements Tasks {
       this.live = undefined;
     }
   }
-  async perform<T>(step: Step, run: () => Promise<T>): Promise<T> {
-    if (this.live) this.reject("busy");
+  private async dispatch<T>(step: Step, run: () => Promise<T>) {
+    for (;;) {
+      const decision = this.begin(step);
+      if (decision.kind === "cached") return this.cached<T>(step, decision.ref);
+      if (decision.kind !== "claimed") this.reject(decision.kind);
+      const result = await this.attempt(decision.active, run);
+      if (!result.retry) return result.value;
+      await Bun.sleep(
+        50 * 2 ** (decision.active.claim.attempt - 1) + Math.random() * 30,
+      );
+    }
+  }
+  private async checkCharge(
+    charge: NonNullable<Step["charge"]>,
+    verifyBase: () => Promise<void>,
+  ) {
+    this.assertActive(false);
+    const { ledger } = this.queue;
+    const { shiftId } = this.lease;
+    if (ledger.heldModel(shiftId)) this.reject("held");
+    if (!ledger.canReserveModel(shiftId, charge, reserve[charge]))
+      this.reject("limited");
     try {
-      for (;;) {
-        const decision = this.begin(step);
-        if (decision.kind === "cached")
-          return this.cached<T>(step, decision.ref);
-        if (decision.kind !== "claimed") this.reject(decision.kind);
-        const result = await this.attempt(decision.active, run);
-        if (!result.retry) return result.value;
-        await Bun.sleep(
-          50 * 2 ** (decision.active.claim.attempt - 1) + Math.random() * 30,
-        );
+      await verifyBase();
+    } catch {
+      this.interrupted = true;
+      this.reject("preflight");
+    }
+  }
+  async perform<T>(
+    step: Step,
+    run: () => Promise<T>,
+    verifyBase?: () => Promise<void>,
+  ): Promise<T> {
+    if (this.checking || this.live) this.reject("busy");
+    if (this.failure === "preflight") this.reject("preflight");
+    try {
+      // Check the live fork before reserving a charge. A cached result needs no network.
+      if (verifyBase && step.charge && !this.ref(step.key)) {
+        this.checking = true;
+        try {
+          await this.checkCharge(step.charge, verifyBase);
+        } finally {
+          this.checking = false;
+        }
+        if (this.failure === "busy") this.reject("busy");
       }
+      return await this.dispatch(step, run);
     } catch (error) {
-      if (
-        error instanceof TransitionError ||
-        this.options.signal?.aborted ||
-        this.failure
-      )
+      if (error instanceof TransitionError) this.interrupted = true;
+      if (this.interrupted || this.options.signal?.aborted || this.failure)
         throw error;
       return this.reject("storage");
     }

@@ -431,3 +431,162 @@ test("a remote completion after lease expiry follows normal recovery and cannot 
   expect(work.failure).toBe("expired");
   expect(q.ledger.ref(id, "0.push")).toBeUndefined();
 });
+
+test("the fork check runs outside the ledger only for fresh model work", async () => {
+  const { q, v, id, work } = setup();
+  let checks = 0;
+  const guard = async () => {
+    expect(v.db.inTransaction).toBeFalse();
+    expect(q.ledger.intent(id, "0.planner")).toBeUndefined();
+    checks++;
+  };
+  const run = async () => ({ usage: { totalTokens: 22 } });
+  await work.perform(scan, run, guard);
+  await work.perform(planner, run, guard);
+  await work.perform(planner, run, guard);
+  expect(checks).toBe(1);
+  expect(q.ledger.totals(id)).toMatchObject({
+    requests: 1,
+    tokens: 22,
+    unknown: 0,
+  });
+});
+
+test("an unresolved charge takes priority over any further fork checks", async () => {
+  const { work, q, id } = setup();
+  const fail = async () => {
+    throw Error("unknown outcome");
+  };
+  await expect(work.perform(planner, fail)).rejects.toThrow("held");
+  let checks = 0;
+  await expect(
+    work.perform({ ...planner, key: "investigator" }, fail, async () => {
+      checks++;
+      throw Error("unexpected check");
+    }),
+  ).rejects.toThrow("held");
+  expect(checks).toBe(0);
+  expect(q.ledger.totals(id)).toMatchObject({
+    reservedRequests: 1,
+    unknown: 1,
+  });
+});
+
+test("a pause during the fork read fences the pending charge before reservation", async () => {
+  const { work, q, id } = setup();
+  let calls = 0;
+  const send = async () => {
+    calls++;
+  };
+  await expect(
+    work.perform(planner, send, async () => {
+      q.act("pause", id, "pause", q.get(id).revision, 5030);
+    }),
+  ).rejects.toThrow("Shift state changed");
+  const paused = q.move(id, "boundary", 5030);
+  q.act("resume", id, "resume", paused.revision, 5030);
+  q.move(id, "prepared", 5030);
+  await expect(work.perform(planner, send, send)).rejects.toThrow(
+    "Shift state changed",
+  );
+  expect(calls).toBe(0);
+  expect(q.ledger.intent(id, "0.planner")).toBeUndefined();
+});
+
+test("overlapping work cannot dispatch while a fork read is in flight", async () => {
+  const { work, q, id } = setup();
+  const check = Promise.withResolvers<void>();
+  let calls = 0;
+  const run = async () => {
+    calls++;
+    return { usage: { totalTokens: 22 } };
+  };
+  const first = work.perform(planner, run, () => check.promise);
+  await expect(work.perform(scan, run)).rejects.toThrow("busy");
+  check.resolve();
+  await expect(first).rejects.toThrow("busy");
+  expect(calls).toBe(0);
+  expect(q.ledger.intent(id, "0.planner")).toBeUndefined();
+});
+
+test("a failed fork check cannot be retried by a model wrapper in the same scope", async () => {
+  const { work, q, id } = setup();
+  let calls = 0;
+  const run = async () => {
+    calls++;
+    return { usage: { totalTokens: 22 } };
+  };
+  await expect(
+    work.perform(planner, run, async () => {
+      throw Error("moved");
+    }),
+  ).rejects.toThrow("preflight");
+  await expect(work.perform(planner, run, async () => {})).rejects.toThrow(
+    "preflight",
+  );
+  expect(calls).toBe(0);
+  expect(q.ledger.intent(id, "0.planner")).toBeUndefined();
+});
+
+test.each([
+  ["request", { requestLimit: 1 }, 10],
+  ["token", { tokenLimit: 8192 }, 10],
+  ["overrun", {}, 8200],
+] as const)(
+  "the %s limit is enforced before reading the fork",
+  async (_, limits, spent) => {
+    const { q, id, work } = setup(limits);
+    let reads = 0;
+    const guard = async () => {
+      reads++;
+      throw Error("unreachable fork");
+    };
+    const run = async () => ({ usage: { totalTokens: spent } });
+    const saved = await work.perform(planner, run);
+    expect(await work.perform(planner, run, guard)).toEqual(saved);
+    await expect(
+      work.perform(
+        { ...planner, key: "investigator", role: "investigator" },
+        run,
+        guard,
+      ),
+    ).rejects.toThrow("limited");
+    expect(reads).toBe(0);
+    expect(q.ledger.totals(id)).toMatchObject({
+      requests: 1,
+      reservedRequests: 0,
+    });
+  },
+);
+
+test("a reservation during a fork read cannot bypass atomic admission", async () => {
+  const { q, id, s, work } = setup({ requestLimit: 1 });
+  let calls = 0;
+  const guard = async () => {
+    const other = q.ledger.begin({
+      shiftId: id,
+      jobId: "other",
+      digest: fingerprint("other"),
+      now: 5030,
+      deadline: s.deadline,
+      charge: "meta",
+      maxTokens: 8192,
+    });
+    expect(other.kind).toBe("claimed");
+  };
+  await expect(
+    work.perform(
+      planner,
+      async () => {
+        calls++;
+      },
+      guard,
+    ),
+  ).rejects.toThrow("limited");
+  expect(calls).toBe(0);
+  expect(q.ledger.intent(id, "0.planner")).toBeUndefined();
+  expect(q.ledger.totals(id)).toMatchObject({
+    requests: 0,
+    reservedRequests: 1,
+  });
+});

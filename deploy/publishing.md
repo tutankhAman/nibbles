@@ -13,6 +13,19 @@ bun run nibbles status
 
 A trial works without a SonarQube project. A full shift requires a fresh SonarQube analysis of every selected source file on the pinned revision. Keep modules and time zones distinct within their lists. The first time zone covers every module. Additional zones apply to `regionalModules`, or all modules if omitted.
 
+### Which revision a shift uses
+
+| Revision | What it identifies |
+|---|---|
+| Source `a9739fb3e5384a810e90d7376446f6d84ecc5029` | Test inputs, mutation IDs and offline replay, including the original studies |
+| Fork main `bc035107682cc34165ac243c7851834c92256c8c` | New plans' `target.baseSha`, SonarQube measurements, recent Git history and draft publication |
+
+Online preparation checks that fork main matches the pinned commit and that its first parent is the source revision. The first fetch goes into a separate staging directory. Later preparations reuse the verified Git objects and check the remote tip again. The only allowed change is [the browser workflow update](https://github.com/tutankhAman/date-fns/pull/2) from `ubuntu-latest` to `ubuntu-24.04`. Nibbles checks the path, file mode and both Git blobs. A different tip or delta stops preparation before model work. A full shift also requires the same SonarQube analysis ID and revision before and after reading the module measurements.
+
+Before each new model request, Nibbles reads the fork's main revision again. If the read fails or the revision changes, the runner stops with reason `preflight` before reserving that request. If the authorization check before a write or repair detects a changed base or an unprotected main branch, the runner keeps the committed local study and stops the shift. Cached model results and offline replay need no network check.
+
+Use the [current sample plan](local-plan.json) for a new shift. Historical plans, receipts and evidence retain their original fingerprints. [Complete or end original-base work before upgrading](runner.md#upgrading-the-runner). An incompatible resume returns a conflict and keeps the shift paused. Use a fresh launch key for any separately approved run. Offline replay needs only the original prepared source cache and image.
+
 ### How Nibbles orders work
 
 One frozen ranking determines scope order through restarts. Each score is a sum of evidence. Ties retain the submitted order.
@@ -24,6 +37,8 @@ One frozen ranking determines scope order through restarts. Each score is a sum 
 | Complexity | One point per unit above one, up to 20 |
 | Recent changes | Three points per source edit in up to 99 first-parent commits, up to 15 |
 | Unresolved survivors | Five points each, up to 25 |
+
+The two approved revisions use identical test inputs. For each module, Nibbles can use the latest unresolved survivor count from either revision. The SonarQube measurements for a new shift must still match the current fork revision.
 
 Missing inputs remain unknown and earn no points. The [saved schedule](../examples/draft/ranking.json) includes the original position, resulting rank and where each module would rank without each factor. An unknown history means no usable prior result was found within the bounded search. Review the reported score alongside the number of mutations actually assessed.
 
@@ -40,6 +55,8 @@ To request draft output, save a separate copy of the plan and edit it before lau
 - Review the selected modules. Run `bun run nibbles start --live --plan /absolute/path/to/your-plan.json`. Use a stable `--key` when resending the same request after a lost connection. A new request key never authorizes the replacement of an existing branch.
 
 The publisher saves the local study first. A scope proposes at most one test for its selected survivor. The change builder accepts up to four compatible tests for a single module and time zone, regenerates the append-only diff, runs the formatter and rechecks each claimed mutation. The live runner sends one verified scope per publication. It never includes production files, writes to upstream, promotes a draft or merges a PR.
+
+The branch and marker depend on the fork repository ID, plan base and sorted mutation IDs. The first commit must have the plan base as its only parent and the remote branch must be absent. A repair must follow the previous failed head on the same PR. A human merge stops automatic repair. The later checks on [draft #1](https://github.com/tutankhAman/date-fns/pull/1) belong to its updated head and leave the [original evidence](../examples/draft/README.md) unchanged.
 
 ## Interpret the result
 

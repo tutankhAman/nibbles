@@ -1,4 +1,4 @@
-import { target } from "../../../contracts/src";
+import { target, type Base } from "../../../contracts/src";
 import { expected, owner, merge, pull, files } from "./example";
 const observed = [
   ["Browser tests", 462197516, "browser_tests.yaml"],
@@ -8,13 +8,14 @@ const observed = [
   ["Time zone tests", 462197529, "tz_tests.yaml"],
 ] as const;
 
-export function records() {
+export function records(base: Base = target.baseSha) {
+  const link = { ...owner, base: { ...owner.base, sha: base } };
   const requests: string[] = [];
   const common = {
     head_sha: expected.head,
     status: "completed",
     conclusion: "success",
-    pull_requests: [owner],
+    pull_requests: [link],
   };
   const runs = observed.map(([name, workflow_id, path], i) => ({
     ...common,
@@ -50,11 +51,11 @@ export function records() {
     requests,
     runs,
     checks,
-    links: [owner],
+    links: [link],
     truncated: false,
-    pull: { ...pull },
+    pull: { ...pull, ...link },
     files,
-    parents: [{ sha: String(target.baseSha) }, { sha: expected.head }],
+    parents: [{ sha: String(base) }, { sha: expected.head }],
     job: { ...checks[0], run_id: 10, run_attempt: 2 },
     async github(path: string): Promise<unknown> {
       requests.push(path);

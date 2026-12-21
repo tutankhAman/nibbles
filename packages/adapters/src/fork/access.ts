@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { target } from "../../../contracts/src";
+import { forkBase, target } from "../../../contracts/src";
 import type { ForkApi, Reader } from "./transport";
 
 export const owner = z.object({
@@ -21,7 +21,7 @@ const repository = z.object({
 const branch = z.object({
   name: z.literal(target.branch),
   protected: z.literal(true),
-  commit: z.object({ sha: z.literal(target.baseSha) }),
+  commit: z.object({ sha: z.literal(forkBase) }),
 });
 const disabled = z.object({ enabled: z.literal(false) });
 const protection = z.object({
@@ -48,10 +48,15 @@ function unavailable(): never {
   throw Error("Fork access unavailable");
 }
 
+export class ForkBaseError extends Error {
+  constructor() {
+    super("Fork base changed or unprotected");
+  }
+}
+
 export async function checkBase(read: Reader) {
   const result = await read("branches/main").catch(unavailable);
-  if (!branch.safeParse(result).success)
-    throw Error("Fork base changed or unprotected");
+  if (!branch.safeParse(result).success) throw new ForkBaseError();
 }
 export async function checkFork({
   viewer,
@@ -64,6 +69,5 @@ export async function checkFork({
     throw Error("Fork identity or permissions changed");
   await checkBase(github);
   const rules = await github("branches/main/protection").catch(unavailable);
-  if (!protection.safeParse(rules).success)
-    throw Error("Fork protection changed");
+  if (!protection.safeParse(rules).success) throw new ForkBaseError();
 }

@@ -4,6 +4,9 @@ import { dirname, join, resolve } from "node:path";
 import { execute, minimalEnv } from "./execute";
 import {
   fetchTarget,
+  fetchForkBase,
+  verifyForkBase,
+  verifyForkTip,
   verifyTarget,
   withWorktree,
   targetSha,
@@ -57,6 +60,26 @@ function installation(root: string): Installation {
   };
 }
 
+// The immutable source cache predates the fork update. Keep shallow fetches
+// in a separate staged repository so interruption cannot lock either live copy.
+export function forkRepository(install: Installation): Installation {
+  const { root, gitDir } = installation(
+    join(install.root, "fork", "installed"),
+  );
+  return { ...install, root, gitDir };
+}
+
+async function prepareFork(install: Installation, options: HostOptions) {
+  const repo = forkRepository(install);
+  const root = dirname(repo.root);
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  await privateDirectory(root);
+  const created = await ensureInstalled(root, false, (stage) =>
+    fetchForkBase(installation(stage), options),
+  );
+  if (!created) await verifyForkBase(repo, options);
+}
+
 async function docker(
   cwd: string,
   options: HostOptions,
@@ -82,7 +105,7 @@ function pullImage(cwd: string, options: HostOptions) {
   );
 }
 
-async function ensureCachedImage(cwd: string, options: HostOptions) {
+async function hasCachedImage(cwd: string, options: HostOptions) {
   try {
     await docker(
       cwd,
@@ -94,12 +117,19 @@ async function ensureCachedImage(cwd: string, options: HostOptions) {
       "{{.Id}}",
       image,
     );
+    return true;
   } catch {
     checkAbort(options);
     if (options.offline)
       throw new PreparationError("Offline image unavailable");
-    await pullImage(cwd, options);
+    return false;
   }
+}
+
+function recheckForkTip(install: Installation, options: HostOptions) {
+  return checked("Fork base verification failed", () =>
+    verifyForkTip(install, options),
+  );
 }
 
 async function dependencies(
@@ -216,6 +246,9 @@ async function buildCache(
   dockerUser();
   await checked("Git checkout failed", async () => {
     await fetchTarget(stage, options);
+    await checked("Fork base verification failed", () =>
+      prepareFork(stage, options),
+    );
     await withWorktree(
       stage,
       (dir) =>
@@ -227,6 +260,7 @@ async function buildCache(
   });
   await dependencies(stage, options);
   await verify(stage, options, sources);
+  await recheckForkTip(stage, options);
   await writeFile(join(stage.root, "version.json"), version, {
     flag: "wx",
     mode: 0o600,
@@ -260,7 +294,14 @@ export async function prepareWithSources(
     if (!created) {
       await checkVersion(stable.root);
       await verify(stable, options, sources);
-      await ensureCachedImage(stable.root, options);
+      if (!options.offline)
+        await checked("Fork base verification failed", () =>
+          prepareFork(stable, options),
+        );
+      if (!(await hasCachedImage(stable.root, options))) {
+        await pullImage(stable.root, options);
+        await recheckForkTip(stable, options);
+      }
     }
     return stable;
   } catch (error) {

@@ -1,8 +1,9 @@
+import { ForkBaseError } from "../../../packages/adapters/src/fork/access";
 import type { Ranking } from "../../../packages/adapters/src/ranking";
 import type { Signals } from "../../../packages/adapters/src/signals";
 import { scheduledWork } from "../../../packages/storage/src/shifts/schedule";
 import { loadRanking, priorSurvivors, validateRanking } from "./schedule";
-import { fingerprint } from "../../../packages/contracts/src";
+import { fingerprint, forkBase } from "../../../packages/contracts/src";
 import type { Vault } from "../../../packages/storage/src/vault";
 import { Queue } from "../../../packages/storage/src/shifts/queue";
 import type { Snapshot } from "../../../packages/storage/src/shifts/registry";
@@ -350,6 +351,7 @@ export class Engine {
     this.abort = new AbortController();
     this.drain = this.abort;
     try {
+      if (s.plan.target.baseSha !== forkBase) throw Error("Outdated fork base");
       if (s.plan.output === "draft") {
         if (!this.runtime.checkDraft) throw Error("Fork unavailable");
         await this.runtime.checkDraft(this.abort.signal);
@@ -416,6 +418,10 @@ export class Engine {
       return;
     }
     if (current.desired === "pause") return;
+    if (failure === "preflight") {
+      this.queue.move(id, "preflight", now);
+      return;
+    }
     if (failure === "rejected") {
       this.queue.settle(lease, now, { reason: "model" });
       return;
@@ -430,7 +436,7 @@ export class Engine {
         : "worker";
     this.queue.settle(lease, now, { reason });
   }
-  private mayPublish(id: string) {
+  private mayDispatch(id: string) {
     return (
       this.ready &&
       !this.lost &&
@@ -440,11 +446,15 @@ export class Engine {
   private async publish(work: Work, study: Study) {
     const { lease } = work;
     const id = lease.shiftId;
-    if (!this.mayPublish(id)) return false;
+    if (!this.mayDispatch(id)) return false;
     try {
       await this.execute!.publish!(work, study, this.drain!.signal);
     } catch (error) {
-      if (!this.mayPublish(id)) return false;
+      if (!this.mayDispatch(id)) return false;
+      if (error instanceof ForkBaseError || work.failure === "preflight") {
+        work.stopForFork(this.clock.now());
+        return false;
+      }
       if (!work.failure) {
         this.queue.move(id, "storage", this.clock.now());
         return false;
@@ -460,7 +470,7 @@ export class Engine {
         }),
       );
     }
-    return this.mayPublish(id);
+    return this.mayDispatch(id);
   }
   private async complete(work: Work, study: Study | null) {
     const s = this.expire(this.queue.get(work.lease.shiftId));
@@ -497,6 +507,7 @@ export class Engine {
     this.drain = new AbortController();
     const work = new Work(this.queue, this.vault, s, {
       now: this.clock.now,
+      mayDispatch: () => this.mayDispatch(s.shiftId),
       signal: this.abort.signal,
       signals: this.signals?.get(scheduledWork(s, s.slot).module),
       onLeaseLost: () => {

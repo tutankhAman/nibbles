@@ -1,4 +1,4 @@
-import { digest } from "../../../contracts/src";
+import { digest, forkBase } from "../../../contracts/src";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -17,7 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { minimalEnv, type Command, type Execute } from "./execute";
-import { targetSha } from "./git";
+import { origin, targetSha } from "./git";
 import { pins } from "./sources";
 import { prepareWithSources } from "./cache";
 import { dockerUser, image, prepare } from "./index";
@@ -65,11 +65,14 @@ const exec: Execute = async (c) => {
       mkdirSync(join(dir, "pkgs/core/node_modules"), { recursive: true });
     }
   }
-  return {
-    code: 0,
-    stdout: argv.includes("--is-bare-repository") ? "true" : targetSha,
-    stderr: "",
-  };
+  let stdout: string = targetSha;
+  if (argv.includes("--is-bare-repository")) stdout = "true";
+  if (argv.includes(`${forkBase}^{commit}`)) stdout = forkBase;
+  if (argv.includes("ls-remote")) stdout = forkBase + "\trefs/heads/main\n";
+  if (argv.includes("diff-tree"))
+    stdout =
+      ":100644 100644 1ef705723ca7dc455b1be128cade941e70428c63 0dd562dae2e8e8a835a6c4eadb0d907e260b353e M\0.github/workflows/browser_tests.yaml\0";
+  return { code: 0, stdout, stderr: "" };
 };
 const setup = (options: import("./git").HostOptions = {}) =>
   prepareWithSources(root, base, { exec, ...options }, sources);
@@ -91,6 +94,18 @@ test("uses the non-root Linux owner of private bind mounts", () => {
 
 test("publishes a private pinned installation after two isolated installs", async () => {
   const install = await setup();
+  expect(calls.filter((c) => c.argv.includes("diff-tree"))).toHaveLength(1);
+  const pinned = calls.find((c) => c.argv.includes("--depth=2"))!;
+  expect(pinned.argv.slice(pinned.argv.indexOf("fetch"))).toEqual([
+    "fetch",
+    "--no-tags",
+    "--no-recurse-submodules",
+    "--depth=2",
+    "--no-write-fetch-head",
+    origin,
+    `${forkBase}:refs/heads/main`,
+  ]);
+  expect(pinned.cwd).toContain("/fork/.staging-");
   expect(dirname(install.root)).toBe(realpathSync(root));
   for (const path of [root, install.root])
     expect(statSync(path).mode & 0o777).toBe(0o700);
@@ -147,7 +162,39 @@ test("publishes a private pinned installation after two isolated installs", asyn
 const inspect = ["docker", "image", "inspect", "--format", "{{.Id}}", image];
 const imageCommands = () => calls.filter((c) => c.argv[0] === "docker");
 
-test("offline and online reuse verify locally without the toolchain", async () => {
+function expectReuse(commands: Command[], offline: boolean) {
+  const targetChecks = [
+    ["rev-parse", "--is-bare-repository"],
+    ["rev-parse", "--verify", `${targetSha}^{commit}`],
+  ];
+  expect(
+    commands.map(({ argv }) => argv.slice(argv.indexOf("--git-dir") + 2)),
+  ).toEqual(
+    offline
+      ? targetChecks
+      : [
+          ...targetChecks,
+          ...targetChecks,
+          ["rev-parse", "--verify", `${forkBase}^{commit}`],
+          ["rev-parse", "--verify", `${forkBase}^1`],
+          [
+            "diff-tree",
+            "--raw",
+            "--no-abbrev",
+            "--no-renames",
+            "--no-commit-id",
+            "-r",
+            "-z",
+            targetSha,
+            forkBase,
+            "--",
+          ],
+          ["ls-remote", "--exit-code", "--refs", origin, "refs/heads/main"],
+        ],
+  );
+}
+
+test("offline and online reuse verify without the toolchain", async () => {
   const ready = await setup();
   const { signal } = new AbortController();
   for (const offline of [true, false]) {
@@ -161,7 +208,7 @@ test("offline and online reuse verify locally without the toolchain", async () =
       ),
     ).toEqual(ready);
     expect(calls.length).toBeGreaterThan(1);
-    for (const c of calls.slice(0, -1)) expect(c.argv).toContain("rev-parse");
+    expectReuse(calls.slice(0, -1), offline);
     expect(imageCommands()).toEqual([
       {
         argv: inspect,
@@ -215,7 +262,27 @@ test("online preparation restores the pinned image without reinstalling", async 
     env: minimalEnv(),
     timeoutMs: 600_000,
   });
-  for (const c of calls.slice(0, -2)) expect(c.argv).toContain("rev-parse");
+  expectReuse(calls.slice(0, -3), false);
+  expect(calls.at(-1)?.argv).toContain("ls-remote");
+});
+
+test("a fork move during image recovery blocks live work and preserves offline replay", async () => {
+  const ready = await setup();
+  calls = [];
+  let pulled = false;
+  await expect(
+    setup({
+      exec: async (command) => {
+        const result = await missingImage(command);
+        if (command.argv[1] === "pull") pulled = true;
+        if (pulled && command.argv.includes("ls-remote"))
+          return { ...result, stdout: targetSha + "\trefs/heads/main\n" };
+        return result;
+      },
+    }),
+  ).rejects.toThrow(/^Fork base verification failed$/);
+  expect(pulled).toBeTrue();
+  expect(await setup({ offline: true })).toEqual(ready);
 });
 
 test("failed image recovery leaves a reusable cache and hides diagnostics", async () => {
@@ -596,4 +663,94 @@ test("a failed owned dependency job only looks for its own immutable label", asy
     "-ec",
   ]);
   expect(imageCommands().some((c) => c.argv.includes("rm"))).toBe(false);
+});
+
+test("interrupting a shallow fetch during a source-only cache upgrade leaves replay and retry intact", async () => {
+  const source = await setup();
+  const fork = join(source.root, "fork");
+  renameSync(fork, join(base, "prior"));
+  calls = [];
+  const controller = new AbortController();
+  let interrupted = "";
+  const locked: Execute = async (command) => {
+    const { argv } = command;
+    if (argv.includes("fetch") && argv.includes("--depth=2")) {
+      interrupted = argv[argv.indexOf("--git-dir") + 1];
+      writeFileSync(join(interrupted, "shallow.lock"), "incomplete");
+      controller.abort("private");
+      throw Error("fetch killed");
+    }
+    return exec(command);
+  };
+  await expect(
+    setup({ signal: controller.signal, exec: locked }),
+  ).rejects.toThrow(/^Preparation aborted$/);
+  expect(interrupted).not.toBe("");
+  expect(interrupted).not.toBe(source.gitDir);
+  expect(existsSync(join(source.gitDir, "shallow.lock"))).toBeFalse();
+  expect(existsSync(join(fork, "installed"))).toBeFalse();
+  expect(await setup({ offline: true })).toEqual(source);
+  expect(await setup()).toEqual(source);
+  expect(
+    existsSync(join(fork, "installed", "target.git", "shallow.lock")),
+  ).toBeFalse();
+  expect(
+    readdirSync(fork).some((entry) => entry.startsWith(".quarantine-")),
+  ).toBeTrue();
+  expect(imageCommands().some((c) => c.argv.includes("run"))).toBeFalse();
+});
+
+test("warm preparation reads the verified repositories without another shallow fetch", async () => {
+  const source = await setup();
+  calls = [];
+  expect(await setup()).toEqual(source);
+  expect(calls.some((c) => c.argv.includes("fetch"))).toBeFalse();
+  expect(calls.filter((c) => c.argv.includes("ls-remote"))).toHaveLength(1);
+  const diff = calls.find((c) => c.argv.includes("diff-tree"))!;
+  expect(diff.argv).toContain(
+    join(source.root, "fork", "installed", "target.git"),
+  );
+});
+
+test("an old source-only cache remains replayable but a moved fork blocks live preparation", async () => {
+  const original = await setup();
+  renameSync(join(original.root, "fork"), join(base, "prior"));
+  calls = [];
+  const drift: Execute = async (command) => {
+    const result = await exec(command);
+    if (command.argv.includes("ls-remote"))
+      return { ...result, stdout: targetSha + "\trefs/heads/main\n" };
+    return result;
+  };
+  await expect(setup({ exec: drift })).rejects.toThrow(
+    "Fork base verification failed",
+  );
+  expect(
+    calls.some(
+      (c) => c.argv.includes("refs/heads/main") && c.argv.includes("ls-remote"),
+    ),
+  ).toBeTrue();
+  calls = [];
+  expect(await setup({ exec: drift, offline: true })).toEqual(original);
+  expect(calls.some((c) => c.argv.includes("fetch"))).toBeFalse();
+});
+
+test("fork drift on a cold cache stops before Docker and is checked again after installation", async () => {
+  const drift = (at: number) => {
+    let count = 0;
+    return setup({
+      exec: async (command) => {
+        const result = await exec(command);
+        if (command.argv.includes("ls-remote") && ++count === at)
+          return { ...result, stdout: targetSha + "\trefs/heads/main\n" };
+        return result;
+      },
+    });
+  };
+  await expect(drift(1)).rejects.toThrow("Fork base verification failed");
+  expect(imageCommands()).toHaveLength(0);
+  expect(existsSync(join(root, "installed"))).toBeFalse();
+  await expect(drift(2)).rejects.toThrow("Fork base verification failed");
+  expect(imageCommands()).toHaveLength(3);
+  expect(existsSync(join(root, "installed"))).toBeFalse();
 });

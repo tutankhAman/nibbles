@@ -130,7 +130,7 @@ function hasDatabase(root: string) {
 export function openDatabase(
   root: string,
   migrations: readonly string[],
-  backup: (db: Database) => void,
+  backup: (db: Database, version: number) => void,
 ) {
   return guard("Invalid vault database", () => {
     const path = join(root, databaseName);
@@ -144,7 +144,7 @@ export function openDatabase(
       check(db.query("PRAGMA journal_mode=WAL").values()[0][0] === "wal");
       db.exec("PRAGMA synchronous=FULL");
       if (current < migrations.length) {
-        backup(db);
+        backup(db, current);
         migrate(db, migrations, current);
       }
       return db;

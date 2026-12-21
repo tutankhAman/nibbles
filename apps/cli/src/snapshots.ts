@@ -14,6 +14,7 @@ import {
 import { activeFilter } from "../../../packages/storage/src/shifts/schema";
 import { openVault, restoreBackup } from "../../../packages/storage/src/vault";
 import { migrations } from "../../runner/src/scope";
+import { openRunnerVault, vaultDiagnostic } from "../../runner/src/vault";
 
 type Io = {
   dataRoot: string;
@@ -56,7 +57,7 @@ export function openExisting(path: string) {
   const state = join(home, "state");
   privateDirectory(state);
   if (!privateFile(join(state, databaseName)).size) throw Error();
-  return openVault(state, migrations);
+  return openRunnerVault(state);
 }
 
 function backup(path: string) {
@@ -143,9 +144,11 @@ function diagnostic(error: unknown, restoring: boolean) {
   if (error instanceof SnapshotError) return error.message;
   if (restoring)
     return "Restore failed. Verify the snapshot, current schema and destination parent.";
-  if (error instanceof Error && error.message === "Vault already in use")
-    return "Stop the runner before creating a manual backup.";
-  return "Backup failed. Check that NIBBLES_HOME contains a private, valid vault.";
+  return vaultDiagnostic(
+    error,
+    "Stop the runner before creating a manual backup.",
+    "Backup failed. Check that NIBBLES_HOME contains a private, valid vault.",
+  );
 }
 
 function run(args: string[], home: string) {

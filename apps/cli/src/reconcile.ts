@@ -6,6 +6,7 @@ import {
 import { shiftSchema } from "../../../packages/contracts/src";
 import { Queue } from "../../../packages/storage/src/shifts/queue";
 import { reconcileFork } from "../../runner/src/publish/reconcile";
+import { vaultDiagnostic } from "../../runner/src/vault";
 import { openExisting } from "./snapshots";
 
 type Io = {
@@ -54,10 +55,11 @@ export async function reconcile(args: string[], io: Io, open: Open = forkApi) {
       vault.close();
     }
   } catch (error) {
-    const message =
-      error instanceof Error && error.message === "Vault already in use"
-        ? "Stop the runner before reconciling GitHub writes."
-        : "Cannot reconcile. Check the vault and select a finished draft shift.";
+    const message = vaultDiagnostic(
+      error,
+      "Stop the runner before reconciling GitHub writes.",
+      "Cannot reconcile. Check the vault and select a finished draft shift.",
+    );
     if (json) io.out(JSON.stringify({ error: message }));
     else io.progress("Nibbles · " + message);
     return 1;

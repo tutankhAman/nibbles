@@ -5,7 +5,7 @@ import {
   type Identity,
 } from "../../../../packages/adapters/src/fork/identity";
 import type { Observation } from "../../../../packages/adapters/src/fork/observe";
-import { fingerprint } from "../../../../packages/contracts/src";
+import { fingerprint, target } from "../../../../packages/contracts/src";
 import { isFinal } from "../../../../packages/storage/src/shifts/lifecycle";
 import type { Queue } from "../../../../packages/storage/src/shifts/queue";
 import type { Vault } from "../../../../packages/storage/src/vault";
@@ -118,7 +118,7 @@ const witness = z.union([
 ]);
 
 async function observe({ entry, intent }: Operation, inspect: Inspect) {
-  const identity = publication(entry.mutationIds);
+  const identity = publication(entry.mutationIds, entry.base ?? target.baseSha);
   try {
     const read = witness.safeParse(await inspect(identity));
     if (read.success) return confirmed(entry, intent.charge, read.data);

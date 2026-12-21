@@ -15,6 +15,7 @@ export class TrialLog implements Tasks {
   private readonly claims = new Map<string, { digest: string; ref?: string }>();
   private readonly data = new Map<string, string>();
   private readonly remaining = { meta: 2, tirion: 1 };
+  private checking = false;
   constructor(
     readonly shiftId: string,
     private readonly notify?: (event: TrialEvent) => void,
@@ -46,7 +47,11 @@ export class TrialLog implements Tasks {
     this.events.push(detail);
     this.notify?.(detail);
   }
-  async perform<T>(step: Step, run: () => Promise<T>): Promise<T> {
+  async perform<T>(
+    step: Step,
+    run: () => Promise<T>,
+    verifyBase?: () => Promise<void>,
+  ): Promise<T> {
     const digest = fingerprint(step);
     const prior = this.claims.get(step.key);
     if (prior) {
@@ -54,8 +59,29 @@ export class TrialLog implements Tasks {
         throw Error("Unresolved trial operation");
       return this.read(prior.ref);
     }
+    if (this.checking) throw Error("Unresolved trial operation");
     if (step.charge && this.remaining[step.charge] <= 0)
       throw Error("Trial request limit reached");
+    if (step.charge && verifyBase) {
+      this.checking = true;
+      try {
+        await verifyBase();
+      } catch {
+        const summary = "Fork base verification failed";
+        this.record(
+          {
+            key: "preflight." + step.key,
+            role: "verifier",
+            summary,
+            input: step.input,
+          },
+          "failed",
+        );
+        throw Error(summary);
+      } finally {
+        this.checking = false;
+      }
+    }
     this.record(step, "started");
     this.claims.set(step.key, { digest });
     if (step.charge) this.remaining[step.charge]--;
