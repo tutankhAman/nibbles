@@ -22,3 +22,24 @@ test("only complete provider usage can account for rejected output", () => {
     ).toThrow(/^Missing provider receipt$/);
   }
 });
+
+test("a contradictory or overflowing breakdown can never release a reservation", () => {
+  for (const usage of [
+    { inputTokens: 100, outputTokens: 20, totalTokens: 0 },
+    { inputTokens: 100, outputTokens: 20, totalTokens: 119 },
+    { inputTokens: 100, reasoningTokens: 16, totalTokens: 110 },
+    { outputTokens: 20, totalTokens: 19 },
+    { inputTokens: Number.MAX_SAFE_INTEGER, outputTokens: 1 },
+  ])
+    expect(() => new AccountedRejection("meta", usage)).toThrow(
+      "Missing provider receipt",
+    );
+  expect(
+    new AccountedRejection("meta", {
+      inputTokens: 100,
+      outputTokens: 2,
+      reasoningTokens: 18,
+      totalTokens: 120,
+    }).usage.totalTokens,
+  ).toBe(120);
+});

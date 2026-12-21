@@ -1,3 +1,4 @@
+import { consistentTokens } from "../../../contracts/src/tokens";
 import type { Database } from "bun:sqlite";
 
 export type Charge = "meta" | "tirion" | "pr" | "push";
@@ -88,6 +89,7 @@ function actualTokens(maxTokens: number, usage: Usage) {
   count(sum);
   if (usage.totalTokens !== undefined) {
     count(usage.totalTokens);
+    if (!consistentTokens(usage)) throw Error("Conflicting provider totals");
     return usage.totalTokens;
   }
   if (usage.inputTokens !== undefined && usage.outputTokens !== undefined)

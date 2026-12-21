@@ -351,3 +351,21 @@ test("reconciling partial usage keeps the reservation or the higher reported amo
     expect(ledger.begin(meta).kind).toBe("cached");
   }
 });
+
+test("contradictory receipts keep prior claims and reconciliation holds intact", () => {
+  using db = new Database(":memory:");
+  const ledger = setup(db);
+  const first = claim(ledger, meta);
+  const bad = { inputTokens: 100, outputTokens: 20, totalTokens: 119 };
+  expect(() => ledger.finish(first, now, "result", bad)).toThrow();
+  ledger.fail(first, now + 1);
+  expect(() =>
+    ledger.reconcile(shiftId, meta.jobId, meta.digest, "result", bad),
+  ).toThrow();
+  expect(ledger.totals(shiftId)).toMatchObject({
+    requests: 0,
+    reservedRequests: 1,
+    reservedTokens: 700,
+    unknown: 1,
+  });
+});

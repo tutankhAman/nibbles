@@ -1,10 +1,13 @@
 import type { z } from "zod";
 import { usageSchema } from "./timeline";
-const receipt = usageSchema.refine(
-  (u) =>
-    u.totalTokens !== undefined ||
-    (u.inputTokens !== undefined && u.outputTokens !== undefined),
-);
+import { consistentTokens } from "./tokens";
+const receipt = usageSchema
+  .refine(consistentTokens)
+  .refine(
+    (u) =>
+      u.totalTokens !== undefined ||
+      (u.inputTokens !== undefined && u.outputTokens !== undefined),
+  );
 type Usage = z.infer<typeof usageSchema>;
 
 // The provider accounted for a completed request. Its output must never enter the workflow.
