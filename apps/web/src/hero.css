@@ -1,0 +1,250 @@
+.hero {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1164px;
+  margin-inline: auto;
+  padding: 26px;
+  border-radius: 26px;
+  color: var(--ink);
+  background:
+    radial-gradient(
+      ellipse 45% 100% at 91% 0%,
+      #ffc5a5 0%,
+      #ffddc7 42%,
+      transparent 85%
+    ),
+    radial-gradient(ellipse 48% 110% at 76% 105%, #dcd2fa 0%, transparent 82%),
+    radial-gradient(ellipse 44% 100% at 48% 15%, #d4eaff 0%, transparent 86%),
+    radial-gradient(ellipse 55% 125% at 3% 38%, #e6f9e8 0%, transparent 88%),
+    #d9f2ed;
+}
+
+.hero button {
+  box-sizing: border-box;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.hero-intro,
+.hero-meta,
+.hero-sample,
+.hero .primary-action,
+.hero-metric-label,
+.hero-arrow {
+  display: flex;
+  align-items: center;
+}
+
+.hero-intro {
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.hero-copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hero-meta {
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.hero svg {
+  flex: none;
+}
+
+.hero h1 {
+  margin: 12px 0 8px;
+  font-size: 40px;
+  font-weight: 580;
+  line-height: 1.12;
+  letter-spacing: -0.055em;
+  text-wrap: balance;
+}
+
+.hero-detail,
+.hero-sample {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.hero-detail {
+  color: var(--muted);
+}
+
+.hero-sample {
+  gap: 4px;
+  min-height: 44px;
+  margin-block: -10px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.hero-sample:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.hero .primary-action {
+  margin-top: 5px;
+  flex: none;
+  justify-content: center;
+  gap: 10px;
+  height: 48px;
+  padding-inline: 20px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--action);
+  color: white;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hero .primary-action:hover {
+  background: #26383e;
+}
+
+.hero-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 36px;
+}
+
+.hero-metric {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  align-content: space-between;
+  height: 94px;
+  padding: 13px 15px;
+  border: 1px solid rgb(255 255 255 / 70%);
+  border-radius: 19px;
+  background: var(--tile);
+  color: var(--ink);
+  text-align: left;
+}
+
+.hero-tested {
+  --tile: rgb(255 255 255 / 72%);
+}
+.hero-gaps {
+  --tile: rgb(232 255 243 / 78%);
+}
+.hero-verified {
+  --tile: rgb(243 240 255 / 79%);
+}
+.hero-review {
+  --tile: rgb(255 250 220 / 80%);
+}
+
+.hero-metric:not(:disabled):hover {
+  background: rgb(255 255 255 / 80%);
+}
+
+.hero-metric:disabled {
+  cursor: default;
+  color: var(--muted);
+}
+
+.hero-metric-label {
+  grid-column: 1 / -1;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.hero-value {
+  font-size: 31px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.055em;
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-arrow {
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: white;
+}
+
+.hero-metric:disabled .hero-arrow {
+  opacity: 0.5;
+}
+
+@media (max-width: 875px) {
+  .hero-intro {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 18px;
+  }
+
+  .hero-metrics {
+    gap: 8px;
+  }
+  .hero-metric {
+    padding-inline: 10px;
+  }
+  .hero-metric-label {
+    gap: 5px;
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 680px) {
+  .hero {
+    padding: 20px 16px;
+  }
+  .hero h1 {
+    font-size: clamp(29px, 6vw, 36px);
+  }
+  .hero-meta {
+    font-size: 12px;
+  }
+  .hero-detail,
+  .hero-sample {
+    font-size: 14px;
+  }
+  .hero .primary-action {
+    max-width: 100%;
+    padding-inline: 16px;
+  }
+
+  .hero-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 24px;
+  }
+
+  .hero-metric {
+    height: 86px;
+    padding: 11px;
+    border-radius: 16px;
+  }
+  .hero-metric-label svg {
+    width: 15px;
+    height: 15px;
+  }
+  .hero-value {
+    font-size: 28px;
+  }
+  .hero-arrow {
+    width: 27px;
+    height: 27px;
+  }
+}
