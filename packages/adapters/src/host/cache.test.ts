@@ -95,6 +95,17 @@ test("uses the non-root Linux owner of private bind mounts", () => {
 test("publishes a private pinned installation after two isolated installs", async () => {
   const install = await setup();
   expect(calls.filter((c) => c.argv.includes("diff-tree"))).toHaveLength(1);
+  const pinned = calls.find((c) => c.argv.includes("--depth=2"))!;
+  expect(pinned.argv.slice(pinned.argv.indexOf("fetch"))).toEqual([
+    "fetch",
+    "--no-tags",
+    "--no-recurse-submodules",
+    "--depth=2",
+    "--no-write-fetch-head",
+    origin,
+    `${forkBase}:refs/heads/main`,
+  ]);
+  expect(pinned.cwd).toContain("/fork/.staging-");
   expect(dirname(install.root)).toBe(realpathSync(root));
   for (const path of [root, install.root])
     expect(statSync(path).mode & 0o777).toBe(0o700);
@@ -163,15 +174,7 @@ function expectReuse(commands: Command[], offline: boolean) {
       ? targetChecks
       : [
           ...targetChecks,
-          [
-            "fetch",
-            "--no-tags",
-            "--no-recurse-submodules",
-            "--depth=2",
-            "--no-write-fetch-head",
-            origin,
-            `${forkBase}:refs/nibbles/bases/${forkBase}`,
-          ],
+          ...targetChecks,
           ["rev-parse", "--verify", `${forkBase}^{commit}`],
           ["rev-parse", "--verify", `${forkBase}^1`],
           [
@@ -642,25 +645,56 @@ test("a failed owned dependency job only looks for its own immutable label", asy
   expect(imageCommands().some((c) => c.argv.includes("rm"))).toBe(false);
 });
 
-test("cancelling fork verification stops after fetch and hides the reason", async () => {
-  await setup();
+test("interrupting a shallow fetch during a source-only cache upgrade leaves replay and retry intact", async () => {
+  const source = await setup();
+  const fork = join(source.root, "fork");
+  renameSync(fork, join(base, "prior"));
   calls = [];
   const controller = new AbortController();
+  let interrupted = "";
+  const locked: Execute = async (command) => {
+    const { argv } = command;
+    if (argv.includes("fetch") && argv.includes("--depth=2")) {
+      interrupted = argv[argv.indexOf("--git-dir") + 1];
+      writeFileSync(join(interrupted, "shallow.lock"), "incomplete");
+      controller.abort("private");
+      throw Error("fetch killed");
+    }
+    return exec(command);
+  };
   await expect(
-    setup({
-      signal: controller.signal,
-      exec: async (c) => {
-        const result = await exec(c);
-        if (c.argv.includes("fetch")) controller.abort("private");
-        return result;
-      },
-    }),
+    setup({ signal: controller.signal, exec: locked }),
   ).rejects.toThrow(/^Preparation aborted$/);
-  expect(calls.at(-1)?.argv).toContain("fetch");
+  expect(interrupted).not.toBe("");
+  expect(interrupted).not.toBe(source.gitDir);
+  expect(existsSync(join(source.gitDir, "shallow.lock"))).toBeFalse();
+  expect(existsSync(join(fork, "installed"))).toBeFalse();
+  expect(await setup({ offline: true })).toEqual(source);
+  expect(await setup()).toEqual(source);
+  expect(
+    existsSync(join(fork, "installed", "target.git", "shallow.lock")),
+  ).toBeFalse();
+  expect(
+    readdirSync(fork).some((entry) => entry.startsWith(".quarantine-")),
+  ).toBeTrue();
+  expect(imageCommands().some((c) => c.argv.includes("run"))).toBeFalse();
+});
+
+test("warm preparation reads the verified repositories without another shallow fetch", async () => {
+  const source = await setup();
+  calls = [];
+  expect(await setup()).toEqual(source);
+  expect(calls.some((c) => c.argv.includes("fetch"))).toBeFalse();
+  expect(calls.filter((c) => c.argv.includes("ls-remote"))).toHaveLength(1);
+  const diff = calls.find((c) => c.argv.includes("diff-tree"))!;
+  expect(diff.argv).toContain(
+    join(source.root, "fork", "installed", "target.git"),
+  );
 });
 
 test("an old source-only cache remains replayable but a moved fork blocks live preparation", async () => {
   const original = await setup();
+  renameSync(join(original.root, "fork"), join(base, "prior"));
   calls = [];
   const drift: Execute = async (command) => {
     const result = await exec(command);

@@ -504,7 +504,7 @@ test("overlapping preparations cannot borrow another fetch's verified revision",
     git.verifyForkBase(install, {
       exec: async (command) => {
         const result = await exec(command);
-        if (command.argv.includes("fetch") && tip === git.targetSha) {
+        if (command.argv.includes("ls-remote") && tip === git.targetSha) {
           waiting.resolve();
           await resume.promise;
         }

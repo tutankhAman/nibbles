@@ -167,17 +167,6 @@ export async function verifyForkBase(
   try {
     await verifyTarget(install, options);
     const git = (...args: string[]) => run(install, options, ...args);
-    if (!options.offline) {
-      await git(
-        "fetch",
-        "--no-tags",
-        "--no-recurse-submodules",
-        "--depth=2",
-        "--no-write-fetch-head",
-        origin,
-        `${forkBase}:refs/nibbles/bases/${forkBase}`,
-      );
-    }
     if (
       (await git("rev-parse", "--verify", `${forkBase}^{commit}`)) !==
         forkBase ||
@@ -203,7 +192,7 @@ export async function verifyForkBase(
   }
 }
 
-export async function fetchTarget(
+async function initialize(
   install: Installation,
   options: HostOptions,
 ): Promise<void> {
@@ -212,6 +201,32 @@ export async function fetchTarget(
   if ((await readdir(install.root).catch(invalid)).length) invalid();
   await run(install, options, "init", "--bare", "--template=");
   await checkRepo(install);
+}
+
+export async function fetchForkBase(
+  install: Installation,
+  options: HostOptions,
+) {
+  await initialize(install, options);
+  await run(
+    install,
+    options,
+    "fetch",
+    "--no-tags",
+    "--no-recurse-submodules",
+    "--depth=2",
+    "--no-write-fetch-head",
+    origin,
+    `${forkBase}:refs/heads/main`,
+  );
+  await verifyForkBase(install, options);
+}
+
+export async function fetchTarget(
+  install: Installation,
+  options: HostOptions,
+): Promise<void> {
+  await initialize(install, options);
   await run(
     install,
     options,

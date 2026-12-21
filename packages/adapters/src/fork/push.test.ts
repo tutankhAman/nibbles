@@ -32,9 +32,10 @@ test("push one immutable SHA to an absent fork branch with the GitHub CLI creden
   const { argv, env, cwd, signal: active } = exec.mock.calls[0][0];
   const ref = "refs/heads/" + identity.branch;
   expect(active).toBe(signal.signal);
-  expect(cwd).toBe(install.root);
+  expect(cwd).toBe(install.root + "/fork/installed");
   expect(argv[0]).toBe("git");
-  expect(argv).toContain(install.gitDir);
+  expect(argv).toContain(cwd + "/target.git");
+  expect(argv).not.toContain(install.gitDir);
   expect(argv).toContain("core.hooksPath=/dev/null");
   expect(argv).toContain("credential.helper=");
   expect(argv).toContain(

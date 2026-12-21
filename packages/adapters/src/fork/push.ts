@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { forkBase } from "../../../contracts/src";
 import { execute, type Execute, type Installation } from "../host";
+import { forkRepository } from "../host/cache";
 import { origin } from "../host/git";
 import { identitySchema, headSchema, type Identity } from "./identity";
 import { forkEnv } from "./transport";
@@ -22,12 +23,13 @@ export async function pushTestCommit(
   const parsed = operation.safeParse(input);
   if (!parsed.success) throw Error("Invalid publication");
   const { identity, head, parent } = parsed.data;
+  const repo = forkRepository(install);
   const ref = "refs/heads/" + identity.branch;
   const expected = parent === identity.base ? "" : parent;
   const argv = [
     "git",
     "--git-dir",
-    install.gitDir,
+    repo.gitDir,
     "-c",
     "core.hooksPath=/dev/null",
     "-c",
@@ -58,7 +60,7 @@ export async function pushTestCommit(
     const result = await exec({
       argv,
       env,
-      cwd: install.root,
+      cwd: repo.root,
       signal,
       timeoutMs: 45000,
       maxBytes: 256 * 1024,
