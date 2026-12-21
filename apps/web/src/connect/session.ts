@@ -115,7 +115,7 @@ export function setupSession(
     try {
       const { account, checkout, draft } = await api.load(controller.signal);
       if (controller.signal.aborted || version !== revision) return;
-      if (mode === "settings" && !draft && !account) {
+      if (mode !== "launch" && !draft && !account) {
         update({
           draft: initialDraft,
           checkout,

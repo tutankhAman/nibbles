@@ -141,7 +141,25 @@ test("unmounted loads abort and account refresh keeps a new login unconfirmed", 
   session.dispose();
 });
 
-test("no saved login still allows an explicit account read after a failed initial load", async () => {
+test("fresh setup reads the signed-in account but waits for a choice before saving or checking", async () => {
+  const saves: SetupDraft[] = [];
+  const { session, view, calls } = fixture({
+    load: async () => ({ account: null, checkout: true, draft: null }),
+    save: async (d) => {
+      saves.push(d);
+      return { draft: d };
+    },
+  });
+  await session.load();
+  expect(view().account).toEqual(account);
+  expect(activeStep(view())).toBe("github");
+  expect(view().draft.login).toBeNull();
+  expect(saves).toEqual([]);
+  expect(calls).toEqual([]);
+  session.dispose();
+});
+
+test("a failed account lookup in fresh setup stays retryable after a failed initial load", async () => {
   let load = 0,
     refresh = 0;
   const { session, view, calls } = fixture({
@@ -160,7 +178,6 @@ test("no saved login still allows an explicit account read after a failed initia
   expect(view().connected).toBeTrue();
   expect(view().draft).toEqual(initialDraft);
   expect(calls).toHaveLength(0);
-  await session.refresh();
   expect(view().refreshing).toBe("failed");
   expect(JSON.stringify(view())).not.toContain("never echo");
   await session.refresh();
