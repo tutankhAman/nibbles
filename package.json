@@ -1,0 +1,17 @@
+{
+  "name": "@nibbles/workspace",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.5.0",
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "format:check": "bun fmt --check apps packages",
+    "lint": "bun lint '{apps,packages}/**/*.{ts,tsx,js,jsx}'"
+  },
+  "devDependencies": {
+    "@types/bun": "1.5.0",
+    "typescript": "7.1.2"
+  }
+}
