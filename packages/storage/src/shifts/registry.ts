@@ -209,9 +209,10 @@ export class Registry {
       return value;
     });
   }
-  start(key: string, input: unknown, now: number) {
+  start(key: string, input: unknown, now: number, publisher = false) {
     const plan = planSchema.parse(input);
-    if (plan.output !== "local") throw Error("Remote publication disabled");
+    if (plan.output !== "local" && !publisher)
+      throw Error("Remote publication disabled");
     const digest = fingerprint(plan);
     return this.once(key, { start: digest }, () => {
       const current = this.active();
