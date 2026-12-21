@@ -1,0 +1,242 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import {
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { trialPlan } from "../../../packages/contracts/src";
+import { ledgerSql } from "../../../packages/storage/src/ledger";
+import {
+  Registry,
+  shiftSql,
+} from "../../../packages/storage/src/shifts/registry";
+import { serveRunner, type RequestData } from "../../runner/src/rpc";
+import { remote, remoteHelp } from "./remote";
+
+let root: string;
+let db: Database;
+let registry: Registry;
+let server: ReturnType<typeof serveRunner>;
+const seen: RequestData[] = [];
+const at = Date.parse("2026-12-20T10:00:00Z");
+function handle(request: RequestData): unknown {
+  seen.push(request);
+  const current = registry.active();
+  switch (request.op) {
+    case "health":
+      return { live: true, ready: true, pid: process.pid };
+    case "start":
+      return registry.start(request.key, request.plan, at);
+    case "history":
+      return registry.page(request.offset, request.limit);
+    case "status": {
+      if (!current) return null;
+      const { shiftId } = current;
+      return {
+        ...current,
+        totals: registry.ledger.totals(shiftId),
+        latest: registry.events(shiftId, 0, 300).at(-1),
+        activeJob: "0.scan",
+        checkpoint: 3,
+      };
+    }
+    case "events":
+      return registry.events(request.shiftId, request.after, request.limit);
+    default:
+      return {
+        kind: request.revision === 1 ? "accepted" : "conflict",
+        shiftId: request.shiftId,
+        state: "pausing",
+        revision: 2,
+      };
+  }
+}
+beforeEach(() => {
+  root = mkdtempSync(join(realpathSync(tmpdir()), "remote-"));
+  db = new Database(":memory:", { strict: true });
+  db.exec(ledgerSql + shiftSql);
+  registry = new Registry(db);
+  seen.length = 0;
+  server = serveRunner(root, handle);
+});
+afterEach(async () => {
+  await server.close();
+  db.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+async function run(...args: string[]) {
+  const out: string[] = [],
+    err: string[] = [];
+  const code = await remote(args, {
+    dataRoot: root,
+    out: (line) => out.push(line),
+    progress: (line) => err.push(line),
+  });
+  return { code, out, err, text: out.join("\n") };
+}
+
+test("explicit starts select the default or named module and reuse keys", async () => {
+  expect(remoteHelp.join(" ")).toContain("start --live");
+  const start = await run("start", "--live", "--key", "start.1", "--json");
+  expect(start.code).toBe(0);
+  expect(start.out).toHaveLength(1);
+  expect(seen[0]).toEqual({
+    op: "start",
+    plan: trialPlan("isWithinInterval"),
+    key: "start.1",
+  });
+  expect(
+    (await run("start", "--live", "--key", "start.1", "--json")).text,
+  ).toEqual(start.text);
+  const duplicate = await run("start", "--live");
+  expect(duplicate.text).toContain("existing");
+  const conflict = await run("start", "--live", "--module", "isWithinYear");
+  expect(conflict.code).toBe(1);
+  expect(conflict.text).toContain("conflict");
+});
+
+test("invalid options and unsafe plans never contact the runner", async () => {
+  const plan = join(root, "private.json");
+  const link = join(root, "linked.json");
+  const id = crypto.randomUUID();
+  const start = ["start", "--live"];
+  for (const args of [
+    [],
+    ["start"],
+    ["start", "--module", "isAfter"],
+    ["status", "bad"],
+    ["status", id, id],
+    ["health", "--json", "--json"],
+    ["history", "--other"],
+    ["unknown"],
+    ["export"],
+    ["pause"],
+    ["pause", id, "--key", "bad key"],
+    ["resume", id, "--revision", "1.0"],
+    ["events", id, "--after", "-1"],
+    ["events", id, "--limit", "301"],
+    ["events", id, "--limit", "0"],
+    ["events", id, "--after"],
+    ["events", id, "--after", "0", "--after", "1"],
+    [...start, "--key", "bad key"],
+    [...start, "--key"],
+    [...start, "--module", "bad-path"],
+    [...start, "--plan", plan, "--module", "isAfter"],
+    [...start, "--plan", plan],
+    [...start, "--plan", root],
+  ]) {
+    expect((await run(...args)).code).toBe(1);
+  }
+  for (const text of [
+    "private",
+    "{}",
+    '{"__proto__":{}}',
+    " ".repeat(131073),
+  ]) {
+    writeFileSync(plan, text);
+    const reply = await run(...start, "--plan", plan, "--json");
+    expect(reply.code).toBe(1);
+    expect(reply.text).not.toContain("private");
+    expect(reply.err).toEqual([]);
+  }
+  writeFileSync(plan, JSON.stringify(trialPlan("isAfter")));
+  symlinkSync(plan, link);
+  expect((await run(...start, "--plan", link)).code).toBe(1);
+  expect(seen).toEqual([]);
+  expect((await run(...start, "--plan", plan)).code).toBe(0);
+  expect(seen[0]).toMatchObject({ op: "start", plan: trialPlan("isAfter") });
+});
+
+test("health and status show accountable scope, budget and checkpoint data", async () => {
+  expect((await run("health")).text).toContain(String(process.pid));
+  expect((await run("status", "--json")).text).toBe("null");
+  expect((await run("status")).text).toContain("No shifts");
+  expect((await run("history")).text).toContain("No shifts");
+  const { shiftId } = registry.start("k", trialPlan("isAfter"), at);
+  const status = await run("status", shiftId);
+  for (const part of [
+    shiftId,
+    "preparing",
+    "0.scan",
+    "0/3",
+    "0/1",
+    "checkpoint 3",
+  ])
+    expect(status.text).toContain(part);
+  expect((await run("history")).text).toContain(shiftId);
+  expect((await run("events", shiftId)).text).toContain("Shift requested");
+  expect(
+    (await run("events", shiftId, "--limit", "1", "--after", "1", "--json"))
+      .text,
+  ).toBe("[]");
+});
+
+test("a control with no revision first reads the selected shift and rejects stale revisions", async () => {
+  const shiftId = crypto.randomUUID();
+  expect((await run("pause", shiftId)).code).toBe(1);
+  expect(seen).toEqual([{ op: "status", shiftId }]);
+  seen.length = 0;
+  const id = registry.start("start", trialPlan("isAfter"), at).shiftId;
+  expect((await run("pause", id, "--key", "k")).code).toBe(0);
+  expect(seen).toEqual([
+    { op: "status", shiftId: id },
+    { op: "pause", shiftId: id, key: "k", revision: 1 },
+  ]);
+  expect(
+    (await run("end", id, "--revision", "2", "--key", "ending")).code,
+  ).toBe(1);
+  expect(seen.at(-1)).toEqual({
+    op: "end",
+    shiftId: id,
+    key: "ending",
+    revision: 2,
+  });
+  expect((await run("resume", id, "--revision", "1")).code).toBe(0);
+});
+
+test("JSONL export uses a fixed upper sequence and rejects a missing page without polluting the stream", async () => {
+  const { shiftId } = registry.start("start", trialPlan("isAfter"), at);
+  const original = registry.events(shiftId)[0];
+  const events = Array.from({ length: 305 }, (_, i) => ({
+    ...original,
+    seq: i + 1,
+  }));
+  const summary = handle({ op: "status", shiftId }) as object;
+  let broken = false;
+  await server.close();
+  server = serveRunner(root, (request) => {
+    if (request.op === "status") return { ...summary, latest: events[302] };
+    if (request.op !== "events") throw Error();
+    if (broken && request.after > 0) return [];
+    return events.slice(request.after, request.after + request.limit);
+  });
+  const result = await run("export", shiftId);
+  expect(result.code).toBe(0);
+  expect(result.out.map((line) => JSON.parse(line))).toEqual(
+    events.slice(0, 303),
+  );
+  expect(result.text).not.toContain(root);
+  broken = true;
+  const partial = await run("export", shiftId, "--json");
+  expect(partial.code).toBe(1);
+  expect(partial.err).toHaveLength(1);
+  expect(partial.out.map((line) => JSON.parse(line))).toEqual(
+    events.slice(0, 300),
+  );
+});
+
+test("a reachable but unready runner exits nonzero", async () => {
+  await server.close();
+  server = serveRunner(root, () => ({
+    live: true,
+    ready: false,
+    pid: process.pid,
+  }));
+  expect((await run("health", "--json")).code).toBe(1);
+});
