@@ -309,6 +309,8 @@ test.describe("Shift commands", () => {
       },
       { times: 1 },
     );
+    // Browser connectivity and the loopback runner can change independently.
+    await page.evaluate(() => globalThis.dispatchEvent(new Event("offline")));
     const refresh = page.waitForRequest(url, { timeout: 6000 });
     try {
       await pause.click();
@@ -318,10 +320,15 @@ test.describe("Shift commands", () => {
       ).toBeVisible();
       await expect(pause).toBeDisabled({ timeout: 1500 });
       await expect(button(page, "End shift")).toBeDisabled();
+      await expect(button(page, "Retry refresh")).toBeDisabled({
+        timeout: 1500,
+      });
     } finally {
       release.resolve();
+      await page.evaluate(() => globalThis.dispatchEvent(new Event("online")));
     }
     await expect(pause).toBeEnabled();
+    await expect(button(page, "Retry refresh")).toBeEnabled();
   });
 });
 

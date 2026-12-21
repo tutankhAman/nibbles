@@ -134,7 +134,7 @@ export function ShiftScreen(props: Props) {
       {message && (
         <div role="alert" className="live-tools">
           {message}
-          <button type="button" onClick={refresh}>
+          <button type="button" disabled={busy} onClick={refresh}>
             Retry refresh
           </button>
         </div>

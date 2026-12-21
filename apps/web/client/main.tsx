@@ -39,7 +39,13 @@ function App() {
     () =>
       new QueryClient({
         defaultOptions: {
-          queries: { retry: false, gcTime: 30_000 },
+          // All reads target the loopback dashboard, even with no internet.
+          queries: {
+            retry: false,
+            gcTime: 30_000,
+            networkMode: "always",
+            refetchOnReconnect: true,
+          },
           mutations: { retry: false, gcTime: 30_000 },
         },
       }),
