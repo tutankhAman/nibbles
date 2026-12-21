@@ -233,7 +233,11 @@ export function MorningReport(props: MorningReportProps) {
               <ul className="ev-check-list">
                 {Array.from(latest.values(), (publication) => (
                   <li key={publication.key}>
-                    <RecordedChecks publication={publication} />
+                    <RecordedChecks
+                      publication={publication}
+                      report={report}
+                      sample={sample}
+                    />
                   </li>
                 ))}
               </ul>

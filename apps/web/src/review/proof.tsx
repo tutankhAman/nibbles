@@ -1,11 +1,5 @@
 import { ArrowLeft, Download, FileText } from "lucide-react";
-import {
-  count,
-  label,
-  RecordedChecks,
-  sameSnapshot,
-  ShiftMeta,
-} from "./context";
+import { count, label, ProofChecks, sameSnapshot, ShiftMeta } from "./context";
 import type { ProofProps } from "./types";
 
 type ProofData = ProofProps["proof"];
@@ -119,15 +113,14 @@ export function Proof(props: ProofProps) {
       run !== changed,
   );
 
-  const publication = finding
-    ? report.checks.publications
-        .filter(
-          (item) =>
-            item.studyRef === proof.studyRef &&
-            item.slot === proof.slot &&
-            item.mutationIds.includes(proof.mutationId),
-        )
-        .at(-1)
+  const publication = verified
+    ? report.checks.publications.find(
+        (item) =>
+          item.round === 0 &&
+          item.studyRef === proof.studyRef &&
+          item.slot === proof.slot &&
+          item.mutationIds.includes(proof.mutationId),
+      )
     : undefined;
   const mixed = observations.some(({ outcome }) => outcome !== mutation.status);
   const missed = mutation.status === "Survived";
@@ -278,10 +271,11 @@ export function Proof(props: ProofProps) {
           </section>
 
           {publication && (
-            <section className="ev-panel">
-              <h2>Commit checks</h2>
-              <RecordedChecks publication={publication} />
-            </section>
+            <ProofChecks
+              publication={publication}
+              report={report}
+              sample={sample}
+            />
           )}
 
           <section className="ev-panel">

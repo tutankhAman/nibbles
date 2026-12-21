@@ -46,7 +46,8 @@
 .evidence :where(button, select, summary) {
   min-height: 44px;
 }
-.evidence :where(button, select, summary, [tabindex]):focus-visible {
+.evidence
+  :where(button, select, summary, .ev-review-link, [tabindex]):focus-visible {
   outline: 3px solid #287665;
   outline-offset: 3px;
 }
@@ -466,6 +467,16 @@
 .ev-check-details dd {
   margin-top: 2px;
   font-weight: 550;
+}
+.ev-review-link {
+  min-height: 44px;
+  margin-top: 14px;
+  color: var(--action);
+  text-decoration: none;
+}
+.ev-review-link:hover {
+  background: var(--lime);
+  border-color: #adc66a;
 }
 .ev-scope-grid {
   gap: 16px;

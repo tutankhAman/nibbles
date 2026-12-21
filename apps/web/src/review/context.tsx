@@ -1,4 +1,6 @@
+import { ArrowUpRight } from "lucide-react";
 import type { FindingsPage, Proof, Report } from "../../../runner/src/report";
+import { latestPublication, reviewLink, type Publication } from "./link";
 
 export function sameSnapshot(report: Report, data: FindingsPage | Proof) {
   return (
@@ -39,10 +41,15 @@ export function label(value: string) {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-type Publication = Report["checks"]["publications"][number];
+type ChecksProps = {
+  report: Report;
+  sample: boolean;
+  publication: Publication;
+};
 
-export function RecordedChecks({ publication }: { publication: Publication }) {
+export function RecordedChecks({ report, sample, publication }: ChecksProps) {
   const { module, timezone, gate, head, state, round } = publication;
+  const link = sample === false ? reviewLink(publication, report) : null;
   const counts = new Map<string, number>();
   for (const { status } of gate?.checks ?? []) {
     counts.set(status, (counts.get(status) ?? 0) + 1);
@@ -79,6 +86,46 @@ export function RecordedChecks({ publication }: { publication: Publication }) {
           <dd>{gate ? label(gate.sonar.status) : "Not recorded"}</dd>
         </div>
       </dl>
+      {link !== null && (
+        <a
+          className="ev-button ev-review-link"
+          href={link}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`View PR #${publication.pr} (opens in a new tab)`}
+        >
+          View PR #{publication.pr}
+          <ArrowUpRight size={16} aria-hidden="true" />
+        </a>
+      )}
     </div>
+  );
+}
+
+export function ProofChecks({ report, sample, publication }: ChecksProps) {
+  const latest = latestPublication(publication, report);
+  const repair = latest && latest.round > publication.round ? latest : null;
+
+  return (
+    <>
+      <section className="ev-panel">
+        <h2>{repair ? "Original commit checks" : "Commit checks"}</h2>
+        <RecordedChecks
+          report={report}
+          sample={sample}
+          publication={publication}
+        />
+      </section>
+      {repair && (
+        <section className="ev-panel">
+          <h2>Latest repair</h2>
+          <RecordedChecks
+            report={report}
+            sample={sample}
+            publication={repair}
+          />
+        </section>
+      )}
+    </>
   );
 }
