@@ -56,7 +56,7 @@ Use `pause <id>`, `resume <id>` or `end <id>` after `bun run nibbles`. A pause t
 
 ### Backup and restore
 
-The runner takes a backup after each shift and before schema upgrades. To take one manually, stop the runner and run `bun run --silent nibbles backup --json`. Check the `restorable` field. Active work, outstanding cleanup or unresolved operations block restoration. Use the original home to reconcile them.
+The runner takes a backup after each shift and before schema upgrades. To take one manually, stop the runner and run `bun run --silent nibbles backup --json`. Check the `restorable` field. Active work, pending worker cleanup and unresolved remote writes block restoration. A closed shift with an interrupted model call can be restored. The `heldModelRequests` count records those reservations. They remain charged against that shift’s limits and never replay. Check the provider’s actual usage before budgeting the next run. Use the original home to reconcile them.
 
 ```sh
 bun run nibbles restore /absolute/path/to/snapshot /absolute/path/to/new-home

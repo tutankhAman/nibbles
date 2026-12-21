@@ -33,16 +33,20 @@ function absolute(path: string) {
   return location(path);
 }
 
-function restorable(db: Database) {
-  return (
+function safety(db: Database) {
+  const { unsettled, held } = db
+    .query<{ unsettled: number; held: number }, []>(
+      `SELECT COUNT(*) AS unsettled,
+      COUNT(*) FILTER (WHERE a.state='held' AND a.charge IN ('meta','tirion') AND s.ended IS NOT NULL) AS held
+    FROM ledger_attempts a LEFT JOIN shifts s ON s.shiftId=a.shift_id
+    WHERE a.state IN ('active','held')`,
+    )
+    .get()!;
+  const restorable =
+    unsettled === held &&
     !db.query("SELECT 1 FROM shift_cleanup LIMIT 1").get() &&
-    !db.query(`SELECT 1 FROM shifts WHERE ${activeFilter} LIMIT 1`).get() &&
-    !db
-      .query(
-        "SELECT 1 FROM ledger_attempts WHERE state IN ('active','held') LIMIT 1",
-      )
-      .get()
-  );
+    !db.query(`SELECT 1 FROM shifts WHERE ${activeFilter} LIMIT 1`).get();
+  return { restorable, heldModelRequests: held };
 }
 
 function backup(path: string) {
@@ -53,7 +57,7 @@ function backup(path: string) {
   if (!privateFile(join(state, databaseName)).size) throw Error();
   const vault = openVault(state, migrations);
   try {
-    return { snapshot: vault.backup(), restorable: restorable(vault.db) };
+    return { snapshot: vault.backup(), ...safety(vault.db) };
   } finally {
     vault.close();
   }
@@ -72,10 +76,12 @@ function verifyCopy(state: string) {
   if (compatibleVersion(state) < 4) throw Error();
   const copy = openVault(state, migrations);
   try {
-    if (!restorable(copy.db))
+    const { restorable, heldModelRequests } = safety(copy.db);
+    if (!restorable)
       throw new SnapshotError(
         "Restore blocked by unfinished work. Reconcile it in the original vault and create a fresh snapshot.",
       );
+    return heldModelRequests;
   } finally {
     copy.close();
   }
@@ -114,10 +120,14 @@ function restore(input: string, target: string, current: string) {
   try {
     const state = join(stage, "state");
     restoreBackup(source, state);
-    verifyCopy(state);
+    const heldModelRequests = verifyCopy(state);
     if (!owned()) throw Error();
     publish(stage, dest);
-    return { restored: dest, runnerStarted: false };
+    return {
+      restored: dest,
+      runnerStarted: false,
+      ...(heldModelRequests ? { heldModelRequests } : {}),
+    };
   } catch (error) {
     if (owned()) rmSync(stage, { recursive: true });
     throw error;
@@ -161,6 +171,10 @@ export async function snapshots(args: string[], io: Io): Promise<number> {
           "Archive only. Reconcile unfinished work and create a fresh snapshot before restoring.",
         );
     }
+    if (!json && result.heldModelRequests)
+      io.progress(
+        "Unknown model charges remain reserved on closed shifts. Those requests cannot be retried.",
+      );
     return 0;
   } catch (error) {
     const message = diagnostic(error, argv[0] === "restore");

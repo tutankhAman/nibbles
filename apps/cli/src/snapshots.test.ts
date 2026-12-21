@@ -331,3 +331,65 @@ test.each([4, 5, 6])(
     }
   },
 );
+
+test.each(["meta", "tirion"] as const)(
+  "preserve a closed %s reservation without losing later history or allowing a retry",
+  async (charge) => {
+    const { id, next, ref } = withVault((v) => {
+      const control = new Control(v.db);
+      const { shiftId: id } = control.start(
+        "uncertain",
+        trialPlan("isAfter"),
+        100,
+      );
+      control.move(id, "prepared", 110);
+      const result = control.ledger.begin({
+        shiftId: id,
+        jobId: "0.model",
+        digest: "input",
+        deadline: 500,
+        charge,
+        maxTokens: 1024,
+        now: 120,
+      });
+      if (result.kind !== "claimed") throw Error("Expected claim");
+      control.restart(150);
+      control.move(id, "budget", 160);
+      control.move(id, "finish", 165);
+      return { id, next: stopped(v), ref: v.write({ study: "subsequent" }) };
+    });
+    const data = JSON.parse((await run("backup", "--json")).out[0]);
+    expect(data).toMatchObject({ restorable: true, heldModelRequests: 1 });
+    const dest = join(root, "new home");
+    const result = await run("restore", data.snapshot, dest);
+    expect(result.code).toBe(0);
+    expect(result.errors.join(" ")).toContain("reserved");
+    const copy = openVault(join(dest, "state"), migrations);
+    try {
+      const r = new Control(copy.db);
+      expect(r.restart(2000)).toBeNull();
+      expect(r.get(id).state).toBe("failed");
+      expect(r.get(next).state).toBe("partial");
+      expect(copy.read(ref)).toEqual({ study: "subsequent" });
+      expect(r.ledger.totals(id)).toMatchObject({
+        unknown: 1,
+        reservedRequests: 1,
+        reservedTokens: 1024,
+        requests: 0,
+      });
+      expect(
+        r.ledger.begin({
+          shiftId: id,
+          jobId: "0.model",
+          digest: "input",
+          deadline: 500,
+          charge,
+          maxTokens: 1024,
+          now: 2100,
+        }),
+      ).toEqual({ kind: "held" });
+    } finally {
+      copy.close();
+    }
+  },
+);
