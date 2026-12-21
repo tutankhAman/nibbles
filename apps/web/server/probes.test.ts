@@ -53,6 +53,7 @@ function fixture() {
         ...missing,
         status: "available",
         revision: forkBase,
+        issues: 0,
       },
     ]),
   );
@@ -219,6 +220,7 @@ test("sonar requires every requested module available at the exact fork pin", as
     ...missing,
     status: "available",
     revision: target.baseSha,
+    coverage: 80,
   });
   expect(await check("sonar")).toBe(false);
   rows.set(modules[1], { ...missing, status: "stale", revision: forkBase });
@@ -233,6 +235,27 @@ test("rejected probes return false without exposing output and can retry", async
   expect(await check("tirion")).toBe(false);
   state.reject = false;
   expect(await check("tirion")).toBe(true);
+});
+
+test("sonar rejects ncloc alone but accepts explicit zero quality metrics", async () => {
+  const { check, rows } = fixture();
+  rows.set(modules[1], {
+    ...missing,
+    status: "available",
+    revision: forkBase,
+    ncloc: 110,
+  });
+  expect(await check("sonar")).toBe(false);
+
+  for (const metric of ["issues", "coverage", "complexity"] as const) {
+    rows.set(modules[1], {
+      ...missing,
+      status: "available",
+      revision: forkBase,
+      [metric]: 0,
+    });
+    expect(await check("sonar")).toBe(true);
+  }
 });
 
 test("aborted probes reject instead of reporting a failed check", async () => {

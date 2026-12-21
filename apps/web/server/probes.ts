@@ -12,6 +12,10 @@ import {
   forkApi,
   forkEnv,
 } from "../../../packages/adapters/src/fork/transport";
+import {
+  hasRankingMetrics,
+  signalsSchema,
+} from "../../../packages/adapters/src/signals";
 import { readTree } from "../../../packages/adapters/src/ranking/tree";
 import { target, forkBase } from "../../../packages/contracts/src/identity";
 import { loginSchema } from "./draft";
@@ -43,10 +47,6 @@ const repoSchema = z.object({
 });
 const branchSchema = z.object({
   commit: z.object({ sha: z.literal(forkBase) }),
-});
-const treeSchema = z.object({
-  revision: z.literal(forkBase),
-  status: z.literal("available"),
 });
 const testSchema = z.object({
   outcome: z.literal("passed"),
@@ -193,7 +193,10 @@ export function machineProbes(
     s.throwIfAborted();
     return (
       tree instanceof Map &&
-      modules.every((module) => treeSchema.safeParse(tree.get(module)).success)
+      modules.every((module) => {
+        const parsed = signalsSchema.safeParse(tree.get(module));
+        return parsed.success && hasRankingMetrics(parsed.data, forkBase);
+      })
     );
   }
 
