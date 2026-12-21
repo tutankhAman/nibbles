@@ -524,3 +524,66 @@ test("a failed fork check cannot be retried by a model wrapper in the same scope
   expect(calls).toBe(0);
   expect(q.ledger.intent(id, "0.planner")).toBeUndefined();
 });
+
+test.each([
+  ["request", { requestLimit: 1 }, 10],
+  ["token", { tokenLimit: 8192 }, 10],
+  ["overrun", {}, 8200],
+] as const)(
+  "the %s limit is enforced before reading the fork",
+  async (_, limits, spent) => {
+    const { q, id, work } = setup(limits);
+    let reads = 0;
+    const guard = async () => {
+      reads++;
+      throw Error("unreachable fork");
+    };
+    const run = async () => ({ usage: { totalTokens: spent } });
+    const saved = await work.perform(planner, run);
+    expect(await work.perform(planner, run, guard)).toEqual(saved);
+    await expect(
+      work.perform(
+        { ...planner, key: "investigator", role: "investigator" },
+        run,
+        guard,
+      ),
+    ).rejects.toThrow("limited");
+    expect(reads).toBe(0);
+    expect(q.ledger.totals(id)).toMatchObject({
+      requests: 1,
+      reservedRequests: 0,
+    });
+  },
+);
+
+test("a reservation during a fork read cannot bypass atomic admission", async () => {
+  const { q, id, s, work } = setup({ requestLimit: 1 });
+  let calls = 0;
+  const guard = async () => {
+    const other = q.ledger.begin({
+      shiftId: id,
+      jobId: "other",
+      digest: fingerprint("other"),
+      now: 5030,
+      deadline: s.deadline,
+      charge: "meta",
+      maxTokens: 8192,
+    });
+    expect(other.kind).toBe("claimed");
+  };
+  await expect(
+    work.perform(
+      planner,
+      async () => {
+        calls++;
+      },
+      guard,
+    ),
+  ).rejects.toThrow("limited");
+  expect(calls).toBe(0);
+  expect(q.ledger.intent(id, "0.planner")).toBeUndefined();
+  expect(q.ledger.totals(id)).toMatchObject({
+    requests: 0,
+    reservedRequests: 1,
+  });
+});

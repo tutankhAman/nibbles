@@ -271,9 +271,16 @@ export class Work implements Tasks {
       );
     }
   }
-  private async checkCharge(verifyBase: () => Promise<void>) {
+  private async checkCharge(
+    charge: NonNullable<Step["charge"]>,
+    verifyBase: () => Promise<void>,
+  ) {
     this.assertActive(false);
-    if (this.queue.ledger.heldModel(this.lease.shiftId)) this.reject("held");
+    const { ledger } = this.queue;
+    const { shiftId } = this.lease;
+    if (ledger.heldModel(shiftId)) this.reject("held");
+    if (!ledger.canReserveModel(shiftId, charge, reserve[charge]))
+      this.reject("limited");
     try {
       await verifyBase();
     } catch {
@@ -293,7 +300,7 @@ export class Work implements Tasks {
       if (verifyBase && step.charge && !this.ref(step.key)) {
         this.checking = true;
         try {
-          await this.checkCharge(verifyBase);
+          await this.checkCharge(step.charge, verifyBase);
         } finally {
           this.checking = false;
         }

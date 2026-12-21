@@ -135,6 +135,19 @@ export class Ledger {
     const { state, digest, charge } = row;
     return { state, digest, charge };
   }
+  // This read can rule out work before I/O. Only begin() can reserve it.
+  canReserveModel(
+    shiftId: string,
+    charge: "meta" | "tirion",
+    maxTokens: number,
+  ) {
+    return allowed(
+      this.db,
+      shiftId,
+      reservation(charge, maxTokens),
+      this.limits(shiftId),
+    );
+  }
   heldModel(shiftId: string) {
     return !!this.db
       .query(
