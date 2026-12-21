@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  statSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -13,6 +14,7 @@ import {
 import { join } from "node:path";
 import { trialPlan } from "../../../packages/contracts/src";
 import { databaseName } from "../../../packages/storage/src/database";
+import { Control } from "../../../packages/storage/src/shifts/control";
 import { Registry } from "../../../packages/storage/src/shifts/registry";
 import { openVault, type Vault } from "../../../packages/storage/src/vault";
 import { migrations } from "../../runner/src/scope";
@@ -138,4 +140,145 @@ test("reject extra arguments, unknown commands and duplicate JSON flags before a
     else expect(result.errors).toHaveLength(1);
   }
   expect(existsSync(home)).toBe(false);
+});
+
+function stopped(v: Vault) {
+  const r = new Control(v.db);
+  const { shiftId, revision } = r.start(
+    "trial",
+    trialPlan("isWithinInterval"),
+    1000,
+  );
+  r.act("stop", shiftId, "end", revision, 1001);
+  r.move(shiftId, "finish", 1002);
+  return shiftId;
+}
+
+test("restore a verified snapshot into a new private offline home, including history and artifacts", async () => {
+  const { ref, id } = withVault((v) => ({
+    ref: v.write({ note: "private body" }),
+    id: stopped(v),
+  }));
+  const snapshot = (await run("backup")).out[0];
+  const dest = join(root, "new location");
+  const result = await run("restore", snapshot, dest, "--json");
+  expect(result).toEqual({
+    code: 0,
+    out: [JSON.stringify({ restored: dest, runnerStarted: false })],
+    errors: [],
+  });
+  expect(readdirSync(dest)).toEqual(["state"]);
+  const restored = join(dest, "state");
+  for (const path of [dest, restored])
+    expect(statSync(path).mode & 0o7777).toBe(0o700);
+  const v = openVault(restored, migrations);
+  try {
+    expect(v.read(ref)).toEqual({ note: "private body" });
+    const r = new Registry(v.db);
+    expect(r.active()).toBeNull();
+    expect(r.get(id).state).toBe("partial");
+    expect(r.events(id)).toHaveLength(3);
+  } finally {
+    v.close();
+  }
+  const second = join(root, "second");
+  const plain = await run("restore", snapshot, second);
+  expect(plain.code).toBe(0);
+  expect(plain.out).toEqual([second]);
+  expect(plain.errors.join(" ")).toMatch(/runner.*stopped/i);
+  expect(snapshotHelp.join(" ")).toContain("restore");
+});
+
+test.each(["active", "reserved", "held"])(
+  "unfinished work (%s) cannot become an operational home",
+  async (problem) => {
+    const snapshot = withVault((v) => {
+      const r = new Registry(v.db);
+      if (problem === "active") {
+        r.start("trial", trialPlan("isLeapYear"), 1000);
+      } else {
+        const shiftId = stopped(v);
+        const job = r.ledger.begin({
+          shiftId,
+          jobId: "draft",
+          digest: "request",
+          charge: "push",
+          now: 1003,
+          deadline: 3000,
+        });
+        if (job.kind !== "claimed") throw Error("Expected pending operation");
+        if (problem === "held") r.ledger.fail(job.claim, 1004);
+      }
+      return v.backup();
+    });
+    const dest = join(root, "private-destination");
+    const result = await run("restore", snapshot, dest, "--json");
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.out[0]).error).toMatch(/unfinished/i);
+    expect(JSON.stringify(result)).not.toContain(root);
+    expect(readdirSync(root)).toEqual(["my private home"]);
+  },
+);
+
+test("bad manifests, changed evidence and incompatible schemas leave no destination", async () => {
+  const malformed = withVault((v) => v.backup());
+  writeFileSync(join(malformed, "manifest.json"), "private raw data");
+  const damaged = withVault((v) => {
+    const ref = v.write({ x: 2 });
+    const backup = v.backup();
+    writeFileSync(join(backup, "artifacts", ref + ".json"), "private evidence");
+    return backup;
+  });
+  const old = openVault(join(root, "older"), []);
+  const incompatible = old.backup();
+  old.close();
+  for (const dir of [malformed, damaged, incompatible]) {
+    const result = await run("restore", dir, join(root, "target"));
+    expect(result.code).toBe(1);
+    expect(result.out).toEqual([]);
+    expect(result.errors.join(" ")).toMatch(/restore/i);
+    expect(result.errors.join(" ")).not.toContain(root);
+    expect(result.errors.join(" ")).not.toContain("private");
+    expect(readdirSync(root).sort()).toEqual(["my private home", "older"]);
+  }
+});
+
+test("never replace a destination or write into a snapshot, the source vault, or an alias", async () => {
+  const snapshot = withVault((v) => v.backup());
+  const empty = join(root, "empty");
+  const file = join(root, "file");
+  const linked = join(root, "alias");
+  const broken = join(root, "dangling");
+  mkdirSync(empty);
+  writeFileSync(file, "precious");
+  symlinkSync(empty, linked);
+  symlinkSync(join(root, "missing"), broken);
+  const entries = readdirSync(root);
+  for (const dest of [
+    home,
+    empty,
+    file,
+    linked,
+    broken,
+    join(linked, "child"),
+    join(snapshot, "child"),
+    join(state, "child"),
+    join(home, "child"),
+    join(root, "missing", "child"),
+    root + "/empty/../other",
+    root + "/bad\nname",
+    root + "/bad\u0000name",
+    "../../elsewhere",
+    "relative",
+    "/",
+  ]) {
+    const result = await run("restore", snapshot, dest, "--json");
+    expect(result.code).toBe(1);
+    expect(JSON.stringify(result)).not.toContain(root);
+  }
+  expect((await run("restore", "relative", join(root, "other"))).code).toBe(1);
+  expect(readdirSync(root)).toEqual(entries);
+  expect(readdirSync(empty)).toEqual([]);
+  expect(await Bun.file(file).text()).toBe("precious");
+  expect(readdirSync(home)).toEqual(["state"]);
 });
