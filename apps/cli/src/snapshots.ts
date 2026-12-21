@@ -21,6 +21,7 @@ type Io = {
   progress: (line: string) => void;
 };
 export const snapshotHelp = [
+  "  reconcile <id> [--json]   (stop the runner first)",
   "  backup [--json]   (stop the runner first)",
   "  restore <absolute-snapshot> <absolute-new-home> [--json]",
 ];
@@ -49,13 +50,17 @@ function safety(db: Database) {
   return { restorable, heldModelRequests: held };
 }
 
-function backup(path: string) {
+export function openExisting(path: string) {
   const home = absolute(path);
   privateDirectory(home);
   const state = join(home, "state");
   privateDirectory(state);
   if (!privateFile(join(state, databaseName)).size) throw Error();
-  const vault = openVault(state, migrations);
+  return openVault(state, migrations);
+}
+
+function backup(path: string) {
+  const vault = openExisting(path);
   try {
     return { snapshot: vault.backup(), ...safety(vault.db) };
   } finally {

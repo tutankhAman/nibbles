@@ -21,7 +21,7 @@ export async function sandbox(local = false, pin = true) {
   const cleanup = new DisposableStack();
   onTestFinished(() => cleanup.dispose());
   cleanup.defer(() => rmSync(home, { recursive: true, force: true }));
-  const vault = openVault(home, migrations);
+  const vault = openVault(join(home, "state"), migrations);
   cleanup.defer(vault.close);
   const queue = new Queue(vault.db);
   const base = trialPlan("isWithinInterval");
