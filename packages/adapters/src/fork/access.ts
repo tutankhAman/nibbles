@@ -69,6 +69,5 @@ export async function checkFork({
     throw Error("Fork identity or permissions changed");
   await checkBase(github);
   const rules = await github("branches/main/protection").catch(unavailable);
-  if (!protection.safeParse(rules).success)
-    throw Error("Fork protection changed");
+  if (!protection.safeParse(rules).success) throw new ForkBaseError();
 }

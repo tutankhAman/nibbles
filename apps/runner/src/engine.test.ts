@@ -1,4 +1,8 @@
-import { checkBase } from "../../../packages/adapters/src/fork/access";
+import {
+  checkBase,
+  checkFork,
+} from "../../../packages/adapters/src/fork/access";
+import { forkAccess, rule } from "../../../packages/adapters/src/fork/example";
 import { test, expect, afterEach } from "bun:test";
 import { mkdtempSync, rmSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -1100,9 +1104,13 @@ test("recovery stops an unfinished historical plan before model spend without ch
   expect(q.ledger.totals(shiftId)).toMatchObject({ requests: 0, prs: 0 });
 });
 
-test.each([1, 2])(
-  "a changed fork stops further charges and retains the committed study with %i planned scopes",
-  async (count) => {
+test.each([
+  ["tip", 1],
+  ["tip", 2],
+  ["protection", 2],
+] as const)(
+  "fork %s drift stops further charges and retains the committed study with %i planned scopes",
+  async (change, count) => {
     const run: Unit = async (work, drain) => {
       await work.perform(
         {
@@ -1116,14 +1124,23 @@ test.each([1, 2])(
       );
       return recorded(work, drain);
     };
-    run.publish = () =>
-      checkBase(async () => ({
-        name: "main",
-        protected: true,
-        commit: { sha: "f".repeat(40) },
-      }));
+    const weakened = forkAccess({
+      "branches/main/protection": {
+        ...rule,
+        allow_force_pushes: { enabled: true },
+      },
+    });
+    run.publish =
+      change === "protection"
+        ? attemptDraft(() => checkFork(weakened))
+        : () =>
+            checkBase(async () => ({
+              name: "main",
+              protected: true,
+              commit: { sha: "f".repeat(40) },
+            }));
     const { q, e, saved, backups } = fixture({
-      checkDraft: async () => {},
+      checkDraft: () => checkFork(forkAccess()),
       prepare: async () => run,
     });
     await e.boot();
@@ -1142,6 +1159,9 @@ test.each([1, 2])(
     });
     expect(q.results(shiftId).map((r) => r.ref)).toEqual(saved);
     expect(saved).toHaveLength(1);
+    expect(q.ledger.intent(shiftId, "0.fork.0.push")).toBeUndefined();
+    if (change === "protection")
+      expect(new Publications(q).entries(shiftId)[0].state).toBe("blocked");
     expect(
       q
         .events(shiftId)
@@ -1151,28 +1171,19 @@ test.each([1, 2])(
   },
 );
 
-test("a blocked fork check before any write allows a fresh approved shift to retry", async () => {
-  let attempts = 0;
+function attemptDraft(authorize: () => Promise<void>): Publish {
   const never = async (): Promise<never> => {
     throw Error("Unexpected draft write");
   };
-  const { q, e } = withDraft(async (work, study, drain) => {
+  return async (work, study, drain) => {
     const { change } = await sample(work.scope.shiftId, forkBase);
     await publishStudy(
       work,
       study,
       {
-        prepare: async () => {
-          attempts++;
-          return change;
-        },
+        prepare: async () => change,
         verify: async () => {},
-        authorize: () =>
-          checkBase(async () => ({
-            name: "main",
-            protected: true,
-            commit: { sha: attempts === 1 ? target.baseSha : forkBase },
-          })),
+        authorize,
         inspect: async () => ({ state: "conflict" }),
         push: never,
         create: never,
@@ -1181,7 +1192,21 @@ test("a blocked fork check before any write allows a fresh approved shift to ret
       },
       drain,
     );
-  });
+  };
+}
+
+test("a blocked fork check before any write allows a fresh approved shift to retry", async () => {
+  let attempts = 0;
+  const { q, e } = withDraft(
+    attemptDraft(() => {
+      attempts++;
+      return checkBase(async () => ({
+        name: "main",
+        protected: true,
+        commit: { sha: attempts === 1 ? target.baseSha : forkBase },
+      }));
+    }),
+  );
   const book = new Publications(q);
   await e.boot();
   const first = e.start("blocked", draftPlan).shiftId;
