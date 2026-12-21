@@ -224,3 +224,28 @@ test("recognizes only the selected module's sanitized assertion evidence", () =>
     finding: { ...finding, proof: { ...proof, reason: "private path" } },
   });
 });
+
+test("a failed proof cannot claim supplemental results, and a holdout must be executable", () => {
+  const blocked = {
+    ...study,
+    finding: {
+      ...finding,
+      proof: {
+        ...finding.proof,
+        verdict: "inconclusive" as const,
+        reason: "survivor: timeout",
+        runs: finding.proof.runs.slice(0, 1),
+      },
+    },
+  };
+  expect(parseStudy(blocked)).toEqual(blocked);
+  invalid({ ...blocked, property });
+  invalid({ ...blocked, holdout });
+  for (const status of ["Invalid", "Timeout", "Ignored", "NoCoverage"]) {
+    invalid({
+      ...study,
+      holdout,
+      mutations: [selected, { ...hidden, status }],
+    });
+  }
+});

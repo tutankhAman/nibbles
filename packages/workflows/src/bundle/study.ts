@@ -142,6 +142,20 @@ function matchesProof({ proof, mutation }: Finding, base: Observation) {
   );
 }
 
+function validExtras(
+  finding: Finding,
+  property: Study["property"],
+  holdout: Study["holdout"],
+  population: Map<string, Mutation>,
+) {
+  if (finding.proof.verdict !== "verified") return !property && !holdout;
+  if (property && finding.mutation.module !== "isWithinInterval") return false;
+  if (!holdout) return true;
+  if (holdout.mutationId === finding.mutation.id) return false;
+  const status = population.get(holdout.mutationId)?.status;
+  return status === "Killed" || status === "Survived";
+}
+
 function linked({
   module,
   mutations,
@@ -166,10 +180,7 @@ function linked({
     proposal !== null &&
     mutation.status === "Survived" &&
     isDeepStrictEqual(population.get(mutation.id), mutation) &&
-    (!property || module === "isWithinInterval") &&
-    (!holdout ||
-      (holdout.mutationId !== mutation.id &&
-        population.has(holdout.mutationId))) &&
+    validExtras(finding, property, holdout, population) &&
     matchesProof(finding, baseline) &&
     matchesTest(finding, proposal)
   );
