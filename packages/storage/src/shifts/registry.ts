@@ -105,8 +105,8 @@ export class Registry {
     if (!this.db.inTransaction) throw Error("Event requires a transaction");
     const { shiftId, slot } = s;
     const last = this.db
-      .query<{ seq: number }, [string]>(
-        "SELECT seq FROM shift_events WHERE shiftId=? ORDER BY seq DESC LIMIT 1",
+      .query<{ seq: number; at: string }, [string]>(
+        "SELECT seq,json_extract(event,'$.at') AS at FROM shift_events WHERE shiftId=? ORDER BY seq DESC LIMIT 1",
       )
       .get(shiftId);
     const seq = (last?.seq ?? 0) + 1;
@@ -123,7 +123,9 @@ export class Registry {
       version: 1,
       seq,
       shiftId,
-      at: new Date(natural.parse(now)).toISOString(),
+      at: new Date(
+        Math.max(natural.parse(now), s.updated, last ? Date.parse(last.at) : 0),
+      ).toISOString(),
     });
     this.db
       .query("INSERT INTO shift_events VALUES(?,?,?)")

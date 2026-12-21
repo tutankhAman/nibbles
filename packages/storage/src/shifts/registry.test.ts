@@ -107,3 +107,18 @@ test("rejects malformed starts and limits reads", () => {
   expect(r.page()).toHaveLength(0);
   db.close();
 });
+
+test("a wall clock rollback cannot reorder the cleanup timeline", () => {
+  const { db, registry: r } = setup();
+  const { shiftId: id } = r.start("a", plan, at);
+  const s = r.get(id);
+  for (const time of [at + 4400, at - 5, at + 4, at + 4700]) {
+    r.atomic(() =>
+      r.append(s, time, { kind: "recovery", message: "Cleanup verified" }),
+    );
+  }
+  expect(r.events(id).map((e) => Date.parse(e.at) - at)).toEqual([
+    0, 4400, 4400, 4400, 4700,
+  ]);
+  db.close();
+});
