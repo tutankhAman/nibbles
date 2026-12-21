@@ -187,7 +187,13 @@ for (const change of [
       renameSync(path, join(base, "moved"));
       symlinkSync(join(base, "moved"), path);
     }
-    await expect(setup()).rejects.toThrow(/^Invalid cache$/);
+    const expected =
+      change === "source"
+        ? /^Source verification failed$/
+        : ["stale", "marker link"].includes(change)
+          ? /^Invalid cache$/
+          : /^Installed dependencies failed verification$/;
+    await expect(setup()).rejects.toThrow(expected);
     for (const c of calls) expect(c.argv).toContain("rev-parse");
   });
 
@@ -196,8 +202,45 @@ test("public offline API uses pinned sources", async () => {
   calls = [];
   await expect(
     prepare(root, "missing", { offline: true, exec }),
-  ).rejects.toThrow(/^Invalid cache$/);
+  ).rejects.toThrow(/^Source verification failed$/);
   expect(calls.some((c) => c.argv.includes("rev-parse"))).toBe(true);
+});
+
+test("Git failure hides process and repository details", async () => {
+  await expect(
+    setup({
+      exec: async () => {
+        throw new Error("provider diagnostics");
+      },
+    }),
+  ).rejects.toThrow(/^Git checkout failed$/);
+});
+
+test("toolchain verification hides private paths", async () => {
+  await expect(
+    prepareWithSources(
+      root,
+      base,
+      { exec },
+      {
+        ...sources,
+        copySources: async () => {
+          throw Error("private");
+        },
+      },
+    ),
+  ).rejects.toThrow(/^Source verification failed$/);
+  expect(calls.some((c) => c.argv[0] === "docker")).toBe(false);
+});
+
+test("distinguishes a mutation tool install failure", async () => {
+  const broken: Execute = async (c) =>
+    c.argv.at(-1)?.startsWith("npm ci")
+      ? { code: 8, stderr: "private", stdout: "" }
+      : exec(c);
+  await expect(setup({ exec: broken })).rejects.toThrow(
+    /^Mutation tool installation failed$/,
+  );
 });
 
 for (const failure of ["pull", "run", "throw", "abort"])
@@ -218,7 +261,11 @@ for (const failure of ["pull", "run", "throw", "abort"])
     await expect(
       setup({ exec: failing, signal: controller.signal }),
     ).rejects.toThrow(
-      failure === "abort" ? /^Preparation aborted$/ : /^Invalid cache$/,
+      failure === "abort"
+        ? /^Preparation aborted$/
+        : failure === "pull"
+          ? /^Docker image pull failed$/
+          : /^Target dependency installation failed$/,
     );
     const docker = calls.filter((c) => c.argv[0] === "docker");
     if (failure === "pull") expect(docker).toHaveLength(1);
@@ -247,7 +294,7 @@ test("missing modules prevent publication", async () => {
       exec: async (c) =>
         c.argv[1] === "run" ? { code: 0, stdout: "", stderr: "" } : exec(c),
     }),
-  ).rejects.toThrow(/^Invalid cache$/);
+  ).rejects.toThrow(/^Installed dependencies failed verification$/);
   expect(existsSync(join(root, "staging", "version.json"))).toBe(false);
 });
 
@@ -295,10 +342,36 @@ for (const bad of [
         signal: bad === "aborted" ? AbortSignal.abort("private") : undefined,
       }),
     ).rejects.toThrow(
-      bad === "aborted" ? /^Preparation aborted$/ : /^Invalid cache$/,
+      bad === "aborted"
+        ? /^Preparation aborted$/
+        : bad.endsWith("offline")
+          ? /^Offline cache unavailable$/
+          : /^Invalid cache$/,
     );
     expect(calls).toHaveLength(0);
     expect(readdirSync(owned)).toEqual(before);
     if (["missing offline", "aborted", "comma"].includes(bad))
       expect(existsSync(root)).toBe(false);
   });
+
+test("offline Git verification hides cache paths", async () => {
+  await setup();
+  await expect(
+    setup({
+      offline: true,
+      exec: async () => {
+        throw Error(base);
+      },
+    }),
+  ).rejects.toThrow(/^Git verification failed$/);
+});
+
+test("cleanup failures never expose the underlying diagnostics", async () => {
+  const broken: Execute = async (c) => {
+    if (["run", "rm"].includes(c.argv[1])) throw Error(base);
+    return exec(c);
+  };
+  await expect(setup({ exec: broken })).rejects.toThrow(
+    /^Docker cleanup failed$/,
+  );
+});

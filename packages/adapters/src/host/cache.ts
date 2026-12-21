@@ -28,6 +28,20 @@ const targetScript =
 const toolsScript = "npm ci --ignore-scripts --no-audit --no-fund";
 type Sources = Pick<typeof trusted, "copySources" | "verifySources">;
 
+class PreparationError extends Error {}
+
+async function checked<T>(
+  category: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (error instanceof PreparationError) throw error;
+    throw new PreparationError(category);
+  }
+}
+
 export function dockerUser(
   platform: NodeJS.Platform = process.platform,
   uid = process.getuid?.(),
@@ -36,7 +50,7 @@ export function dockerUser(
   if (platform !== "linux") return "node";
   for (const id of [uid, gid]) {
     if (id === undefined || !Number.isSafeInteger(id) || id <= 0)
-      throw new Error("Non-root Linux user required");
+      throw new PreparationError("Non-root Linux user required");
   }
   return `${uid}:${gid}`;
 }
@@ -65,7 +79,7 @@ async function dependencies(
     });
     if (result.code !== 0) invalid();
   };
-  await docker("pull", image);
+  await checked("Docker image pull failed", () => docker("pull", image));
   for (const [dir, script] of [
     [targetDir, targetScript],
     [toolsDir, toolsScript],
@@ -99,13 +113,19 @@ async function dependencies(
         script,
       );
     } catch {
-      await exec({
-        argv: ["docker", "rm", "-f", name],
-        env: minimalEnv(),
-        cwd,
-        timeoutMs: 10_000,
-      });
-      invalid();
+      await checked("Docker cleanup failed", () =>
+        exec({
+          argv: ["docker", "rm", "-f", name],
+          env: minimalEnv(),
+          cwd,
+          timeoutMs: 10_000,
+        }),
+      );
+      throw new PreparationError(
+        dir === targetDir
+          ? "Target dependency installation failed"
+          : "Mutation tool installation failed",
+      );
     }
   }
 }
@@ -115,8 +135,19 @@ async function verify(
   options: HostOptions,
   sources: Sources,
 ) {
-  await verifyTarget(install, options);
-  await sources.verifySources(install.targetDir, install.toolsDir);
+  await checked("Git verification failed", () =>
+    verifyTarget(install, options),
+  );
+  await checked("Source verification failed", () =>
+    sources.verifySources(install.targetDir, install.toolsDir),
+  );
+  await checked("Installed dependencies failed verification", () =>
+    verifyDependencies(install),
+  );
+  checkAbort(options);
+}
+
+async function verifyDependencies(install: Installation) {
   const modules = join(install.toolsDir, "node_modules");
   const bin = join(modules, ".bin");
   for (const dir of [join(install.targetDir, "node_modules"), modules, bin]) {
@@ -127,7 +158,6 @@ async function verify(
     if (!path.startsWith(modules + "/") || !(await lstat(path)).isFile())
       invalid();
   }
-  checkAbort(options);
 }
 
 async function checkVersion(root: string) {
@@ -154,6 +184,8 @@ export async function prepareWithSources(
     checkMount(root);
     root = resolve(root);
     if (!options.offline) await mkdir(root, { recursive: true, mode: 0o700 });
+    if (options.offline && !(await lstat(root).catch(() => undefined)))
+      throw new PreparationError("Offline cache unavailable");
     await privateDirectory(root);
     const cache = await realpath(root);
     checkMount(cache);
@@ -165,16 +197,27 @@ export async function prepareWithSources(
       await verify(stable, options, sources);
       return stable;
     }
-    if (options.offline) invalid();
+    if (options.offline)
+      throw new PreparationError("Offline cache unavailable");
+    dockerUser();
     const stage = installation(join(cache, "staging"));
     await mkdir(stage.root, { mode: 0o700 });
-    await fetchTarget(stage, options);
-    await withWorktree(
-      stage,
-      (dir) =>
-        sources.copySources(dir, toolchain, stage.targetDir, stage.toolsDir),
-      options,
-    );
+    await checked("Git checkout failed", async () => {
+      await fetchTarget(stage, options);
+      await withWorktree(
+        stage,
+        (dir) =>
+          checked("Source verification failed", () =>
+            sources.copySources(
+              dir,
+              toolchain,
+              stage.targetDir,
+              stage.toolsDir,
+            ),
+          ),
+        options,
+      );
+    });
     await dependencies(stage, options);
     await verify(stage, options, sources);
     if ((await readdir(cache)).length !== 1) invalid();
@@ -184,8 +227,9 @@ export async function prepareWithSources(
     });
     await rename(stage.root, stable.root);
     return stable;
-  } catch {
+  } catch (error) {
     checkAbort(options);
+    if (error instanceof PreparationError) throw error;
     invalid();
   }
 }
