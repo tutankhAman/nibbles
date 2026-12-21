@@ -35,6 +35,30 @@ test("text and Markdown report the same matched population, measured interval an
   expect(textReport(report)).not.toContain("## ");
 });
 
+test("held writes and outstanding model requests affect different parts of the report", () => {
+  const { report } = projectReport(recording("draft").input);
+  const pricing = {
+    ...report.pricing,
+    pricedRequests: report.totals.requests,
+    unpricedRequests: 0,
+  };
+  const remote = { ...report.totals, unknown: 1 };
+  const model = { ...report.totals, reservedRequests: 1, reservedTokens: 8192 };
+  for (const render of [textReport, markdown]) {
+    const write = render({ ...report, pricing, totals: remote });
+    expect(write).toContain("Held operations with unknown outcomes 1");
+    expect(write).not.toContain("Total cost unknown");
+    const pending = render({ ...report, pricing, totals: model });
+    expect(pending).toContain("Total cost unknown");
+    expect(pending).toContain("Pending or held model requests");
+    expect(pending).toContain("Reserved 8192");
+    expect(pending).toContain("Token budget debited " + model.tokens);
+    expect(pending).toContain("incomplete token counts");
+    const partial = render({ ...report, totals: model });
+    expect(partial.match(/Total cost unknown/g)).toHaveLength(1);
+  }
+});
+
 test("Markdown links to public recorded checks without promoting later observations", () => {
   const { input } = recording("draft");
   const { report } = projectReport(input);

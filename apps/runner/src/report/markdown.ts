@@ -317,8 +317,11 @@ function usage(report: Report, { heading, item }: Output) {
   );
 
   item(
-    `Tokens ${totals.tokens}/${plan.tokenLimit} · ` +
+    `Token budget debited ${totals.tokens}/${plan.tokenLimit} · ` +
       `Reserved ${totals.reservedTokens}`,
+  );
+  item(
+    "For incomplete token counts, the ledger debits at least the reserved amount.",
   );
 
   item(
@@ -338,8 +341,10 @@ function usage(report: Report, { heading, item }: Output) {
     `Estimated ${estimate} · Priced requests ${pricing.pricedRequests} · Unpriced requests ${pricing.unpricedRequests}`,
   );
   item(`Covered ${covered} · Covered requests ${pricing.coveredRequests}`);
-  if (pricing.unpricedRequests || totals.unknown)
-    item("Total cost unknown. Recorded amounts cover only reported usage.");
+  if (totals.reservedRequests)
+    item(`Pending or held model requests ${totals.reservedRequests}`);
+  if (pricing.unpricedRequests || totals.reservedRequests)
+    item("Total cost unknown. Estimates cover only priced requests.");
 }
 
 function render(input: Report, md: boolean) {
