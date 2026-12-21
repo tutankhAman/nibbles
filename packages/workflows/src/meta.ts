@@ -3,6 +3,7 @@ import { chatCompletionsModel } from "@future-agi/omega-core/framework";
 
 const baseUrl = "https://api.meta.ai/v1";
 export const model = "muse-ember-1.1";
+export const investigationTokens = 1536;
 export type Transport = (url: string, init: RequestInit) => Promise<Response>;
 
 async function boundedReply(response: Response) {
@@ -92,7 +93,10 @@ export function createMetaProvider(
         const { content, usage, decline, truncation } = await provider.generate(
           {
             ...request,
-            maxOutputTokens: Math.min(request.maxOutputTokens ?? 256, 256),
+            maxOutputTokens: Math.min(
+              request.maxOutputTokens ?? 256,
+              investigationTokens,
+            ),
           },
         );
         if (

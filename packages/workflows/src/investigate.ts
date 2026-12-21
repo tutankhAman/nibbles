@@ -20,6 +20,7 @@ import {
   type Mutation,
   type Patch,
 } from "../../contracts/src";
+import { investigationTokens } from "./meta";
 import { holdout, verifyTest, type TrialTest } from "./proof";
 import { runTrialGraph, type TrialHandlers } from "./trial-graph";
 
@@ -169,7 +170,15 @@ function tracked(provider: ModelProvider, tasks: Tasks): ModelProvider {
           input: { promptDigest: fingerprint(prompt) },
           charge: "meta",
         },
-        async () => project(await provider.generate(request), role, prompt),
+        async () =>
+          project(
+            await provider.generate({
+              ...request,
+              maxOutputTokens: request.maxOutputTokens ?? investigationTokens,
+            }),
+            role,
+            prompt,
+          ),
       );
     },
   };

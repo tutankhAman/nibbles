@@ -6,6 +6,7 @@ import type {
 } from "@future-agi/omega-core";
 import { digest, fingerprint, makeMutation } from "../../contracts/src";
 import { investigate, type Tasks, type Ports, type Step } from "./investigate";
+import { createMetaProvider } from "./meta";
 import type { Observation } from "./proof";
 
 const scope = {
@@ -301,4 +302,27 @@ test("rejects a partial property result before committing a verified study", asy
   });
   await expect(run()).rejects.toThrow();
   expect(steps.has("publish")).toBeFalse();
+});
+
+test("investigation leaves generation room for reasoning on both Meta calls", async () => {
+  const { run, generate } = setup();
+  const caps: number[] = [];
+  const provider = createMetaProvider("fixture", async (url, init) => {
+    const call = await new Request(url, init).json();
+    caps.push(call.max_tokens);
+    return Response.json({
+      choices: [
+        {
+          message: {
+            role: "assistant",
+            content: caps.length === 1 ? "boundary" : "1",
+          },
+          finish_reason: "stop",
+        },
+      ],
+    });
+  });
+  generate.mockImplementation(provider.generate);
+  await run();
+  expect(caps).toEqual([1536, 1536]);
 });
