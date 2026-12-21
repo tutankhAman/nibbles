@@ -28,6 +28,8 @@ import { Work } from "./work";
 import { migrations } from "./scope";
 import { driver } from "./driver";
 import { Engine } from "./engine";
+import { createReportReader } from "./report/reader";
+import { reportSchema, proofSchema } from "./report/schema";
 
 const fixed = {
   status: "available",
@@ -802,6 +804,43 @@ test.each(["planner", "engineer"] as const)(
       }
       const path = join(home, "runs", shiftId);
       expect(readdirSync(path)).toHaveLength(2);
+      const { report, proof } = await createReportReader(queue, state)(shiftId);
+      expect(report).toMatchObject({
+        localScans: { studies: 2, controls: 2, survivors: 2, unconfirmed: 0 },
+        summary: { detected: 0, testsAdded: 0, killed: 1, survived: 1 },
+      });
+      const { mutations } = (await example()).study;
+      for (const mutation of mutations) {
+        const detail = proof(1, mutation.id);
+        expect(detail).toMatchObject({
+          finding: null,
+          recheck: {
+            confirmed: true,
+            run: {
+              outcome: mutation.status === "Killed" ? "failed" : "passed",
+            },
+          },
+        });
+        expect(
+          proofSchema.safeParse({
+            ...detail,
+            recheck: { ...detail.recheck, confirmed: false },
+          }).success,
+        ).toBeFalse();
+      }
+      for (const change of [
+        { plan: { ...report.plan, onUncertainModel: undefined } },
+        { totals: { ...report.totals, unknown: 0 } },
+        { totals: { ...report.totals, reservedRequests: 0 } },
+        { localScans: { ...report.localScans, studies: 0 } },
+        { localScans: { ...report.localScans, studies: 3 } },
+        { localScans: { ...report.localScans, controls: 3 } },
+        { localScans: { ...report.localScans, survivors: 3 } },
+        { localScans: { ...report.localScans, unconfirmed: 5 } },
+      ])
+        expect(
+          reportSchema.safeParse({ ...report, ...change }).success,
+        ).toBeFalse();
       for (const name of readdirSync(path)) {
         const dir = join(path, name);
         expect(readdirSync(dir)).toEqual(["study.json"]);

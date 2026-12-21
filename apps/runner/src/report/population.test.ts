@@ -19,6 +19,44 @@ function from(name: "recovery" | "interval" | "draft") {
 }
 const sample = from("recovery");
 const verified = sample.finding!;
+test("contradictory reruns flag the original scan without inventing a new detection", () => {
+  const p = new Population();
+  const killed = sample.mutations.find((m) => m.status === "Killed")!;
+  const survivor = verified.mutation;
+  const study = noTest([killed, survivor]);
+  p.add(0, study, "none");
+  p.add(
+    1,
+    {
+      ...study,
+      timezone: "Europe/Paris",
+      localScan: {
+        control: { mutationId: killed.id, run: study.baseline },
+        survivor: {
+          mutationId: survivor.id,
+          run: { ...study.baseline, outcome: "timeout" },
+        },
+      },
+    },
+    "none",
+  );
+  const { summary, rows } = p.finish();
+  expect(summary).toMatchObject({
+    testsAdded: 0,
+    detected: 0,
+    needsReview: 2,
+    killed: 1,
+    survived: 1,
+  });
+  expect(rows.map((row) => row.review)).toEqual(["attention", "attention"]);
+  expect(p.observations(killed.id)[1].confirmed).toBeFalse();
+  expect(p.localScans).toEqual({
+    studies: 1,
+    controls: 1,
+    survivors: 1,
+    unconfirmed: 2,
+  });
+});
 const limit = { offset: 0, limit: 100 };
 function noTest(mutations: Study["mutations"]) {
   return parseStudy({

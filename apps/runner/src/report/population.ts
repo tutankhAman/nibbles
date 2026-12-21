@@ -1,4 +1,5 @@
 import type { Study } from "../../../../packages/workflows/src/bundle";
+import { confirmsScan } from "../../../../packages/workflows/src/bundle/study";
 import { filterRows } from "./filter";
 import {
   findingsQuerySchema,
@@ -42,12 +43,35 @@ function unverifiedReview(outcome: FindingRow["outcome"]): Review {
   return outcome === "Killed" || outcome === "Ignored" ? "none" : "attention";
 }
 
+export function recheckFor(study: Study, id: string) {
+  if (!study.localScan) return;
+  for (const kind of ["control", "survivor"] as const) {
+    const check = study.localScan[kind];
+    if (check?.mutationId === id)
+      return {
+        run: check.run,
+        confirmed: confirmsScan(kind, study.baseline, check.run),
+      };
+  }
+}
+
 export class Population {
   private readonly entries = new Map<string, Entry>();
   private readonly tests = new Set<string>();
+  readonly localScans = {
+    studies: 0,
+    controls: 0,
+    survivors: 0,
+    unconfirmed: 0,
+  };
 
   add(slot: number, study: Study, reviewForVerified: Review): void {
     const { timezone, finding } = study;
+    if (study.localScan) {
+      this.localScans.studies++;
+      if (study.localScan.control) this.localScans.controls++;
+      if (study.localScan.survivor) this.localScans.survivors++;
+    }
 
     for (const [position, mutation] of study.mutations.entries()) {
       const { id, status } = mutation;
@@ -60,12 +84,15 @@ export class Population {
 
       if (verdict === "verified" && testId !== null) this.tests.add(testId);
 
+      const recheck = recheckFor(study, id);
+      if (recheck && !recheck.confirmed) this.localScans.unconfirmed++;
       const observation: Observations[number] = {
         slot,
         timezone,
         outcome: status,
         verdict,
         testId,
+        ...(recheck && { confirmed: recheck.confirmed }),
       };
 
       const row: FindingRow = {
@@ -140,6 +167,8 @@ export class Population {
         row.outcome = "Mixed";
         row.review = "attention";
       }
+      if (entry.observations.some((o) => o.confirmed === false))
+        row.review = "attention";
 
       counts[row.outcome]++;
       if (row.outcome === "Survived" && row.verdict === "verified") detected++;
