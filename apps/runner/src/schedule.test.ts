@@ -5,6 +5,7 @@ import { orderModules } from "../../../packages/adapters/src/ranking";
 import { missing } from "../../../packages/adapters/src/signals";
 import {
   fingerprint,
+  forkBase,
   target,
   trialPlan,
 } from "../../../packages/contracts/src";
@@ -127,6 +128,30 @@ test("recover and validate the pinned ranking, including the approved and effect
   expect(() =>
     validateRanking({ ...active, plan: { ...plan, modules: [name] } }, ranking),
   ).toThrow("length");
+});
+
+test("the schedule must match its plan even when both revisions are recognized", () => {
+  const active = start();
+  const current = {
+    ...active,
+    plan: { ...plan, target: { ...target, baseSha: forkBase } as const },
+  };
+  const legacy = { ...active, plan: { ...plan, target } };
+  const rows = (revision: string) =>
+    orderModules(
+      plan.modules.map((module, changes) => ({
+        module,
+        signals: { ...available, revision },
+        changes,
+        survivors: null,
+      })),
+    );
+  const oldRanking = rows(target.baseSha);
+  expect(() => validateRanking(current, oldRanking)).toThrow("SonarQube");
+  const newRanking = rows(forkBase);
+  expect(validateRanking(current, newRanking)).toEqual(newRanking);
+  expect(validateRanking(legacy, oldRanking)).toEqual(oldRanking);
+  expect(() => validateRanking(legacy, newRanking)).toThrow("SonarQube");
 });
 
 test("a full shift requires a measured, revision-matched signal for every approved module", () => {

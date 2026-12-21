@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { makeMutation, target } from "../../contracts/src";
+import {
+  forkBase as revision,
+  makeMutation,
+  target,
+} from "../../contracts/src";
 import {
   candidateLabel,
   plannerInput,
@@ -11,7 +15,6 @@ import {
 const name = "isWithinInterval";
 const path = `pkgs/core/src/${name}/index.ts`;
 const key = `${target.sonarProject}:${path}`;
-const revision = target.baseSha;
 const latest = { analyses: [{ key: "a", revision }] };
 const metrics = {
   complexity: "3",
@@ -75,6 +78,24 @@ test("reads pinned public measures between two analysis checks", async () => {
   });
   expect(result).toEqual(signalsSchema.parse(result));
 });
+test("the original study revision remains readable but cannot supply live signals", async () => {
+  const old = target.baseSha;
+  expect(
+    signalsSchema.parse({ ...missing, status: "available", revision: old })
+      .revision,
+  ).toBe(old);
+  expect(
+    await read({ analyses: [{ key: "original", revision: old }] }),
+  ).toEqual({
+    ...missing,
+    status: "stale",
+    revision: old,
+  });
+  expect(await read(latest, component(), { analyses: [] })).toEqual(
+    unavailable,
+  );
+});
+
 test("missing counts stay unknown and complete counts sum", async () => {
   expect(
     await read(latest, component({ bugs: "0", coverage: "0" }), latest),

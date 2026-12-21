@@ -1,5 +1,7 @@
 import { z } from "zod";
 import {
+  baseSchema,
+  forkBase,
   moduleName,
   mutationSchema,
   target,
@@ -24,7 +26,7 @@ const unavailableMetrics = {
 export const signalsSchema = z.discriminatedUnion("status", [
   z.strictObject({
     status: z.literal("available"),
-    revision: z.literal(target.baseSha),
+    revision: baseSchema,
     complexity: count.nullable(),
     coverage: percent.nullable(),
     issues: count.nullable(),
@@ -49,7 +51,7 @@ export type Signals = {
   issues: number | null;
   ncloc: number | null;
 };
-export const analysis = z.object({
+const analysis = z.object({
   analyses: z.tuple([
     z.object({ key: z.string().regex(/^\S+$/), revision: sha }),
   ]),
@@ -143,11 +145,11 @@ export function parseMeasures(data: unknown, path: string, key: string) {
   };
 }
 
-export async function readSignals(
-  module: string,
-  signal?: AbortSignal,
-  transport: Transport = fetch,
-): Promise<Signals> {
+export async function readAnalysis<T>(
+  signal: AbortSignal | undefined,
+  transport: Transport,
+  measure: (revision: typeof forkBase) => Promise<T>,
+) {
   const latest = async () => {
     const data = await get(
       `project_analyses/search?project=${target.sonarProject}&ps=1`,
@@ -156,23 +158,32 @@ export async function readSignals(
     );
     return analysis.parse(data).analyses[0];
   };
+  const before = await latest();
+  if (before.revision !== forkBase)
+    return { status: "stale", revision: before.revision } as const;
+  const values = await measure(before.revision);
+  const after = await latest();
+  signal?.throwIfAborted();
+  if (before.key !== after.key || before.revision !== after.revision)
+    return { status: "stale", revision: after.revision } as const;
+  return { status: "available", revision: before.revision, values } as const;
+}
+
+export async function readSignals(
+  module: string,
+  signal?: AbortSignal,
+  transport: Transport = fetch,
+): Promise<Signals> {
   try {
     const path = `pkgs/core/src/${moduleName.parse(module)}/index.ts`;
     const key = `${target.sonarProject}:${path}`;
-    const before = await latest();
-    if (before.revision !== target.baseSha)
-      return { ...missing, status: "stale", revision: before.revision };
     const endpoint = `measures/component?component=${encodeURIComponent(key)}&metricKeys=${metrics.join(",")}`;
-    const values = parseMeasures(
-      await get(endpoint, signal, transport),
-      path,
-      key,
+    const result = await readAnalysis(signal, transport, async () =>
+      parseMeasures(await get(endpoint, signal, transport), path, key),
     );
-    const after = await latest();
-    signal?.throwIfAborted();
-    if (before.key !== after.key || before.revision !== after.revision)
-      return { ...missing, status: "stale", revision: after.revision };
-    return { ...values, status: "available", revision: target.baseSha };
+    const { status, revision } = result;
+    if (status === "stale") return { ...missing, status, revision };
+    return { ...result.values, status, revision };
   } catch {
     return { ...missing, status: "unavailable", revision: null };
   }

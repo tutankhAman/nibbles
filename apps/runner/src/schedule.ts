@@ -26,6 +26,7 @@ export function validateRanking(s: Snapshot, value: unknown): Ranking {
       throw Error("Schedule does not match plan");
     if (
       signals.status !== "available" ||
+      signals.revision !== s.plan.target.baseSha ||
       (signals.issues === null &&
         signals.complexity === null &&
         signals.coverage === null)
