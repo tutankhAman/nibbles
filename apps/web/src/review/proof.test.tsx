@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { projectReport } from "../../../runner/src/report";
+import { projectReport, proofSchema } from "../../../runner/src/report";
 import { recording } from "../../../runner/src/report/recordings";
 import { Proof } from "./proof";
 import type { ProofProps } from "./types";
@@ -89,4 +89,94 @@ test("proof and patch actions cannot cross recordings", () => {
   expect(html).toContain('role="status"');
   expect(html).not.toContain(gap.title!);
   expect(html).not.toContain("Download patch");
+});
+
+type Replay = NonNullable<typeof proof.finding>["proof"]["runs"][number];
+
+function replay(
+  change: Partial<Replay> | null,
+  stage: "survivor" | "clean" = "survivor",
+) {
+  const finding = proof.finding!;
+  const index = finding.proof.runs.findIndex((run) => run.stage === stage);
+  const runs = finding.proof.runs.slice(0, index);
+  if (change)
+    runs.push({ ...finding.proof.runs[index]!, detail: "", ...change });
+  const verdict =
+    change?.outcome === "failed" || change?.outcome === "assertion"
+      ? "rejected"
+      : "inconclusive";
+  const updated = proofSchema.parse({
+    ...proof,
+    finding: {
+      ...finding,
+      proof: {
+        ...finding.proof,
+        verdict,
+        reason: stage + ": " + (change?.outcome ?? "invalid evidence"),
+        runs,
+      },
+    },
+    property: null,
+    holdout: null,
+    observations: proof.observations.map((row) => ({ ...row, verdict })),
+  });
+  return render({ proof: updated, sample: false });
+}
+
+test("a rejected replay cannot confirm the initial scan", () => {
+  for (const outcome of ["failed", "assertion"] as const) {
+    const html = replay({
+      outcome,
+      passed: proof.baseline.passed - 1,
+      failed: 1,
+    });
+    expect(html).toContain("Initial scan");
+    expect(html).toContain("Existing tests failed on replay.");
+    expect(html).not.toMatch(
+      /Existing tests missed|Verified locally|Download patch|href=/,
+    );
+  }
+});
+
+test("missing evidence, timeouts and changed counts leave the replay unconfirmed", () => {
+  for (const change of [
+    null,
+    { outcome: "invalid" },
+    { outcome: "timeout" },
+    { outcome: "passed", passed: proof.baseline.passed - 1 },
+    { outcome: "passed", skipped: proof.baseline.skipped + 1 },
+  ] as const) {
+    const html = replay(change);
+    expect(html).toContain("Initial scan");
+    expect(html).toContain(
+      change ? "Replay was inconclusive." : "No replay was recorded.",
+    );
+    expect(html).not.toMatch(
+      /Existing tests missed|Verified locally|Download patch|href=/,
+    );
+  }
+});
+
+test("a scan without a proposed test cannot imply a successful replay", () => {
+  const scan = proofSchema.parse({
+    ...proof,
+    finding: null,
+    property: null,
+    holdout: null,
+    observations: proof.observations.map((row) => ({
+      ...row,
+      verdict: null,
+      testId: null,
+    })),
+  });
+  const html = render({ proof: scan });
+  expect(html).toContain("No replay was recorded.");
+  expect(html).not.toContain("Existing tests missed");
+});
+
+test("a later timeout leaves the recorded survivor replay intact", () => {
+  const html = replay({ outcome: "timeout" }, "clean");
+  expect(html).toContain("Existing tests passed on replay.");
+  expect(html).not.toMatch(/Verified locally|Existing tests missed/);
 });

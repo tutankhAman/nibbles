@@ -11,6 +11,27 @@ function outcomeLabel(outcome: ProofData["mutation"]["status"]) {
   return outcome;
 }
 
+function replaySummary(
+  baseline: ProofData["baseline"],
+  survivor: Run | undefined,
+  verified: boolean,
+): string {
+  if (!survivor) return "No replay was recorded.";
+  if (survivor.outcome === "failed" || survivor.outcome === "assertion")
+    return "Existing tests failed on replay.";
+  if (
+    survivor.outcome === "passed" &&
+    survivor.passed > 0 &&
+    survivor.passed === baseline.passed &&
+    survivor.failed === 0 &&
+    survivor.skipped === baseline.skipped
+  )
+    return verified
+      ? "Existing tests missed the temporary change."
+      : "Existing tests passed on replay.";
+  return "Replay was inconclusive.";
+}
+
 function RunResult({
   title,
   run,
@@ -123,7 +144,6 @@ export function Proof(props: ProofProps) {
       )
     : undefined;
   const mixed = observations.some(({ outcome }) => outcome !== mutation.status);
-  const missed = mutation.status === "Survived";
 
   return (
     <section className="evidence ev-proof" aria-labelledby="ev-proof-title">
@@ -177,15 +197,16 @@ export function Proof(props: ProofProps) {
         <div className="ev-proof-main">
           <section className="ev-panel">
             <h2>Existing tests</h2>
-            {missed && (
+            {mutation.status === "Survived" && (
               <p className="ev-subtle">
-                Existing tests missed the temporary change.
+                The initial scan reported a survivor.{" "}
+                {replaySummary(proof.baseline, survivor, verified)}
               </p>
             )}
             <div className="ev-run-grid">
               <RunResult title="Original code" run={proof.baseline} />
               {survivor && (
-                <RunResult title="Temporary change" run={survivor} />
+                <RunResult title="Temporary change · replay" run={survivor} />
               )}
             </div>
           </section>
@@ -265,7 +286,7 @@ export function Proof(props: ProofProps) {
                     : mutation.replacement}
                 </code>
               </dd>
-              <dt>Original suite</dt>
+              <dt>Initial scan</dt>
               <dd>{outcomeLabel(mutation.status)}</dd>
             </dl>
           </section>
