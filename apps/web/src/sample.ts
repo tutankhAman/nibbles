@@ -20,7 +20,12 @@ export type Sample = {
 export function sampleReader(samples: readonly Sample[]) {
   function get(id: string): Sample {
     const sample = samples.find(({ status }) => status.shiftId === id);
-    if (!sample) throw new Error("Unknown sample shift");
+    if (
+      !sample ||
+      sample.report.shiftId !== id ||
+      sample.status.revision !== sample.report.revision
+    )
+      throw new Error("Unknown sample shift");
     return sample;
   }
 
@@ -37,8 +42,14 @@ export function sampleReader(samples: readonly Sample[]) {
   }
 
   function proof(id: string, slot: number, mutationId: string): Proof {
-    const match = get(id).proofs.find(
-      (entry) => entry.slot === slot && entry.mutationId === mutationId,
+    const { proofs, report } = get(id);
+    const match = proofs.find(
+      (entry) =>
+        entry.shiftId === id &&
+        entry.revision === report.revision &&
+        entry.cursor === report.cursor &&
+        entry.slot === slot &&
+        entry.mutationId === mutationId,
     );
     if (!match) {
       throw new Error("Missing sample proof");

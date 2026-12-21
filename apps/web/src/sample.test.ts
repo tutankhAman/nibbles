@@ -134,4 +134,17 @@ describe("sample reader", () => {
   test("exposes only read operations", () => {
     expect(Object.keys(reader).sort()).toEqual(["findings", "get", "proof"]);
   });
+  test("proofs from the other recording never substitute for a missing proof", () => {
+    const [first, second] = samples;
+    const similar = sampleReader([{ ...first, proofs: second.proofs }]);
+    const row = first.rows[0];
+    expect(
+      second.rows.some(
+        (r) => r.slot === row.slot && r.mutationId === row.mutationId,
+      ),
+    ).toBeTrue();
+    expect(() =>
+      similar.proof(first.status.shiftId, row.slot, row.mutationId),
+    ).toThrow();
+  });
 });
