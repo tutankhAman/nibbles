@@ -103,7 +103,13 @@ test("first reap and preparation share private cache and owner, then run and sav
     fixture();
   const cache = join(home, "cache");
   expect(await runtime.reap(owner)).toBe(2);
-  expect(deps.cleanupOwned).toHaveBeenCalledWith(cache, owner);
+  expect(deps.cleanupOwned).toHaveBeenCalledWith(cache, owner, {
+    legacy: false,
+  });
+  expect(await runtime.reap(owner, true)).toBe(2);
+  expect(deps.cleanupOwned).toHaveBeenCalledWith(cache, owner, {
+    legacy: true,
+  });
   for (const dir of [home, cache])
     expect(statSync(dir).mode & 0o777).toBe(0o700);
   const signal = new AbortController().signal;

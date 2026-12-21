@@ -26,6 +26,8 @@ export const migrations = [
   omegaSql,
   cleanupSql,
   "CREATE TABLE worker_origins(shiftId TEXT PRIMARY KEY REFERENCES shifts, origin TEXT NOT NULL) STRICT;",
+  `INSERT OR IGNORE INTO worker_origins(shiftId,origin) SELECT shiftId,'legacy' FROM shifts
+    WHERE ended IS NULL OR shiftId IN (SELECT shiftId FROM shift_cleanup);`,
 ] as const;
 export async function runScope(
   work: Work,

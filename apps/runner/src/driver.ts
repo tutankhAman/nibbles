@@ -19,7 +19,7 @@ import type { Work } from "./work";
 
 export type Session = (work: Work, drain: AbortSignal) => Promise<Study | null>;
 export type Runtime = {
-  reap: (owner: string) => Promise<number>;
+  reap: (owner: string, legacy?: boolean) => Promise<number>;
   prepare: (owner: string, signal: AbortSignal) => Promise<Session>;
   save: (study: Study) => Promise<void>;
 };
@@ -67,9 +67,9 @@ export function driver(
     return path;
   }
   return {
-    async reap(owner) {
+    async reap(owner, legacy = false) {
       validateOwner(owner);
-      return deps.cleanupOwned(directory("cache"), owner);
+      return deps.cleanupOwned(directory("cache"), owner, { legacy });
     },
     async prepare(owner, signal) {
       validateOwner(owner);

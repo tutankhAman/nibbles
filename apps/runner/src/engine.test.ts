@@ -395,3 +395,60 @@ test.each(["paused", "failed"])(
     await matching.close();
   },
 );
+
+test.each(["paused", "failed"])(
+  "recover a pre-origin %s shift only after a full owner check",
+  async (state) => {
+    const root = mkdtempSync(join(import.meta.dir, ".old-"));
+    const old = openVault(root, migrations.slice(0, 4));
+    const q = new Queue(old.db);
+    const { shiftId } = q.start("one", plan, Date.now());
+    if (state === "paused") {
+      q.act("pause", shiftId, "pause", 1, Date.now());
+      q.move(shiftId, "boundary", Date.now());
+    } else {
+      q.move(shiftId, "worker", Date.now());
+      q.move(shiftId, "finish", Date.now(), true);
+    }
+    old.close();
+    const checked: boolean[] = [];
+    let foreign = true;
+    const machine: Machine = {
+      async reap(_owner, legacy = false) {
+        checked.push(legacy);
+        if (foreign && legacy) throw Error("Foreign worker");
+        return 0;
+      },
+      async prepare() {
+        throw Error("Unexpected dispatch");
+      },
+      async save() {
+        throw Error("Unexpected output");
+      },
+    };
+    const vault = openVault(root, migrations);
+    const blocked = new Engine(vault, machine),
+      next = new Engine(vault, machine);
+    try {
+      await expect(blocked.boot()).rejects.toThrow("Foreign worker");
+      expect(blocked.ready).toBeFalse();
+      await blocked.close();
+      foreign = false;
+      await next.boot();
+      expect(checked.slice(0, 2)).toEqual([true, true]);
+      expect(next.ready).toBeTrue();
+      expect(next.queue.get(shiftId).state).toBe(state);
+      expect(
+        vault.db
+          .query("SELECT origin FROM worker_origins WHERE shiftId=?")
+          .values(shiftId),
+      ).toEqual([[fingerprint(vault.root)]]);
+      expect(vault.db.query("SELECT * FROM shift_cleanup").all()).toBeEmpty();
+    } finally {
+      await blocked.close();
+      await next.close();
+      vault.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
