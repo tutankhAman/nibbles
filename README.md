@@ -72,9 +72,11 @@ The runner takes a backup after each shift and before schema upgrades. To take o
 bun run nibbles restore /absolute/path/to/snapshot /absolute/path/to/new-home
 ```
 
-Use a new destination with an existing parent. Restore validates the schema, manifest and artifacts and leaves the runner stopped. Compare any more recent activity before switching to the restored home. Prepare its cache again. The recovery copy includes the evidence store, while exported files and tool caches remain in the original directory.
+Use a new absolute destination outside the current and archived homes. Its parent must already exist. Use a canonical path with no symlinks. Restore validates the schema, manifest and artifacts and leaves the runner stopped. Compare any more recent activity before switching to the restored home. Prepare its cache again. The recovery copy includes the evidence store, while exported files and tool caches remain in the original directory.
 
 ## Verify the workspace
+
+Before a long run, [rehearse the workload and recovery path](deploy/rehearsal.md). The [measured local rehearsal](examples/rehearsal/README.md) includes original logs and an offline capacity calculation.
 
 ```sh
 bun --version
