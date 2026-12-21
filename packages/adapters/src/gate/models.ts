@@ -10,7 +10,7 @@ export const path = z.string().refine((value) => {
     value === `pkgs/core/src/${name}/test.ts`
   );
 });
-const request = z
+export const request = z
   .strictObject({
     pr: positive,
     branch: z.string().regex(/^nibbles\/[a-f0-9]{64}$/),
