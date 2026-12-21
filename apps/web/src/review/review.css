@@ -687,11 +687,33 @@
 .ev-patch > h2:not(:last-child) {
   margin-bottom: 6px;
 }
+.unified-diff {
+  min-width: 0;
+}
+.diff-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 8px;
+}
+.diff-tools p {
+  flex: 1 1 180px;
+}
+.unified-diff .diff-tools .ev-button {
+  font-size: 13px;
+  border-radius: 999px;
+}
+.unified-diff .diff-tools [aria-pressed="true"] {
+  color: #184d3d;
+  border-color: #bcdccc;
+  background: #e9f7ef;
+}
 .ev-diff {
   display: block;
   width: 100%;
   max-width: 100%;
-  margin-top: 16px;
   padding-block: 16px;
   border-radius: 16px;
   overflow-x: auto;
@@ -704,11 +726,18 @@
   tab-size: 2;
   scrollbar-color: #687a82 #182329;
 }
-.ev-diff code {
+.unified-diff .ev-diff code {
   display: block;
   width: max-content;
   min-width: 100%;
   font: inherit;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.unified-diff .ev-diff[data-wrap="true"] code {
+  width: auto;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
 }
 .ev-diff code > span {
   display: block;

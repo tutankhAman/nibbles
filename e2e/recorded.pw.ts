@@ -102,6 +102,24 @@ for (const width of widths) {
       await expect(page.locator(".ev-diff")).toBeVisible();
       expect(await page.locator(".ev-diff").textContent()).toBe(diff);
       await check("proof");
+      const wrap = button(page, "Wrap lines");
+      await expect(wrap).toHaveAttribute("aria-pressed", "true");
+      const patch = page.getByRole("region", { name: "Unified test diff" });
+      expect(
+        await patch.evaluate((node) => node.scrollWidth <= node.clientWidth),
+      ).toBe(true);
+      await wrap.focus();
+      await page.keyboard.press("Space");
+      await expect(wrap).toHaveAttribute("aria-pressed", "false");
+      if (width === 375) {
+        expect(
+          await patch.evaluate((node) => node.scrollWidth > node.clientWidth),
+        ).toBe(true);
+      }
+      await checkLayout(page);
+      await page.keyboard.press("Enter");
+      await expect(wrap).toHaveAttribute("aria-pressed", "true");
+      expect(await patch.textContent()).toBe(diff);
 
       await act("Back to findings");
       await expect(findings).toHaveCount(1);

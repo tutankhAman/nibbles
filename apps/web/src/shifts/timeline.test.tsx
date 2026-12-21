@@ -30,7 +30,7 @@ test("the timeline preserves timestamped retries, interruption and verification 
   expect(html).not.toContain("diff --git");
 });
 
-test("a shift only shows a matching proof and escaped, keyboard-scrollable test diff", () => {
+test("a shift only shows a matching proof and wrapped, keyboard-accessible test diff", () => {
   const render = (data: typeof selected) =>
     renderToStaticMarkup(
       <Timeline
@@ -43,7 +43,9 @@ test("a shift only shows a matching proof and escaped, keyboard-scrollable test 
   const html = render(selected);
   expect(html).toContain(study.finding!.patch.title);
   expect(html).toContain("diff --git");
-  expect(html).toMatch(/<pre[^>]*tabindex="0"/i);
+  expect(html).toContain("Wrap lines");
+  expect(html).toContain('aria-label="Unified test diff"');
+  expect(html).not.toMatch(/<pre[^>]*tabindex=/i);
   expect(render({ ...selected, shiftId: crypto.randomUUID() })).not.toContain(
     "diff --git",
   );

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { UnifiedDiff } from "../unified-diff";
 import {
   BadgeCheck,
   ChevronDown,
@@ -350,15 +351,7 @@ function ProofPreview({
             Verdict {finding.proof.verdict} · {finding.proof.reason}
           </p>
           {changed && <p>Changed copy · {changed.detail || changed.outcome}</p>}
-          <h4>Unified test diff</h4>
-          <pre
-            className="shift-diff"
-            tabIndex={0}
-            role="region"
-            aria-label="Unified test diff"
-          >
-            <code>{finding.patch.diff}</code>
-          </pre>
+          <UnifiedDiff diff={finding.patch.diff} />
         </>
       )}
     </section>

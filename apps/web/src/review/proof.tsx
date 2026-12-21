@@ -1,6 +1,7 @@
 import { ArrowLeft, Download, FileText } from "lucide-react";
 import { count, label, ProofChecks, sameSnapshot, ShiftMeta } from "./context";
 import type { ProofProps } from "./types";
+import { UnifiedDiff } from "../unified-diff";
 
 type ProofData = ProofProps["proof"];
 type Run = NonNullable<ProofData["finding"]>["proof"]["runs"][number];
@@ -60,38 +61,6 @@ function RunResult({
         <pre className="ev-mono ev-run-detail">{run.detail}</pre>
       )}
     </div>
-  );
-}
-
-function UnifiedDiff({ diff }: { diff: string }) {
-  const lines = Array.from(diff.matchAll(/[^\n]*\n|[^\n]+$/g));
-
-  return (
-    <pre
-      className="ev-diff ev-mono"
-      tabIndex={0}
-      aria-label="Unified test diff"
-    >
-      <code>
-        {lines.map((match) => {
-          const line = match[0];
-          const className =
-            line.startsWith("+") && !line.startsWith("+++ ")
-              ? "ev-diff-add"
-              : line.startsWith("-") && !line.startsWith("--- ")
-                ? "ev-diff-remove"
-                : line.startsWith("@@")
-                  ? "ev-diff-hunk"
-                  : undefined;
-
-          return (
-            <span key={match.index} className={className}>
-              {line}
-            </span>
-          );
-        })}
-      </code>
-    </pre>
   );
 }
 
@@ -257,8 +226,10 @@ export function Proof(props: ProofProps) {
 
               <section className="ev-panel ev-patch">
                 <h2>Test patch</h2>
-                <p className="ev-mono ev-subtle">{finding.patch.path}</p>
-                <UnifiedDiff diff={finding.patch.diff} />
+                <UnifiedDiff
+                  path={finding.patch.path}
+                  diff={finding.patch.diff}
+                />
               </section>
             </>
           )}

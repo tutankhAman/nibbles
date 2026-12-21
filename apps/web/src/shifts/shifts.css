@@ -517,28 +517,6 @@
   flex: 1 1 220px;
 }
 
-.shift-proof h4 {
-  margin-block: 16px 8px;
-}
-
-.shift-proof .shift-diff {
-  width: 100%;
-  max-width: 100%;
-  overflow-x: auto;
-  padding: 16px;
-  border-radius: 14px;
-  background: var(--action);
-  color: #edf5e9;
-  font: 13px/1.65 var(--mono);
-  tab-size: 2;
-}
-
-.shift-diff code {
-  font: inherit;
-  white-space: pre;
-  overflow-wrap: normal;
-}
-
 .shift-dialog {
   width: min(440px, calc(100% - 32px));
   color: var(--ink);

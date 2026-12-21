@@ -55,7 +55,9 @@ test("Proof explains which assertion caught the temporary change", () => {
 
 test("the exact, unified test diff is keyboard accessible in the sample", () => {
   const html = render();
-  expect(html).toMatch(/<pre\b[^>]*tabindex="0"/i);
+  expect(html).toContain('aria-pressed="true"');
+  expect(html).toContain("Wrap lines");
+  expect(html).not.toMatch(/<pre\b[^>]*tabindex=/i);
   expect(html).toContain('aria-label="Unified test diff"');
   expect(html).toContain(proof.finding!.patch.path);
   expect(html).toContain(
