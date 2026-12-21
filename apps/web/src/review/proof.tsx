@@ -38,7 +38,7 @@ function RunResult({
   run,
 }: {
   title: string;
-  run: Run | ProofData["baseline"];
+  run: Run | ProofData["baseline"] | NonNullable<ProofData["recheck"]>["run"];
 }) {
   const passed = run.outcome === "passed";
   const assertion = run.outcome === "assertion";
@@ -89,7 +89,7 @@ export function Proof(props: ProofProps) {
     );
   }
 
-  const { finding, mutation, observations, property, holdout } = proof;
+  const { finding, mutation, observations, property, holdout, recheck } = proof;
   const verified = finding?.proof.verdict === "verified";
   const runs = finding?.proof.runs ?? [];
   const survivor = runs.find((run) => run.stage === "survivor");
@@ -126,7 +126,10 @@ export function Proof(props: ProofProps) {
           <div className="ev-verdict">
             <span
               className={`ev-tag ${
-                verified || mutation.status === "Killed" ? "ev-good" : "ev-warn"
+                verified ||
+                (mutation.status === "Killed" && recheck?.confirmed !== false)
+                  ? "ev-good"
+                  : "ev-warn"
               }`}
             >
               {verified
@@ -136,8 +139,15 @@ export function Proof(props: ProofProps) {
                   : outcomeLabel(mutation.status)}
             </span>
             {finding && <span>{finding.proof.reason}</span>}
-            {!finding && mutation.status === "Killed" && (
+            {!finding && mutation.status === "Killed" && !recheck && (
               <span>Existing tests caught the temporary change.</span>
+            )}
+            {recheck && (
+              <span>
+                {recheck.confirmed
+                  ? "Recheck confirmed the initial scan."
+                  : "Recheck inconclusive. Review the suite results."}
+              </span>
             )}
           </div>
         </div>
@@ -166,7 +176,7 @@ export function Proof(props: ProofProps) {
         <div className="ev-proof-main">
           <section className="ev-panel">
             <h2>Existing tests</h2>
-            {mutation.status === "Survived" && (
+            {mutation.status === "Survived" && !recheck && (
               <p className="ev-subtle">
                 The initial scan reported a survivor.{" "}
                 {replaySummary(proof.baseline, survivor, verified)}
@@ -174,6 +184,12 @@ export function Proof(props: ProofProps) {
             )}
             <div className="ev-run-grid">
               <RunResult title="Original code" run={proof.baseline} />
+              {recheck && (
+                <RunResult
+                  title="Temporary change · local recheck"
+                  run={recheck.run}
+                />
+              )}
               {survivor && (
                 <RunResult title="Temporary change · replay" run={survivor} />
               )}
@@ -303,6 +319,8 @@ export function Proof(props: ProofProps) {
                   <span className="ev-subtle">
                     {outcomeLabel(observation.outcome)}
                     {observation.verdict && ` · ${observation.verdict}`}
+                    {observation.confirmed === false && " · Unconfirmed"}
+                    {observation.confirmed === true && " · Rechecked"}
                   </span>
                 </li>
               ))}

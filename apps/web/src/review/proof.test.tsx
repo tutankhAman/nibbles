@@ -86,6 +86,33 @@ test("a download requires real mode, a verified test and an explicit callback", 
   expect(existing).not.toMatch(/Download patch|Unified test diff|SonarQube/);
 });
 
+test("a local recheck shows the suite outcome without offering a test patch", () => {
+  const original = draft.proof(caught.slot, caught.mutationId);
+  for (const confirmed of [true, false]) {
+    const run = confirmed
+      ? {
+          ...original.baseline,
+          outcome: "failed" as const,
+          passed: original.baseline.passed - 1,
+          failed: 1,
+          detail: "Expected test result not observed",
+        }
+      : original.baseline;
+    const data = proofSchema.parse({
+      ...original,
+      recheck: { confirmed, run },
+      observations: original.observations.map((o) => ({ ...o, confirmed })),
+    });
+    const html = render({ proof: data, sample: false });
+    expect(html).toContain("Temporary change · local recheck");
+    expect(html).toContain(
+      confirmed ? "Recheck confirmed" : "Recheck inconclusive",
+    );
+    expect(html).not.toMatch(/Download patch|No replay was recorded/);
+    if (!confirmed) expect(html).not.toContain("Existing tests caught");
+  }
+});
+
 test("proof and patch actions cannot cross recordings", () => {
   const html = render({ report: recovery.report, sample: false });
   expect(html).toContain('role="status"');

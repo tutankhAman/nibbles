@@ -77,6 +77,36 @@ test("the local trial keeps the interruption and recovered interval distinct", (
   );
 });
 
+test("held model usage stays visible alongside the independent local rechecks", () => {
+  const html = render(
+    {
+      ...recovery,
+      plan: { ...recovery.plan, mode: "shift", onUncertainModel: "scan" },
+      totals: {
+        ...recovery.totals,
+        unknown: 1,
+        reservedRequests: 1,
+        reservedTokens: 220000,
+      },
+      localScans: { studies: 9, controls: 8, survivors: 3, unconfirmed: 2 },
+    },
+    false,
+  )
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+  for (const text of [
+    "Model requests stopped",
+    "Local scans 9",
+    "Controls rechecked 8",
+    "Survivors rechecked 3",
+    "Unconfirmed 2",
+    "Total cost unknown",
+    "220,000",
+  ])
+    expect(html).toContain(text);
+  expect(html).not.toContain("before retrying");
+});
+
 test("export stays opt-in outside the sample", () => {
   expect(render(recovery, false)).toContain("Export report");
   const html = renderToStaticMarkup(

@@ -71,6 +71,28 @@ test("live controls are conditional on current state and reconnect precedes reco
 });
 
 test("details show the saved scope, measured runtime, held activity and price coverage", () => {
+  const scan = {
+    ...running,
+    plan: {
+      ...running.plan,
+      mode: "shift" as const,
+      onUncertainModel: "scan" as const,
+    },
+  };
+  expect(render({ status: scan })).not.toContain("Model requests stopped");
+  expect(
+    render({
+      status: {
+        ...scan,
+        totals: {
+          ...scan.totals,
+          unknown: 1,
+          reservedRequests: 1,
+          reservedTokens: 8192,
+        },
+      },
+    }),
+  ).toContain("Model requests stopped");
   const html = render({
     status: {
       ...running,
