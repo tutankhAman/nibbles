@@ -5,7 +5,7 @@ import { observe } from "./observations";
 const files = ["src/add/test.ts", "src/isWithinInterval/test.ts"];
 const baseline = { module: "isWithinInterval", files };
 const title = "rejects the next millisecond";
-const proof = { ...baseline, title, firstAddedLine: 126 };
+const proof = { ...baseline, title, firstAddedLine: 126, lastAddedLine: 127 };
 const passed = { title, status: "passed", failureMessages: [] };
 const other = {
   name: `/tmp/test/${files[0]}`,
@@ -202,6 +202,7 @@ test("rejects non-assertions and misleading or missing first frames", () => {
       ),
     ],
     [message.replace(":57", ":0")],
+    [message.replace(":126:", ":128:")],
     [message.replace(frame, "")],
   ])
     reject({
@@ -256,4 +257,18 @@ test("malformed input is invalid and never leaks raw content", () => {
     expect(result.reportDigest).toBe(digest(raw));
     expect(result.detail).not.toContain("private");
   }
+});
+
+test("include only the new assertion line and simple comparisons in the evidence", () => {
+  const ok = observe(JSON.stringify(red), 1, proof);
+  expect(ok.detail).toBe(
+    "src/isWithinInterval/test.ts:126:57 · expected true to be false",
+  );
+  const raw = JSON.stringify(red).replace(
+    "expected true to be false",
+    "expected private to be hidden",
+  );
+  expect(observe(raw, 1, proof).detail).toBe(
+    "src/isWithinInterval/test.ts:126:57 · Added assertion failed",
+  );
 });

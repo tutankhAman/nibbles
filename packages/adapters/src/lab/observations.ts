@@ -5,6 +5,7 @@ type Expectation = {
   module: string;
   title?: string;
   firstAddedLine?: number;
+  lastAddedLine?: number;
   files: readonly string[];
 };
 type Assertion = {
@@ -82,7 +83,7 @@ function reconcile(
 }
 function intendedFailure(
   message: string,
-  first: number | undefined,
+  { firstAddedLine: first, lastAddedLine: last }: Expectation,
   target: string,
 ) {
   if (!first || !Number.isSafeInteger(first) || first < 1) return false;
@@ -96,12 +97,40 @@ function intendedFailure(
   const match = frame?.trim().match(/^at (\S+):([1-9]\d*):([1-9]\d*)$/);
   if (!match || match[1] !== target) return false;
   const line = Number(match[2]);
+  const column = Number(match[3]);
+  if (
+    !Number.isSafeInteger(line) ||
+    line < first ||
+    !Number.isSafeInteger(column)
+  )
+    return false;
+  if (last !== undefined && (!Number.isSafeInteger(last) || line > last))
+    return false;
   return (
-    Number.isSafeInteger(line) &&
-    line >= first &&
-    Number.isSafeInteger(Number(match[3]))
+    target.slice(root.length) +
+    ":" +
+    line +
+    ":" +
+    column +
+    " · " +
+    comparison(header)
   );
 }
+function comparison(header: string) {
+  const value = /^(?:true|false|[+-]?\d{1,16}(?:\.\d{1,12})?)$/;
+  const parts = header.split(" // ")[0].split(" ");
+  let reason = details.assertion;
+  if (
+    parts.length === 6 &&
+    parts[3] === "to" &&
+    parts[4] === "be" &&
+    value.test(parts[2]) &&
+    value.test(parts[5])
+  )
+    reason = "expected " + parts[2] + " to be " + parts[5];
+  return reason;
+}
+
 function classify(
   expected: Expectation,
   target: string,
@@ -117,12 +146,10 @@ function classify(
   if (matches.length !== 1 || matches[0].name !== target) return "failed";
   const match = matches[0];
   if (failed === 0 && match.status === "passed") return "passed";
-  if (
-    failed === 1 &&
-    match.failure &&
-    intendedFailure(match.failure, expected.firstAddedLine, target)
-  )
-    return "assertion";
+  if (failed === 1 && match.failure) {
+    const detail = intendedFailure(match.failure, expected, target);
+    if (detail) return { outcome: "assertion" as const, detail };
+  }
   return "failed";
 }
 const details = {
@@ -146,8 +173,12 @@ export function observe(
       suites.flatMap((s) => s.assertions),
       code,
     );
-    const outcome = classify(expectation, target, suites, counts.failed);
-    return { ...counts, reportDigest, outcome, detail: details[outcome] };
+    const result = classify(expectation, target, suites, counts.failed);
+    const verdict: Pick<Observation, "outcome" | "detail"> =
+      typeof result === "string"
+        ? { outcome: result, detail: details[result] }
+        : result;
+    return { ...counts, reportDigest, ...verdict };
   } catch {
     return {
       outcome: "invalid",
