@@ -115,6 +115,14 @@ for (const width of widths) {
         expect(
           await patch.evaluate((node) => node.scrollWidth > node.clientWidth),
         ).toBe(true);
+        await page.keyboard.press("Tab");
+        await expect(patch).toBeFocused();
+        await page.keyboard.press("ArrowRight");
+        await expect
+          .poll(() => patch.evaluate((node) => node.scrollLeft))
+          .toBeGreaterThan(0);
+        await page.keyboard.press("Shift+Tab");
+        await expect(wrap).toBeFocused();
       }
       await checkLayout(page);
       await page.keyboard.press("Enter");
