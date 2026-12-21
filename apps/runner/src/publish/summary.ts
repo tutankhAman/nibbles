@@ -38,6 +38,8 @@ import {
   type Change,
 } from "../../../../packages/workflows/src/change";
 
+import { job } from "./delivery";
+
 const status = z.enum([
   "prepared",
   "pushed",
@@ -72,6 +74,7 @@ const item = z
     studyRef: hash,
     gateRef: hash.nullable(),
     gate: gateSchema.nullable(),
+    preWrite: z.literal(true).optional(),
     evidenceDigest: hash,
   })
   .refine((row) => {
@@ -87,6 +90,11 @@ const item = z
       }).success ||
       row.path !== "pkgs/core/src/" + row.module + "/test.ts" ||
       row.url !== link(pr)
+    )
+      return false;
+    if (
+      row.preWrite &&
+      (!row.round || (row.state !== "prepared" && row.state !== "blocked"))
     )
       return false;
     if (gate)
@@ -172,7 +180,17 @@ function verifyStudy(
     throw Error("Study mismatch");
 }
 
-function project(vault: Vault, s: Snapshot, entry: Entry): Item {
+function stoppedBeforePush(queue: Queue, s: Snapshot, entry: Entry) {
+  if (!entry.round) return false;
+  if (
+    entry.state !== "blocked" &&
+    !(entry.state === "prepared" && s.ended !== null)
+  )
+    return false;
+  return !queue.ledger.intent(entry.shiftId, job(entry, "push").jobId);
+}
+
+function project(vault: Vault, queue: Queue, s: Snapshot, entry: Entry): Item {
   const { shiftId, ...pin } = entry;
   const { module, timezone } = scheduledWork(s, entry.slot);
   const change = changeSchema.parse(vault.read(pin.changeRef));
@@ -192,6 +210,7 @@ function project(vault: Vault, s: Snapshot, entry: Entry): Item {
   const gate = pin.gateRef ? gateSchema.parse(vault.read(pin.gateRef)) : null;
   const projection = {
     ...pin,
+    ...(stoppedBeforePush(queue, s, entry) ? { preWrite: true as const } : {}),
     module,
     timezone,
     path: change.path,
@@ -221,7 +240,7 @@ export function recordedChecks(
     return checksSchema.parse({
       shiftId,
       output,
-      publications: entries.map((entry) => project(vault, s, entry)),
+      publications: entries.map((entry) => project(vault, queue, s, entry)),
     });
   } catch {
     throw Error("Invalid publication records");
@@ -243,15 +262,10 @@ export async function refreshChecks(
   // Each gate already fans out to individual workflows. Process drafts serially.
   for (const [i, row] of report.publications.entries()) {
     if (!row.pr || (!row.gate && row.state !== "draft")) continue;
-    // A staged or preflight-blocked repair leaves its parent eligible for
-    // a fresh head check. An uncertain push needs reconciliation first.
+    // A prepared repair may already have a push in flight. Only a stopped
+    // pre-write repair can leave its parent eligible for a fresh check.
     const next = report.publications[i + 1];
-    if (
-      next?.slot === row.slot &&
-      next.state !== "prepared" &&
-      next.state !== "blocked"
-    )
-      continue;
+    if (next?.slot === row.slot && !next.preWrite) continue;
     const { pr, branch, marker, head, path } = row;
     row.current = await readGate(
       { pr, branch, marker, head, paths: [path] },

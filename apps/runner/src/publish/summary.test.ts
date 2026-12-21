@@ -5,6 +5,7 @@ import { records } from "../../../../packages/adapters/src/gate/records";
 import { analysis } from "../../../../packages/adapters/src/gate/analysis";
 import { expected } from "../../../../packages/adapters/src/gate/example";
 import { sandbox } from "./sandbox";
+import { job } from "./delivery";
 import { checksSchema, recordedChecks, refreshChecks } from "./summary";
 
 type Scene = Awaited<ReturnType<typeof sandbox>>;
@@ -270,6 +271,7 @@ test.each(["prepared", "blocked"] as const)(
     const row = pinRepair(s);
     if (state === "blocked")
       s.book.mark(s.work.lease, row, row.updated + 1, { state });
+    else stopRepair(s);
     const saved = read(s);
     const api = remote(s, s.change.head);
     const result = await refreshChecks(saved, api);
@@ -360,4 +362,49 @@ test("a lost remote read is reported separately while user cancellation aborts t
   expect(result.publications[0].current?.status).toBe("unavailable");
   expect(result.publications[0].gate?.status).toBe("ready");
   expect(JSON.stringify(result)).not.toContain("private");
+});
+
+function stopRepair({ queue, shiftId }: Scene) {
+  queue.move(shiftId, "user", 1700);
+  queue.ledger.recover(shiftId, 1710);
+  queue.move(shiftId, "finish", 1720);
+}
+test("an active or admitted repair cannot refresh an earlier green head", async () => {
+  const { s } = await fixture("failed");
+  const row = pinRepair(s);
+  const api = remote(s, s.change.head);
+  const active = read(s);
+  expect(await refreshChecks(active, api)).toEqual(active);
+  const push = job(row, "push");
+  expect(
+    s.queue.ledger.begin({
+      ...push,
+      now: 1650,
+      deadline: s.work.lease.deadline,
+    }).kind,
+  ).toBe("claimed");
+  stopRepair(s);
+  expect(s.queue.ledger.intent(s.shiftId, push.jobId)?.state).toBe("held");
+  const held = read(s);
+  expect(held.publications[1].state).toBe("prepared");
+  expect(await refreshChecks(held, api)).toEqual(held);
+  expect(api.gh.requests).toEqual([]);
+  expect(api.cloud.requests).toEqual([]);
+});
+test("an admitted repair cannot acquire a pre-write flag by editing the response", async () => {
+  const { s } = await fixture("failed");
+  const row = pinRepair(s);
+  expect(
+    s.queue.ledger.begin({
+      ...job(row, "push"),
+      now: 1650,
+      deadline: s.work.lease.deadline,
+    }).kind,
+  ).toBe("claimed");
+  stopRepair(s);
+  const saved = read(s);
+  const api = remote(s, s.change.head);
+  expect(await refreshChecks(saved, api)).toEqual(saved);
+  Object.assign(saved.publications[1], { preWrite: true });
+  await expect(refreshChecks(saved, api)).rejects.toThrow();
 });
