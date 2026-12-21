@@ -47,6 +47,7 @@ const help = [
   "  replay <study.json> [--json]             (offline)",
   "Independent runner",
   "  runner   (foreground, resumes unfinished shifts)",
+  "  dashboard [--port n]   (terminal only, default 4318, 0 picks a free port)",
   ...remoteHelp,
   ...snapshotHelp,
 ];

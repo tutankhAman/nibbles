@@ -51,6 +51,10 @@ async function main(args: string[]) {
       replayPorts,
       provider: createMetaProvider,
     };
+    if (command === "dashboard") {
+      const { dashboard } = await import("./dashboard");
+      return await dashboard(args, io);
+    }
     if (command === "runner") return await foreground(args, io);
     if (command === "reconcile") return await reconcile(args, io);
     if (command === "backup" || command === "restore")
