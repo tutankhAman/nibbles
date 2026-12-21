@@ -298,7 +298,19 @@ export async function remote(
         ? await observe(stored, io, open)
         : stored;
     if (json) io.out(JSON.stringify(result));
-    else lines(result).forEach((line) => io.out(line));
+    else {
+      lines(result).forEach((line) => io.out(line));
+      if (
+        request.op === "start" &&
+        result &&
+        "kind" in result &&
+        result.kind !== "conflict"
+      ) {
+        io.progress(
+          `Start the dashboard with bun run nibbles dashboard, then open http://127.0.0.1:4318/shifts/${result.shiftId}`,
+        );
+      }
+    }
     return exitCode(result);
   } catch (error) {
     const message = publicError(error, "invalid").message;

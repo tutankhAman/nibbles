@@ -105,11 +105,21 @@ test("explicit starts select the default or named module and reuse keys", async 
   expect(
     (await run("start", "--live", "--key", "start.1", "--json")).text,
   ).toEqual(start.text);
+  expect(start.err).toEqual([]);
   const duplicate = await run("start", "--live");
+  expect(duplicate.code).toBe(0);
+  expect(duplicate.out).toHaveLength(1);
+  expect(duplicate.out[0]).toContain("existing");
+  expect(duplicate.out[0]).toContain(JSON.parse(start.text).shiftId);
+  expect(duplicate.err.join("\n")).toContain("nibbles dashboard");
+  expect(duplicate.err.join("\n")).toContain(
+    "http://127.0.0.1:4318/shifts/" + JSON.parse(start.text).shiftId,
+  );
   expect(duplicate.text).toContain("existing");
   const conflict = await run("start", "--live", "--module", "isWithinYear");
   expect(conflict.code).toBe(1);
   expect(conflict.text).toContain("conflict");
+  expect(conflict.err.join("\n")).not.toContain("nibbles dashboard");
 });
 
 test("invalid options and unsafe plans never contact the runner", async () => {
