@@ -135,9 +135,11 @@ export function bind(db: Database, options: DurableConfig) {
     })
     .immediate();
 
+  const committed = new Map<string, string>();
   function active() {
     config.assertActive();
     check(isDeepStrictEqual(read.get(runId), run));
+    for (const [node, ref] of committed) check(config.refFor(node) === ref);
   }
   function transaction<T>(write: () => T): T {
     return safe(() =>
@@ -150,7 +152,10 @@ export function bind(db: Database, options: DurableConfig) {
     );
   }
   function ref(node: string) {
-    return hash.parse(config.refFor(node));
+    const value = hash.parse(config.refFor(node));
+    check(!committed.has(node) || committed.get(node) === value);
+    committed.set(node, value);
+    return value;
   }
   return { db, config, run, active, transaction, ref };
 }

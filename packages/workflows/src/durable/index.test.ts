@@ -206,6 +206,20 @@ test("changed session, input, workflow version or committed job cannot silently 
   expect(() => durableOmega(db, config)).toThrow(DurableStateError);
 });
 
+test("a completed agent result cannot be rebound while its next checkpoint is pending", async () => {
+  const { run, refs, calls } = fixture();
+  await expect(
+    run({
+      boundary(stage, seq) {
+        if (stage === "after-checkpoint" && seq === 2)
+          refs.set("planner", digest("other"));
+      },
+    }),
+  ).rejects.toThrow(failure);
+  expect(calls).toEqual(["planner"]);
+  expect(db.query("SELECT seq FROM omega_runs").values()).toEqual([[2]]);
+});
+
 test("an expired owner cannot continue after its successor takes the next generation", async () => {
   const { config, provider, handlers, calls, pause } = fixture();
   await pause(2);
