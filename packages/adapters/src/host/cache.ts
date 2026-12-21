@@ -58,22 +58,57 @@ function installation(root: string): Installation {
   };
 }
 
+async function docker(
+  cwd: string,
+  options: HostOptions,
+  timeoutMs: number,
+  ...args: string[]
+) {
+  checkAbort(options);
+  const { exec = execute, signal } = options;
+  const result = await exec({
+    argv: ["docker", ...args],
+    env: minimalEnv(),
+    cwd,
+    signal,
+    timeoutMs,
+  });
+  checkAbort(options);
+  if (result.code !== 0) invalid();
+}
+
+function pullImage(cwd: string, options: HostOptions) {
+  return checked("Docker image pull failed", () =>
+    docker(cwd, options, 600_000, "pull", image),
+  );
+}
+
+async function ensureCachedImage(cwd: string, options: HostOptions) {
+  try {
+    await docker(
+      cwd,
+      options,
+      10_000,
+      "image",
+      "inspect",
+      "--format",
+      "{{.Id}}",
+      image,
+    );
+  } catch {
+    checkAbort(options);
+    if (options.offline)
+      throw new PreparationError("Offline image unavailable");
+    await pullImage(cwd, options);
+  }
+}
+
 async function dependencies(
   { root: cwd, targetDir, toolsDir }: Installation,
-  { exec = execute, signal }: HostOptions,
+  options: HostOptions,
 ) {
-  const docker = async (...args: string[]) => {
-    checkAbort({ signal });
-    const result = await exec({
-      argv: ["docker", ...args],
-      env: minimalEnv(),
-      cwd,
-      signal,
-      timeoutMs: 600_000,
-    });
-    if (result.code !== 0) invalid();
-  };
-  await checked("Docker image pull failed", () => docker("pull", image));
+  const { exec = execute } = options;
+  await pullImage(cwd, options);
   for (const [dir, script] of [
     [targetDir, targetScript],
     [toolsDir, toolsScript],
@@ -81,6 +116,9 @@ async function dependencies(
     const name = `nibbles-${randomUUID()}`;
     try {
       await docker(
+        cwd,
+        options,
+        600_000,
         "run",
         "--rm",
         "--pull=never",
@@ -225,6 +263,7 @@ export async function prepareWithSources(
     if (!created) {
       await checkVersion(stable.root);
       await verify(stable, options, sources);
+      await ensureCachedImage(stable.root, options);
     }
     return stable;
   } catch (error) {

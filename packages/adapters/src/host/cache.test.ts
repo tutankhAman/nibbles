@@ -143,16 +143,109 @@ test("publishes a private pinned installation after two isolated installs", asyn
   expect(names.size).toBe(2);
 });
 
+const inspect = ["docker", "image", "inspect", "--format", "{{.Id}}", image];
+const imageCommands = () => calls.filter((c) => c.argv[0] === "docker");
+
 test("offline and online reuse verify locally without the toolchain", async () => {
   const ready = await setup();
+  const { signal } = new AbortController();
   for (const offline of [true, false]) {
     calls = [];
     expect(
-      await prepareWithSources(root, "missing", { exec, offline }, sources),
+      await prepareWithSources(
+        root,
+        "missing",
+        { exec, offline, signal },
+        sources,
+      ),
     ).toEqual(ready);
-    expect(calls.length).toBeGreaterThan(0);
-    for (const c of calls) expect(c.argv).toContain("rev-parse");
+    expect(calls.length).toBeGreaterThan(1);
+    for (const c of calls.slice(0, -1)) expect(c.argv).toContain("rev-parse");
+    expect(imageCommands()).toEqual([
+      {
+        argv: inspect,
+        cwd: ready.root,
+        env: minimalEnv(),
+        signal,
+        timeoutMs: 10_000,
+      },
+    ]);
   }
+});
+
+const missingImage: Execute = async (command) => {
+  const result = await exec(command);
+  return command.argv[1] === "image"
+    ? { ...result, code: 1, stderr: "private" }
+    : result;
+};
+
+test.each(["missing", "unreachable"])(
+  "offline replay reports image issues (%s) without a pull",
+  async (problem) => {
+    await setup();
+    calls = [];
+    await expect(
+      setup({
+        offline: true,
+        exec: async (c) => {
+          const result = await missingImage(c);
+          if (problem === "unreachable" && c.argv[1] === "image")
+            throw Error("private");
+          return result;
+        },
+      }),
+    ).rejects.toThrow(/^Offline image unavailable$/);
+    expect(imageCommands().map((c) => c.argv)).toEqual([inspect]);
+  },
+);
+
+test("online preparation restores the pinned image without reinstalling", async () => {
+  const ready = await setup();
+  calls = [];
+  expect(await setup({ exec: missingImage })).toEqual(ready);
+  const docker = imageCommands();
+  expect(docker.map((c) => c.argv)).toEqual([
+    inspect,
+    ["docker", "pull", image],
+  ]);
+  expect(docker[1]).toMatchObject({
+    cwd: ready.root,
+    env: minimalEnv(),
+    timeoutMs: 600_000,
+  });
+  for (const c of calls.slice(0, -2)) expect(c.argv).toContain("rev-parse");
+});
+
+test("failed image recovery leaves a reusable cache and hides diagnostics", async () => {
+  const ready = await setup();
+  calls = [];
+  await expect(
+    setup({
+      exec: async (c) => {
+        if (c.argv[1] === "pull") throw Error("private");
+        return missingImage(c);
+      },
+    }),
+  ).rejects.toThrow(/^Docker image pull failed$/);
+  expect(await setup({ offline: true })).toEqual(ready);
+});
+
+test("cancellation while inspecting a missing image prevents a pull", async () => {
+  await setup();
+  calls = [];
+  const controller = new AbortController();
+  await expect(
+    setup({
+      signal: controller.signal,
+      exec: async (c) => {
+        const result = await missingImage(c);
+        if (c.argv[1] === "image") controller.abort("private");
+        return result;
+      },
+    }),
+  ).rejects.toThrow(/^Preparation aborted$/);
+  expect(imageCommands().map((c) => c.argv)).toEqual([inspect]);
 });
 
 for (const change of [
