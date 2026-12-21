@@ -1,0 +1,304 @@
+import { expect, test, mock } from "bun:test";
+import type {
+  AgentWorkflowCheckpoint,
+  ModelProvider,
+  ModelResponse,
+} from "@future-agi/omega-core";
+import { digest, fingerprint, makeMutation } from "../../contracts/src";
+import { investigate, type Tasks, type Ports, type Step } from "./investigate";
+import type { Observation } from "./proof";
+
+const scope = {
+  shiftId: crypto.randomUUID(),
+  module: "isWithinInterval",
+  timezone: "UTC",
+};
+const reportDigest = digest("report");
+const pass: Observation = {
+  outcome: "passed",
+  passed: 3,
+  failed: 0,
+  skipped: 0,
+  detail: "",
+  reportDigest,
+};
+const survivor = makeMutation({
+  module: scope.module,
+  sourceDigest: digest("source"),
+  operator: "EqualityOperator",
+  start: { line: 1, column: 2 },
+  end: { line: 1, column: 4 },
+  replacement: "<",
+  status: "Survived",
+  reportId: "1",
+});
+const hidden = makeMutation({
+  ...survivor,
+  replacement: ">",
+  reportId: "2",
+  status: "Killed",
+});
+const title = "Includes the start";
+const originalTest = "// private original\n";
+const block = `it("${title}", () => expect(isWithinInterval(0, {start:0,end:1})).toBe(true));\n`;
+const path = `pkgs/core/src/${scope.module}/test.ts`;
+const diff = `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,0 +2 @@\n+${block}`;
+const sample = {
+  failed: false,
+  numRuns: 100,
+  counterexample: null,
+  reportDigest,
+};
+function setup(
+  choice = "1",
+  planner: ModelResponse = {
+    content: "boundary",
+    usage: { inputTokens: 0, reasoningTokens: 7 },
+    raw: "private",
+  },
+) {
+  const results = new Map<string, string>();
+  const steps = new Map<string, Step>();
+  const refs = new Map<string, string>();
+  const tasks: Tasks = {
+    async perform(step, run) {
+      const ref = refs.get(step.key);
+      if (ref) {
+        expect(step).toEqual(steps.get(step.key)!);
+        return JSON.parse(results.get(ref)!);
+      }
+      const result = await run();
+      const id = fingerprint(result);
+      results.set(id, JSON.stringify(result));
+      refs.set(step.key, id);
+      steps.set(step.key, step);
+      return result;
+    },
+    read(ref) {
+      return JSON.parse(results.get(ref)!);
+    },
+  };
+  const generate = mock<ModelProvider["generate"]>(async (req) =>
+    req.agent.id === "planner" ? planner : { content: choice },
+  );
+  const provider: ModelProvider = {
+    id: "fixture",
+    supports: ["text"],
+    generate,
+  };
+  const ports: Ports = {
+    test: mock<Ports["test"]>(async (_, opts) => {
+      if (opts?.mutation && (opts.testSource || opts.mutation.id === hidden.id))
+        return { ...pass, outcome: "assertion", failed: 1 };
+      return { ...pass, passed: opts?.testSource ? 4 : 3 };
+    }),
+    signals: async () => ({
+      status: "unavailable",
+      revision: null,
+      coverage: null,
+      issues: null,
+      complexity: null,
+      ncloc: null,
+    }),
+    scan: mock(async () => ({ mutations: [hidden, survivor], reportDigest })),
+    generate: mock<Ports["generate"]>(async () => ({
+      proposal: {
+        title,
+        args: [0, { start: 0, end: 1 }],
+        result: "value",
+        expected: true,
+      },
+      model: "gpt-6.3-astra",
+      usage: {
+        inputTokens: 1,
+        outputTokens: 2,
+        estimatedUsdMicros: null,
+        coveredUsdMicros: null,
+      },
+    })),
+    patch: mock<Ports["patch"]>(async () => ({
+      originalTest,
+      testSource: originalTest + block,
+      patch: {
+        version: 1,
+        path,
+        module: scope.module,
+        title,
+        diff,
+        id: digest(diff),
+        testId: digest(block),
+        beforeDigest: digest(originalTest),
+        afterDigest: digest(originalTest + block),
+      },
+    })),
+    property: mock(async () => ({
+      seed: 1729,
+      original: sample,
+      mutant: sample,
+    })),
+  };
+  const run = (
+    options?: Parameters<typeof investigate>[4],
+    input: Parameters<typeof investigate>[0] = scope,
+  ) => investigate(input, provider, ports, tasks, options);
+  return { run, ports, steps, generate, results, refs };
+}
+
+test("cancellation during replay stops before the next test", async () => {
+  const { run, ports, steps } = setup();
+  const controller = new AbortController();
+  const execute = ports.test;
+  ports.test = async (name, options) => {
+    if (options?.mutation) controller.abort();
+    return execute(name, options);
+  };
+  await expect(run({ signal: controller.signal })).rejects.toThrow();
+  expect(execute).toHaveBeenCalledTimes(2);
+  expect(steps.has("proof")).toBeFalse();
+});
+
+test("ranks before selection and prefers a related hidden edit over an exposed survivor", async () => {
+  const { run, ports } = setup();
+  const other = makeMutation({
+    ...survivor,
+    operator: "StringLiteral",
+    replacement: "true",
+    reportId: "3",
+  });
+  ports.scan = async () => ({
+    mutations: [other, hidden, survivor],
+    reportDigest,
+  });
+  const study = await run();
+  expect(study?.finding?.mutation.id).toBe(survivor.id);
+  expect(study?.holdout?.mutationId).toBe(hidden.id);
+});
+test("Omega resumes after engineering and publishes linked local evidence once", async () => {
+  const { run, ports, steps, generate, results, refs } = setup();
+  const drain = new AbortController();
+  let saved = "";
+  function onCheckpoint(cp: AgentWorkflowCheckpoint) {
+    saved = JSON.stringify(cp);
+    if (cp.completedNodeIds.includes("engineer")) drain.abort();
+  }
+  expect(await run({ drain: drain.signal, onCheckpoint })).toBeNull();
+  const study = await run({ checkpoint: JSON.parse(saved) });
+  expect(study).toMatchObject({
+    ...scope,
+    focus: "boundary",
+    baseline: pass,
+    proposal: { model: "gpt-6.3-astra" },
+    finding: { mutation: survivor, proof: { verdict: "verified" } },
+    holdout: { mutationId: hidden.id, outcome: "already-detected" },
+    property: { seed: 1729 },
+  });
+  expect(await run()).toEqual(study);
+  expect(generate).toHaveBeenCalledTimes(2);
+  expect(ports.generate).toHaveBeenCalledTimes(1);
+  expect(ports.test).toHaveBeenCalledTimes(7);
+  expect(ports.patch).toHaveBeenCalledTimes(1);
+  expect(
+    [...steps.values()].filter((s) => s.charge).map((s) => s.charge),
+  ).toEqual(["meta", "meta", "tirion"]);
+  expect(JSON.parse(results.get(refs.get("planner")!)!)).toEqual({
+    content: "boundary",
+    usage: { inputTokens: 0, reasoningTokens: 7 },
+  });
+  expect(JSON.stringify([...results.values()])).not.toContain("private");
+});
+test("no gap still publishes without generation or proof runs", async () => {
+  const { run, ports, steps } = setup("NONE");
+  ports.scan = async () => ({ reportDigest, mutations: [hidden] });
+  expect(await run()).toMatchObject({
+    finding: null,
+    proposal: null,
+    holdout: null,
+    property: null,
+    mutations: [hidden],
+  });
+  expect(ports.test).toHaveBeenCalledTimes(1);
+  expect(ports.generate).not.toHaveBeenCalled();
+  expect(steps.get("engineer")?.charge).toBeUndefined();
+});
+test("failed baseline, missing required signals, invalid scope and cancellation block dispatch", async () => {
+  const { run, ports, generate } = setup();
+  for (const change of [
+    { timezone: "bad/TZ" },
+    { module: "../x" },
+    { shiftId: "x" },
+  ])
+    await expect(run(undefined, { ...scope, ...change })).rejects.toThrow();
+  await expect(run({ signal: AbortSignal.abort() })).rejects.toThrow();
+  expect(ports.test).not.toHaveBeenCalled();
+  await expect(
+    run(undefined, { ...scope, requireSonar: true }),
+  ).rejects.toThrow();
+  expect(generate).not.toHaveBeenCalled();
+  expect(ports.scan).not.toHaveBeenCalled();
+  const bad = setup();
+  bad.ports.test = async () => ({ ...pass, passed: 0 });
+  await expect(bad.run()).rejects.toThrow();
+  expect(bad.steps.has("signals")).toBeFalse();
+});
+test("unsafe responses never commit", async () => {
+  for (const response of [
+    { content: "boundary private" },
+    {
+      content: "boundary",
+      toolCalls: [{ id: "1", name: "scan", arguments: {} }],
+    },
+  ]) {
+    const { run, steps } = setup("1", response);
+    await expect(run()).rejects.toThrow();
+    expect(steps.has("planner")).toBeFalse();
+  }
+  const invalid = setup("2");
+  await expect(invalid.run()).rejects.toThrow();
+  expect(invalid.steps.has("investigator")).toBeFalse();
+});
+test("rejects substituted scan before generation", async () => {
+  const { run, ports, refs, results } = setup();
+  const scan = ports.scan;
+  ports.scan = async (name) => ({
+    ...(await scan(name)),
+    mutations: [{ ...survivor, id: hidden.id }],
+  });
+  await expect(run()).rejects.toThrow();
+  ports.scan = scan;
+  const drain = new AbortController();
+  let saved = "";
+  await run({
+    drain: drain.signal,
+    onCheckpoint(cp) {
+      saved = JSON.stringify(cp);
+      if (cp.completedNodeIds.includes("scan")) drain.abort();
+    },
+  });
+  const ref = refs.get("scan")!;
+  results.set(ref, results.get(ref)!.replace("boundary", "calendar"));
+  await expect(run({ checkpoint: JSON.parse(saved) })).rejects.toThrow();
+  expect(ports.generate).not.toHaveBeenCalled();
+});
+test("rejected proof retains proposal but skips supplements", async () => {
+  const { run, ports } = setup();
+  ports.test = async (_, opts) => ({
+    ...pass,
+    passed: opts?.testSource ? 4 : 3,
+  });
+  const study = await run();
+  expect(study?.finding?.proof.verdict).toBe("rejected");
+  expect(study?.proposal?.proposal.title).toBe(title);
+  expect(study?.holdout).toBeNull();
+  expect(ports.property).not.toHaveBeenCalled();
+});
+
+test("rejects a partial property result before committing a verified study", async () => {
+  const { run, ports, steps } = setup();
+  ports.property = async () => ({
+    seed: 1729,
+    original: { ...sample, numRuns: 1 },
+    mutant: sample,
+  });
+  await expect(run()).rejects.toThrow();
+  expect(steps.has("publish")).toBeFalse();
+});
