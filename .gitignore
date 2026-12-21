@@ -17,3 +17,10 @@ traces/
 *.log
 .DS_Store
 Thumbs.db
+!.env.example
+.scannerwork/
+.omega/
+.tirion/
+.nibbles/
+playwright-report/
+test-results/
