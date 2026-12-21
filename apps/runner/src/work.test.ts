@@ -343,3 +343,26 @@ test("a receipt from a different provider cannot release an unknown charge", asy
     reservedTokens: 8192,
   });
 });
+
+test("ranked work uses scheduled modules and binds checkpoint identity to the ranking reference", () => {
+  const { q, v, s } = setup({
+    mode: "shift",
+    modules: ["getMonth", "isLeapYear"],
+    timezones: ["UTC", "Asia/Kolkata"],
+  });
+  const order = s.plan.modules.toReversed();
+  const ranked = (ref: string, slot = 0) =>
+    new Work(
+      q,
+      v,
+      { ...s, schedule: { ref, order }, slot },
+      { now: () => 5040 },
+    );
+  const first = ranked(fingerprint("one"));
+  expect(first.scope).toMatchObject({ module: "isLeapYear", timezone: "UTC" });
+  expect(ranked(fingerprint("one"), 2).scope).toMatchObject({
+    module: "isLeapYear",
+    timezone: "Asia/Kolkata",
+  });
+  expect(first.inputDigest).not.toBe(ranked(fingerprint("two")).inputDigest);
+});

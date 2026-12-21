@@ -1,5 +1,6 @@
 import { AccountedRejection } from "../../../packages/contracts/src/rejection";
-import { fingerprint, workAt } from "../../../packages/contracts/src";
+import { scheduledWork } from "../../../packages/storage/src/shifts/schedule";
+import { fingerprint } from "../../../packages/contracts/src";
 import {
   LeaseLostError,
   type Claim,
@@ -61,14 +62,15 @@ export class Work implements Tasks {
     readonly lease: Snapshot,
     readonly options: WorkOptions,
   ) {
-    const { shiftId, plan, slot, digest } = lease;
-    this.scope = { shiftId, ...workAt(plan, slot) };
+    const { shiftId, slot, digest, schedule } = lease;
+    this.scope = { shiftId, ...scheduledWork(lease, slot) };
     this.sessionId = fingerprint(this.scope);
     this.runId = fingerprint({ shiftId, slot });
     this.inputDigest = fingerprint({
       sessionId: this.sessionId,
       version: 1,
       digest,
+      ...(schedule ? { schedule: schedule.ref } : {}),
     });
   }
   private reject(reason: Failure): never {

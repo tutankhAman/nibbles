@@ -10,6 +10,10 @@ import type {
   Receipt,
   Snapshot,
 } from "../../../../packages/storage/src/shifts/registry";
+import {
+  scheduleSchema,
+  validSchedule,
+} from "../../../../packages/storage/src/shifts/schedule";
 import type { Totals } from "../../../../packages/storage/src/ledger";
 
 const messages = {
@@ -94,37 +98,40 @@ const receipt = z.strictObject({
   revision: count,
   state,
 }) satisfies z.ZodType<Receipt>;
-const snapshot = z.strictObject({
-  shiftId,
-  repo: count,
-  plan: planSchema,
-  digest: hash,
-  revision: count,
-  created: count,
-  deadline: count,
-  updated: count,
-  heartbeat: count,
-  ended: count.nullable(),
-  slot: count,
-  epoch: count,
-  planned: count,
-  accepted: count,
-  blocked: count,
-  state,
-  desired: z.enum(["run", "pause", "end"]),
-  reason: z
-    .enum([
-      "user",
-      "deadline",
-      "budget",
-      "storage",
-      "preflight",
-      "scope",
-      "worker",
-      "clock",
-    ])
-    .nullable(),
-}) satisfies z.ZodType<Snapshot>;
+const snapshot = z
+  .strictObject({
+    shiftId,
+    repo: count,
+    plan: planSchema,
+    schedule: scheduleSchema.optional(),
+    digest: hash,
+    revision: count,
+    created: count,
+    deadline: count,
+    updated: count,
+    heartbeat: count,
+    ended: count.nullable(),
+    slot: count,
+    epoch: count,
+    planned: count,
+    accepted: count,
+    blocked: count,
+    state,
+    desired: z.enum(["run", "pause", "end"]),
+    reason: z
+      .enum([
+        "user",
+        "deadline",
+        "budget",
+        "storage",
+        "preflight",
+        "scope",
+        "worker",
+        "clock",
+      ])
+      .nullable(),
+  })
+  .refine(validSchedule) satisfies z.ZodType<Snapshot>;
 const totals = z.strictObject({
   requests: count,
   tokens: count,
@@ -137,7 +144,7 @@ const totals = z.strictObject({
   coveredUsdMicros: count,
 }) satisfies z.ZodType<Totals>;
 const status = snapshot
-  .extend({
+  .safeExtend({
     totals,
     latest: timeline.nullable(),
     checkpoint: count,
