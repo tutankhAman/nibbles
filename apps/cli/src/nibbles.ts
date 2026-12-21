@@ -17,6 +17,8 @@ const clients = new Set([
   "end",
   "checks",
   "events",
+  "logs",
+  "report",
   "export",
 ]);
 

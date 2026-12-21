@@ -23,6 +23,8 @@ import {
   publicError,
   type Reply,
 } from "../../runner/src/rpc/protocol";
+import { logs } from "./logs";
+import { displayReport } from "./display-report";
 
 type Io = {
   dataRoot: string;
@@ -40,6 +42,8 @@ export const remoteHelp = [
   "  pause|resume|end <id> [--revision n] [--key k]",
   "  checks <id> [--refresh]",
   "  events <id> [--after n] [--limit n]",
+  "  logs <id> [--after n] [--follow] [--json]",
+  "  report <id> [--markdown | --json]",
   "  export <id>   (JSONL)",
   "  Add --json for machine-readable output.",
 ];
@@ -275,6 +279,14 @@ export async function remote(
   open: ReadApi = forkApi,
 ): Promise<number> {
   const argv = args.filter((arg) => arg !== "--json");
+  if (argv[0] === "logs")
+    return logs(args, io, (request, signal) =>
+      sendRunner(io.dataRoot, request, signal),
+    );
+  if (argv[0] === "report")
+    return displayReport(args, io, (shiftId, signal) =>
+      sendRunner(io.dataRoot, { op: "report", shiftId }, signal),
+    );
   const json = argv.length !== args.length;
   try {
     requireValid(args.length - argv.length <= 1);
