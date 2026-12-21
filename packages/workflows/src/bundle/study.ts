@@ -5,10 +5,16 @@ import {
   renderTest,
   type propose,
 } from "../../../adapters/src/engineer";
-import { signalsSchema, type Signals } from "../../../adapters/src/signals";
+import {
+  hasRankingMetrics,
+  rankSurvivors,
+  signalsSchema,
+  type Signals,
+} from "../../../adapters/src/signals";
 import {
   digest,
   findingSchema,
+  forkBase,
   moduleName,
   mutationSchema,
   proofSchema,
@@ -30,6 +36,7 @@ export type Study = {
   baseline: Observation;
   reportDigest: string;
   mutations: Mutation[];
+  localScan?: z.infer<typeof localScan>;
   proposal: Awaited<ReturnType<typeof propose>> | null;
   finding: Finding | null;
   property: { seed: number; original: Sample; mutant: Sample } | null;
@@ -73,10 +80,56 @@ function safeReason(reason: string) {
       run.shape.outcome.safeParse(parts[1]).success)
   );
 }
-const baseline = run
-  .omit({ stage: true, mutationId: true })
+const observation = run.omit({ stage: true, mutationId: true });
+export const baselineSchema = observation
   .extend({ detail: z.enum(["", "Tests passed"]) })
   .refine((r) => r.outcome === "passed" && r.passed > 0 && r.failed === 0);
+
+export const localSignals = signalsSchema.refine((s) =>
+  hasRankingMetrics(s, forkBase),
+);
+const rerun = z.strictObject({ mutationId: hash, run: observation });
+const localScan = z.strictObject({
+  control: rerun.nullable(),
+  survivor: rerun.nullable(),
+});
+
+export function localCandidates(mutations: Mutation[]) {
+  let control: Mutation | undefined;
+  for (const m of mutations)
+    if (m.status === "Killed" && (!control || m.id < control.id)) control = m;
+  const survivor = rankSurvivors(mutations, "calendar").at(0);
+  return { control, survivor };
+}
+
+export function localRerun(mutation: Mutation) {
+  return rerun.extend({
+    mutationId: z.literal(mutation.id),
+    run: localObservation(mutation.module),
+  });
+}
+
+export function localObservation(module: string) {
+  return observation.refine(
+    (r) =>
+      safeDetail(module, r.detail) &&
+      (r.outcome !== "passed" || (r.passed > 0 && r.failed === 0)),
+  );
+}
+
+function localEvidence(study: Study, checks: NonNullable<Study["localScan"]>) {
+  const candidates = localCandidates(study.mutations);
+  return (
+    study.focus === "calendar" &&
+    localSignals.safeParse(study.signals).success &&
+    (["control", "survivor"] as const).every((key) => {
+      const mutation = candidates[key];
+      return mutation
+        ? localRerun(mutation).safeParse(checks[key]).success
+        : checks[key] === null;
+    })
+  );
+}
 const count = z.int().nonnegative();
 export const responseSchema = z.strictObject({
   proposal: proposalSchema,
@@ -151,15 +204,7 @@ function validExtras(
   return status === "Killed" || status === "Survived";
 }
 
-function linked({
-  module,
-  mutations,
-  proposal,
-  finding,
-  baseline,
-  property,
-  holdout,
-}: Study) {
+export function scanPopulation(module: string, mutations: Mutation[]) {
   const population = new Map(mutations.map((m) => [m.id, m]));
   if (
     population.size !== mutations.length ||
@@ -168,6 +213,16 @@ function linked({
         m.module !== module || m.sourceDigest !== mutations[0].sourceDigest,
     )
   )
+    return;
+  return population;
+}
+
+function linked(study: Study) {
+  const { module, mutations, proposal, finding, baseline, property, holdout } =
+    study;
+  const population = scanPopulation(module, mutations);
+  if (!population) return false;
+  if (study.localScan && (finding || !localEvidence(study, study.localScan)))
     return false;
   if (!finding) return !proposal && !property && !holdout;
   const { mutation } = finding;
@@ -189,9 +244,10 @@ const schema = z
     timezone: timeZone,
     focus: z.enum(["boundary", "calendar", "comparison", "conversion"]),
     signals: signalsSchema,
-    baseline,
+    baseline: baselineSchema,
     reportDigest: hash,
     mutations: z.array(mutationSchema),
+    localScan: localScan.optional(),
     proposal: responseSchema.nullable(),
     finding: findingSchema.nullable(),
     property: z
