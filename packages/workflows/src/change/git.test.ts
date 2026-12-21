@@ -12,7 +12,9 @@ import {
 import { dirname, join } from "node:path";
 import { digest } from "../../../contracts/src";
 import { example } from "../bundle/example";
-import { group } from "./candidate";
+import { appendDiff, group } from "./candidate";
+import { renderTest } from "../../../adapters/src/engineer";
+import { verifyTest } from "../proof";
 import { replay } from "./replay";
 import { pair } from "./fixtures";
 import { OfflineGit } from "./git";
@@ -90,6 +92,7 @@ async function fixture() {
     originalTest,
     testSource,
     inspect,
+    git,
     file,
     record,
     run,
@@ -127,31 +130,81 @@ test("plumbing writes one deterministic test commit without a checkout, index, o
   expect(readFileSync(file, "utf8")).toBe(originalTest);
 });
 
-test("a repair replaces only the verified test addition on one previous commit", async () => {
-  const { db, record, base, originalTest, testSource, inspect, run } =
-    await fixture();
+async function repair(value: number) {
+  const { study, originalTest, patch, test: run } = await example();
+  const proposal = study.proposal!.proposal;
+  proposal.args[0] = value;
+  const { testSource } = renderTest(study.module, originalTest, proposal);
+  const diff = appendDiff(patch.path, originalTest, testSource);
+  const enhanced = {
+    ...patch,
+    diff,
+    id: digest(diff),
+    afterDigest: digest(testSource),
+    testId: digest(testSource.slice(originalTest.length)),
+  };
+  study.finding = await verifyTest(
+    run,
+    study.finding!.mutation,
+    enhanced,
+    originalTest,
+    testSource,
+  );
+  const proofs = await replay(group([study]), originalTest, testSource, run);
+  return {
+    record: {
+      module: study.module,
+      path: patch.path,
+      proofs,
+      afterDigest: digest(testSource),
+    },
+    testSource,
+  };
+}
+
+test("an initial commit and two successive repairs may address the same mutation", async () => {
+  const { db, base, originalTest, inspect } = await fixture();
+  let parent = base;
+  for (const value of [6, 7, 8]) {
+    const { record, testSource } = await repair(value);
+    const head = await db.commit(
+      record,
+      originalTest,
+      testSource,
+      parent,
+      at + 1000 * value,
+    );
+    await db.verify(record, originalTest, testSource, parent, head);
+    expect(inspect("rev-parse", head + "^")).toBe(parent);
+    expect(inspect("show", head + ":" + record.path)).toBe(
+      testSource.trimEnd(),
+    );
+    await expect(
+      db.commit(record, originalTest, testSource, head, at + 10000),
+    ).rejects.toThrow();
+    parent = head;
+  }
+  const third = await repair(9);
+  await expect(
+    db.commit(third.record, originalTest, third.testSource, parent, at + 10000),
+  ).rejects.toThrow();
+});
+
+test("a repair cannot silently change mutation identity", async () => {
+  const { db, record, base, originalTest, testSource, run } = await fixture();
   const parent = await db.commit(record, originalTest, testSource, base, at);
   const {
     studies: [, second],
   } = await pair();
-  const source = testSource
-    .replace(record.proofs[0].proposal.title, second.proposal!.proposal.title)
-    .replace("(6,", "(5,")
-    .replace("false", "true");
+  const source = renderTest(
+    second.module,
+    originalTest,
+    second.proposal!.proposal,
+  ).testSource;
   const proofs = await replay(group([second]), originalTest, source, run);
   const next = { ...record, proofs, afterDigest: digest(source) };
-  const head = await db.commit(next, originalTest, source, parent, at + 1000);
-  await db.verify(next, originalTest, source, parent, head);
-  expect(inspect("rev-parse", head + "^")).toBe(parent);
-  expect(inspect("show", head + ":" + record.path)).toBe(source.trimEnd());
   await expect(
     db.commit(next, originalTest, source, parent, at + 1000),
-  ).resolves.toBe(head);
-  await expect(
-    db.commit(record, originalTest, testSource, head, at + 2000),
-  ).rejects.toThrow();
-  await expect(
-    db.commit(record, originalTest, testSource, parent, at + 1000),
   ).rejects.toThrow();
 });
 
@@ -209,4 +262,50 @@ test("a lookalike commit with an unrelated message is not an eligible repair par
       at,
     ),
   ).rejects.toThrow();
+});
+
+test("neither a merge nor a second path can hide in a repair ancestor", async () => {
+  const {
+    db,
+    record,
+    base,
+    originalTest,
+    testSource,
+    inspect,
+    file,
+    install,
+    git,
+  } = await fixture();
+  const first = await db.commit(record, originalTest, testSource, base, at);
+  const tree = inspect("rev-parse", first + "^{tree}");
+  const message = inspect("show", "--format=%B", "--no-patch", first);
+  const make = (tree: string, ...extra: string[]) =>
+    inspect(
+      "-c",
+      "user.name=Nibbles",
+      "-c",
+      "user.email=noreply@users.noreply.github.com",
+      "commit-tree",
+      tree,
+      "-p",
+      base,
+      ...extra,
+      "-m",
+      message,
+    );
+  const merge = make(tree, "-p", first);
+  writeFileSync(file, testSource);
+  writeFileSync(join(install.root, ".oxfmtrc.json"), "changed");
+  git("add", "--", record.path, ".oxfmtrc.json");
+  const changed = git("write-tree");
+  cpSync(join(install.root, ".git/objects"), join(install.gitDir, "objects"), {
+    recursive: true,
+  });
+  const unrelated = make(changed);
+  const next = await repair(7);
+  for (const parent of [merge, unrelated]) {
+    await expect(
+      db.commit(next.record, originalTest, next.testSource, parent, at + 1000),
+    ).rejects.toThrow();
+  }
 });

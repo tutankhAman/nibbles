@@ -4,7 +4,7 @@ import {
   type Installation,
 } from "../../../adapters/src/host";
 import { digest, moduleName } from "../../../contracts/src";
-import { check, maxTests } from "./candidate";
+import { check } from "./candidate";
 import { sha, type Change } from "./schema";
 
 type CommitEvidence = Pick<
@@ -16,14 +16,21 @@ const name = "Nibbles",
 function heading(module: string, test: string) {
   return `Cover ${module} edge cases\n\nTest content ${digest(test)}\n`;
 }
-function validBody(body: string, prefix: string) {
+function validBody(body: string, prefix: string, record: CommitEvidence) {
   if (!body.startsWith(prefix + "\n") || !body.endsWith("\n")) return false;
   const sections = body.slice(prefix.length + 1, -1).split("\n\n");
   const proof =
-    /^Detected mutation [a-f0-9]{64}\n[1-9]\d* tests passed twice and passed quality checks\.\nOnly the intended assertion failed against this mutation\.\nStudy [a-f0-9]{64}\nProof [a-f0-9]{64}$/;
+    /^[1-9]\d* tests passed twice and passed quality checks\.\nOnly the intended assertion failed against this mutation\.\nStudy [a-f0-9]{64}\nProof [a-f0-9]{64}$/;
   return (
-    sections.length <= maxTests &&
-    sections.every((section) => proof.test(section))
+    sections.length === record.proofs.length &&
+    sections.every((section, i) => {
+      const expected =
+        "Detected mutation " + record.proofs[i].mutationId + "\n";
+      return (
+        section.startsWith(expected) &&
+        proof.test(section.slice(expected.length))
+      );
+    })
   );
 }
 function message(record: CommitEvidence, test: string) {
@@ -150,14 +157,12 @@ export class OfflineGit {
     }
     return id;
   }
-  private async inspect(record: CommitEvidence, head: string, parent: string) {
+  private async inspect(record: CommitEvidence, head: string) {
     const text = await this.git(["cat-file", "commit", sha.parse(head)]);
     const [tree, previous, author, committer, empty, ...body] =
       text.split("\n");
-    check(
-      /^tree [a-f0-9]{40}$/.test(tree) &&
-        previous === "parent " + sha.parse(parent),
-    );
+    check(/^tree [a-f0-9]{40}$/.test(tree) && previous.startsWith("parent "));
+    const parent = sha.parse(previous.slice("parent ".length));
     const identity = author.slice("author ".length);
     check(
       author === "author " + identity &&
@@ -183,8 +188,8 @@ export class OfflineGit {
     check(paths === record.path + "\0");
     const test = await this.file(record.path, head);
     const message = body.join("\n");
-    check(validBody(message, heading(record.module, test)));
-    return { test, message };
+    check(validBody(message, heading(record.module, test), record));
+    return { test, message, parent };
   }
   private async parent(
     record: CommitEvidence,
@@ -201,13 +206,15 @@ export class OfflineGit {
         source.startsWith(original) &&
         source !== original,
     );
-    if (parent === this.base) return;
-    const prior = await this.inspect(record, parent, this.base);
-    check(
-      prior.test.startsWith(original) &&
-        prior.test !== source &&
-        prior.test !== original,
-    );
+    const seen = new Set([original, source]);
+    // Walk at most the initial publication and its first repair.
+    for (let remaining = 2; parent !== this.base; remaining--) {
+      check(remaining > 0);
+      const prior = await this.inspect(record, parent);
+      check(prior.test.startsWith(original) && !seen.has(prior.test));
+      seen.add(prior.test);
+      parent = prior.parent;
+    }
   }
   async verify(
     record: CommitEvidence,
@@ -217,9 +224,11 @@ export class OfflineGit {
     head: string,
   ) {
     await this.parent(record, original, source, parent);
-    const current = await this.inspect(record, head, parent);
+    const current = await this.inspect(record, head);
     check(
-      current.test === source && current.message === message(record, source),
+      current.parent === parent &&
+        current.test === source &&
+        current.message === message(record, source),
     );
   }
   async commit(
