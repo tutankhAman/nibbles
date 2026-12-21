@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "purpose": "Load rehearsal only",
+  "shiftId": "6081bca2-3546-4f80-ab77-193df5049f62",
+  "revision": "010f0366f13ec2ea4268944b2844a9c9f5d1cd42",
+  "createdUtc": "2026-12-21T18:39:23.080Z",
+  "endedUtc": "2026-12-21T19:13:16.990Z",
+  "inputs": {
+    "planDigest": "a1dc9d74379a5c628db9a762770e6de1c476325dfbd15c9c76f97b225e47d52a",
+    "planned": 132,
+    "durationSec": 2100,
+    "modules": 11,
+    "zones": 12,
+    "requestLimit": 396,
+    "tokenLimit": 31202688,
+    "output": "local",
+    "prLimit": 0,
+    "target": {
+      "owner": "tutankhAman",
+      "repo": "date-fns",
+      "repoId": 1505279071,
+      "branch": "main",
+      "baseSha": "bc035107682cc34165ac243c7851834c92256c8c",
+      "sonarProject": "tutankhAman_date-fns"
+    },
+    "source": "a9739fb3e5384a810e90d7376446f6d84ecc5029",
+    "image": "node@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be",
+    "pins": {
+      "tree": "f077e7c6234676bdf2c9b4501459e8538823edd6d3dfe39f888dc0a9f5663652",
+      "targetLock": "6a067b89ea25bfd0ad9d9baba2cca00cf84cee3c8707042069720871fa8ec56f",
+      "toolsLock": "02dfa3ff44dc0fd181171621f216c28e7a5af43b6c5d5048c4fd8acbdf3e016f",
+      "toolsManifest": "a6df5b80547211fe4ea6e2a6b029278d3ae99eefa34d18d927a801c869df2a4f"
+    },
+    "workflow": "mutation-trial",
+    "graph": "bf75064fffd53068b8652d58f42cb613ef517644aa598f269504a8e62f792a43",
+    "version": "1"
+  },
+  "build": {
+    "bunLock": "ed07f22c16fdec4040492ccacfcaa1cf928952b241ff89cf4876521ad10b82c5",
+    "workflowSource": "d990ab02fb9b692dd8673c4a65e7e7e3d7836fa8671ebdf3965a6e86b2f0bb10",
+    "cli": "935fe84b3dd0eeb196569f965366f43499f42be15b72f3b945765d76f8d1636f",
+    "distributionIndexSha256": "1b654de2ce07b269812e1542c4f4189662864526a43479aba7a2c732a5b56566",
+    "runtimes": {
+      "bun": {
+        "version": "1.5.0",
+        "sha256": "323303f7f3d43ff465f76d452a6a3a4a95c1493f76a4441b3f819f9a4e197f63"
+      },
+      "node": {
+        "version": "26.15.1",
+        "sha256": "6ed25b3b5f44fc7cc4802bd4e71535b0a55a0b693f4d60c7f134b0ee06042a33"
+      },
+      "tirion": {
+        "sha256": "22a1619cc370d24c17693130c14bf692a53ee1a862beb4b0b7d73aa11a35b919"
+      }
+    }
+  },
+  "profiles": {
+    "omega": "1.9.0",
+    "planner": "muse-ember-1.1",
+    "investigator": "muse-ember-1.1",
+    "engineer": "gpt-6.3-astra",
+    "reasoning": "medium"
+  },
+  "schedule": "715aaa542ce2346980b94b900540604b6e5b30b0eccb667e54bdbfad4a627a21",
+  "sha256": {
+    "status.json": "8f59823ad770e65ff6ddc9d7650d2a127ec0ab71a50f56912e0e9cd09f6f8208",
+    "events.jsonl": "81c633dbd72d84932321a89f106363a28f68bd0cf495dd0f8c57200ae93c332d",
+    "launch.json": "f9eb0585bee213f3bd086a002c066987b0c5729b5de524cc2bc2558e0776059c",
+    "plan.json": "c0414ef522b1ff89df57f23515851b2261b5efd9b6582680bdf06be019d41380",
+    "report.md": "bfdc4b5ec8992bd2ee7acf3a66eddb39f9b78b3c46245563519586268574511d",
+    "report.json": "1623fc3ac7f486277df97c68e7774f551b73fc11e575fd0c4888f5f4bb63145e",
+    "checks.json": "c79ea2f82aa660e850be86383495d1758afc67ffb2d61376023b7cbb799d9c56"
+  },
+  "projection": {
+    "durationSec": 24300,
+    "shiftId": "6081bca2-3546-4f80-ab77-193df5049f62",
+    "settled": 48,
+    "unpricedRequests": 98,
+    "peak": {
+      "settled": 19,
+      "accepted": 14,
+      "requests": 47,
+      "tokens": 91374,
+      "pricedUsdMicros": 539844
+    },
+    "projected": {
+      "scopes": 962,
+      "requests": 2381,
+      "tokens": 4845809,
+      "pricedUsdMicros": 27329603
+    }
+  },
+  "candidate": {
+    "first": {
+      "digest": "3925dd043545b29e391ef2c860c58ec75c6040cb4f773b8853082494df525918",
+      "scopes": "ac7a2f454044977cb95e1f81ded1d5ec4fb2b30ac449964ac4f0c5b9196369c2",
+      "slots": 966,
+      "tokenLimit": 12000000,
+      "requestLimit": 2898,
+      "durationSec": 24300,
+      "pricing": "Tirion estimates only"
+    },
+    "reserve": {
+      "digest": "1a9601cd66fbc6df532c01bd17b4ea4eb6ce42b584c221fa0433db456a29bf7d",
+      "scopes": "e595a88bf61bd58bde26749bac1c9b84c1c855434f82a37f3726cd1027e53c39",
+      "slots": 969,
+      "tokenLimit": 12000000,
+      "requestLimit": 2907,
+      "durationSec": 24300,
+      "pricing": "Tirion estimates only"
+    }
+  }
+}

@@ -104,7 +104,9 @@ export class Queue extends Control {
   settle(
     lease: Snapshot,
     now: number,
-    output: { ref: string; stop?: "preflight" } | { reason: Block },
+    output:
+      | { ref: string; stop?: "preflight" | "deadline" | "budget" }
+      | { reason: Block },
   ) {
     return this.atomic(() => {
       const s = this.assertWorker(lease, now, true);

@@ -170,3 +170,105 @@ test("stops paging when aborted", async () => {
   await expect(readWindow(source, id, 52, controller.signal)).rejects.toThrow();
   expect(calls).toBe(1);
 });
+
+function liveLog(cursor: number, pageSize = 300) {
+  const rows = Array.from({ length: cursor }, (_, i) => ({
+    ...events[i % events.length]!,
+    seq: i + 1,
+  }));
+  const calls: number[][] = [];
+  const source = feed({
+    status: async () => ({
+      ...status,
+      state: "running",
+      ended: null,
+      latest: rows.at(-1)!,
+    }),
+    report: async () => ({ ...report, state: "running", ended: null, cursor }),
+    events: async (_, after, limit) => {
+      calls.push([after, limit]);
+      return rows.slice(after, after + Math.min(pageSize, limit));
+    },
+  });
+  return { rows, source, calls };
+}
+
+test("rapid live updates read only the overlap and new rows across short pages", async () => {
+  const prior = await readSnapshot(liveLog(307).source, id, signal);
+  const { source, rows, calls } = liveLog(319, 5);
+  const next = await readSnapshot(source, id, signal, prior);
+  expect(calls).toEqual([
+    [306, 13],
+    [311, 8],
+    [316, 3],
+  ]);
+  expect(next?.events).toEqual(rows.slice(-300));
+  expect(prior?.events.at(-1)?.seq).toBe(307);
+  expect(prior?.events[0]?.seq).toBe(8);
+});
+
+test("a replaced overlap discards the old prefix before exposing a new window", async () => {
+  const prior = await readSnapshot(liveLog(307).source, id, signal);
+  const { source, rows, calls } = liveLog(308);
+  rows[305]!.message = "Replaced history";
+  rows[306]!.message = "Replaced boundary";
+  const next = await readSnapshot(source, id, signal, prior);
+  expect(calls).toEqual([
+    [306, 2],
+    [8, 300],
+  ]);
+  expect(next?.events).toEqual(rows.slice(-300));
+});
+
+test("an old cursor, skipped window or changed generation forces a full page", async () => {
+  const prior = (await readSnapshot(liveLog(307).source, id, signal))!;
+  for (const cursor of [298, 607, 308]) {
+    const { source, rows, calls } = liveLog(cursor);
+    rows[240]!.message = "New history";
+    const previous =
+      cursor === 308
+        ? {
+            ...prior,
+            status: { ...prior.status, epoch: prior.status.epoch + 1 },
+          }
+        : prior;
+    const next = await readSnapshot(source, id, signal, previous);
+    expect(calls).toEqual([[Math.max(0, cursor - 300), Math.min(cursor, 300)]]);
+    expect(next?.events).toEqual(rows.slice(-300));
+  }
+});
+
+test("stale status skips the tail read until the report cursor matches", async () => {
+  const prior = (await readSnapshot(liveLog(307).source, id, signal))!;
+  const { source, rows, calls } = liveLog(312);
+  const current = source.status;
+  let attempts = 0;
+  source.status = async (...args) =>
+    ++attempts === 1 ? prior.status : current(...args);
+  const next = await readSnapshot(source, id, signal, prior);
+  expect(attempts).toBe(2);
+  expect(calls).toEqual([[306, 6]]);
+  expect(next?.events).toEqual(rows.slice(-300));
+});
+
+test("foreign or incomplete cached rows cannot enter a new live window", async () => {
+  const prior = (await readSnapshot(liveLog(307).source, id, signal))!;
+  const changed = { ...prior.status.latest!, message: "Different last event" };
+  for (const previous of [
+    { ...prior, status: { ...prior.status, shiftId: "foreign" } },
+    { ...prior, status: { ...prior.status, latest: changed } },
+    { ...prior, events: prior.events.slice(-5) },
+    {
+      ...prior,
+      events: prior.events.with(104, {
+        ...prior.events[104]!,
+        shiftId: "foreign",
+      }),
+    },
+  ]) {
+    const { source, rows, calls } = liveLog(308);
+    const next = await readSnapshot(source, id, signal, previous);
+    expect(calls).toEqual([[8, 300]]);
+    expect(next?.events).toEqual(rows.slice(-300));
+  }
+});

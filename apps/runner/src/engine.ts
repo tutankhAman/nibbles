@@ -4,8 +4,13 @@ import type { Signals } from "../../../packages/adapters/src/signals";
 import { scheduledWork } from "../../../packages/storage/src/shifts/schedule";
 import { loadRanking, priorSurvivors, validateRanking } from "./schedule";
 import { fingerprint, forkBase } from "../../../packages/contracts/src";
+import {
+  modelSkipReason,
+  type Charge,
+} from "../../../packages/contracts/src/model-window";
 import type { Vault } from "../../../packages/storage/src/vault";
 import { Queue } from "../../../packages/storage/src/shifts/queue";
+import { Publications } from "../../../packages/storage/src/shifts/publications";
 import type { Snapshot } from "../../../packages/storage/src/shifts/registry";
 import type { Action } from "../../../packages/storage/src/shifts/lifecycle";
 import type { Study } from "../../../packages/workflows/src/bundle";
@@ -190,11 +195,14 @@ export class Engine {
     if (s?.desired === "end") this.abort?.abort();
     else if (s?.desired === "pause") this.drain?.abort();
   }
-  private expire(s: Snapshot) {
+  private expire(
+    s: Snapshot,
+    at = this.clock.now(),
+    elapsed = this.clock.elapsed(),
+  ) {
     if (s.desired === "end") return s;
-    const at = this.clock.now();
     if (at < s.updated) return this.queue.move(s.shiftId, "clock", at);
-    if (at >= s.deadline || this.clock.elapsed() >= this.until)
+    if (at >= s.deadline || elapsed >= this.until)
       return this.queue.move(s.shiftId, "deadline", at);
     return s;
   }
@@ -410,7 +418,7 @@ export class Engine {
     const current = this.expire(this.queue.get(id));
     if (current.desired === "end") return;
     if (failure === "held" || failure === "limited") {
-      this.queue.move(id, "budget", now);
+      this.stopForLimit(current, "budget", now);
       return;
     }
     if (failure === "storage" || failure === "busy") {
@@ -436,12 +444,36 @@ export class Engine {
         : "worker";
     this.queue.settle(lease, now, { reason });
   }
-  private mayDispatch(id: string) {
-    return (
-      this.ready &&
-      !this.lost &&
-      this.expire(this.queue.get(id)).desired === "run"
-    );
+  private mayDispatch(id: string, charge?: Charge) {
+    if (!this.ready || this.lost) return false;
+    const s = this.queue.get(id);
+    const now = this.clock.now();
+    const elapsed = this.clock.elapsed();
+    if (this.expire(s, now, elapsed).desired !== "run") return false;
+    if (!charge) return true;
+    const message = modelSkipReason(charge, {
+      wallDeadlineMs: s.deadline,
+      monotonicDeadlineMs: this.until,
+      wallNowMs: now,
+      monotonicNowMs: elapsed,
+    });
+    if (!message) return true;
+    this.queue.append(s, now, {
+      jobId: s.slot + ".deadline." + charge,
+      kind: "state",
+      outcome: "skipped",
+      message,
+    });
+    this.stopForLimit(s, "deadline", now);
+    return false;
+  }
+  private stopForLimit(s: Snapshot, stop: "budget" | "deadline", now: number) {
+    // Keep the original study when a failed gate cannot be repaired.
+    // Any uncertain charge stays reserved in the ledger.
+    const ref = s.plan.output === "draft" && this.work?.ref("publish");
+    if (ref && new Publications(this.queue).current(s)?.state === "failed")
+      this.queue.settle(s, now, { ref, stop });
+    else this.queue.move(s.shiftId, stop, now);
   }
   private async publish(work: Work, study: Study) {
     const { lease } = work;
@@ -507,7 +539,7 @@ export class Engine {
     this.drain = new AbortController();
     const work = new Work(this.queue, this.vault, s, {
       now: this.clock.now,
-      mayDispatch: () => this.mayDispatch(s.shiftId),
+      mayDispatch: (charge) => this.mayDispatch(s.shiftId, charge),
       signal: this.abort.signal,
       signals: this.signals?.get(scheduledWork(s, s.slot).module),
       onLeaseLost: () => {

@@ -137,3 +137,107 @@ test.each([
     }
   },
 );
+
+test.if(process.platform === "linux")(
+  "ENOSPC during the manifest write cannot publish or replace a backup",
+  () => {
+    const vault = openVault(root);
+    const saved = vault.write("saved");
+    const prior = vault.backup();
+    const later = vault.write("later");
+    vault.close();
+
+    // Isolate the write fault from every other test and scope it to the staged manifest.
+    const script = `
+      import { mock } from "bun:test";
+      import fs from "node:fs";
+      import { basename, dirname, join } from "node:path";
+      const root = process.env.TEST_ROOT;
+      const original = { ...fs };
+      let fault;
+      function manifest(fd) {
+        if (typeof fd !== "number") return false;
+        const file = original.readlinkSync("/proc/self/fd/" + fd);
+        return dirname(dirname(file)) === join(root, "backups")
+          && basename(dirname(file)).startsWith(".stage-")
+          && basename(file).startsWith(".part-");
+      }
+      function checkFull(stat) {
+        // Linux /dev/full is character device 1:7. Never create or truncate it.
+        if (!stat.isCharacterDevice() || stat.rdev !== 0x107)
+          throw Error("Expected Linux full device");
+      }
+      mock.module("node:fs", () => ({
+        ...original,
+        writeFileSync(fd, bytes, ...options) {
+          if (!manifest(fd)) return original.writeFileSync(fd, bytes, ...options);
+          original.writeFileSync(fd, bytes.slice(0, 1));
+          const { O_WRONLY, O_NOFOLLOW, O_NONBLOCK } = original.constants;
+          checkFull(original.lstatSync("/dev/full"));
+          const full = original.openSync("/dev/full", O_WRONLY | O_NOFOLLOW | O_NONBLOCK);
+          try {
+            checkFull(original.fstatSync(full));
+            original.writeFileSync(full, bytes.slice(1, 2));
+          } catch (error) {
+            fault = { code: error.code, errno: error.errno, prefix: original.fstatSync(fd).size };
+            throw error;
+          } finally {
+            original.closeSync(full);
+          }
+        }
+      }));
+      const { openVault } = await import("./vault.ts");
+      const vault = openVault(root);
+      let message;
+      try { vault.backup(); }
+      catch (error) { message = error.message; }
+      finally { vault.close(); }
+      console.log(JSON.stringify({ fault, message }));`;
+    const child = Bun.spawnSync(
+      [process.execPath, "--no-env-file", "-e", script],
+      {
+        env: { TEST_ROOT: root },
+        cwd: import.meta.dir,
+        timeout: 5000,
+        stderr: "inherit",
+      },
+    );
+    expect(child.exitCode).toBe(0);
+    expect(JSON.parse(child.stdout.toString())).toEqual({
+      fault: { code: "ENOSPC", errno: -28, prefix: 1 },
+      message: "Vault backup failed",
+    });
+
+    const backups = join(root, "backups");
+    const entries = readdirSync(backups);
+    expect(
+      entries
+        .filter((name) => !name.startsWith("."))
+        .map((name) => join(backups, name)),
+    ).toEqual([prior]);
+    for (const stage of entries.filter((name) => name.startsWith(".stage-"))) {
+      expect(() =>
+        restoreBackup(join(backups, stage), join(home, "invalid")),
+      ).toThrow(/^Invalid vault backup$/);
+      expect(existsSync(join(home, "invalid"))).toBeFalse();
+    }
+    const recovered = openVault(root);
+    const retry = recovered.backup();
+    recovered.close();
+    for (const [name, src] of [
+      ["old", prior],
+      ["new", retry],
+    ]) {
+      const destination = join(home, name);
+      restoreBackup(src, destination);
+      const restored = openVault(destination);
+      try {
+        expect(restored.read(saved)).toBe("saved");
+        if (name === "new") expect(restored.read(later)).toBe("later");
+        else expect(() => restored.read(later)).toThrow(/^Invalid artifact$/);
+      } finally {
+        restored.close();
+      }
+    }
+  },
+);

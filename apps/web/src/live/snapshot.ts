@@ -2,6 +2,7 @@ import type { ProjectInput, Report } from "../../../runner/src/report";
 import type { TimelineEvent } from "../../../../packages/contracts/src/timeline";
 
 type Status = NonNullable<ProjectInput["status"]>;
+const liveWindow = 300;
 
 export type Feed = {
   status(
@@ -46,7 +47,7 @@ export async function readWindow(
   id: string,
   upper: number,
   signal: AbortSignal,
-  windowSize = 300,
+  windowSize = liveWindow,
 ): Promise<TimelineEvent[]> {
   signal.throwIfAborted();
   let after = Math.max(0, natural(upper) - natural(windowSize));
@@ -69,10 +70,44 @@ export async function readWindow(
   return events;
 }
 
+// The runner appends to a shift's log. Retain a contiguous prefix only while
+// the same lease is live, and re-read its last row before joining new events.
+function overlap(status: Status, cursor: number, previous?: Snapshot | null) {
+  const prior = previous?.status;
+  const last = prior?.latest;
+  if (
+    !previous ||
+    !prior ||
+    !last ||
+    prior.ended !== null ||
+    prior.shiftId !== status.shiftId ||
+    prior.digest !== status.digest ||
+    prior.epoch !== status.epoch ||
+    prior.revision !== status.revision ||
+    last.seq >= cursor
+  )
+    return [];
+
+  const first = Math.max(1, cursor - liveWindow + 1);
+  if (last.seq <= first) return [];
+  const count = last.seq - first + 1;
+  const prefix = previous.events.slice(-count);
+  if (
+    prefix.length !== count ||
+    !prefix.every(
+      (row, i) => row.seq === first + i && row.shiftId === status.shiftId,
+    ) ||
+    JSON.stringify(prefix.at(-1)) !== JSON.stringify(last)
+  )
+    return [];
+  return prefix;
+}
+
 export async function readSnapshot(
   feed: Feed,
   id: string | undefined,
   signal: AbortSignal,
+  previous?: Snapshot | null,
 ): Promise<Snapshot | null> {
   let lockedId = id;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -98,7 +133,20 @@ export async function readSnapshot(
       report.revision !== status.revision
     )
       continue;
-    const events = await readWindow(feed, shiftId, cursor, signal);
+    const events = overlap(status, cursor, previous);
+    const boundary = events.pop();
+    const tail = await readWindow(
+      feed,
+      shiftId,
+      cursor,
+      signal,
+      boundary ? cursor - boundary.seq + 1 : liveWindow,
+    );
+    if (boundary && JSON.stringify(tail[0]) !== JSON.stringify(boundary)) {
+      previous = undefined;
+      continue;
+    }
+    events.push(...tail);
     if (
       JSON.stringify(events.at(-1) ?? null) !== JSON.stringify(status.latest)
     ) {

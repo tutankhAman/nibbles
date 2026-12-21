@@ -20,7 +20,13 @@ export function useLiveSnapshot(
   const id = "shiftId" in route ? route.shiftId : undefined;
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["snapshot", id ?? "latest"],
-    queryFn: ({ signal }) => readSnapshot(api, id, signal),
+    queryFn: ({ signal, client, queryKey }) =>
+      readSnapshot(
+        api,
+        id,
+        signal,
+        client.getQueryData<Snapshot | null>(queryKey),
+      ),
     retry: false,
     refetchInterval: (query) => {
       if (query.state.status === "error") return 2000;

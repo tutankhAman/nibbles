@@ -1253,6 +1253,105 @@ test("a successful fork check after the monotonic deadline cannot reserve a push
   expect(new Publications(q).entries(shiftId)[0].state).toBe("prepared");
 });
 
+test.each([
+  ["meta", "planner", 20, "before"],
+  ["tirion", "engineer", 105, "before"],
+  ["meta", "planner", 20, "wall"],
+  ["tirion", "engineer", 105, "monotonic"],
+] as const)(
+  "%s needs time to settle a receipt (%s, %i s, %s)",
+  async (charge, role, seconds, when) => {
+    let reads = 0;
+    let sends = 0;
+    const { q, e, tick, ahead } = fixture({
+      prepare: async () => async (work) => {
+        const elapsed = (plan.durationSec - seconds) * 1000;
+        if (when === "before") tick(elapsed);
+        await work.perform(
+          { key: role, role, summary: "Probe", input: {}, charge },
+          async () => {
+            sends++;
+          },
+          async () => {
+            reads++;
+            if (when === "wall") tick(elapsed);
+            if (when === "monotonic") ahead(elapsed);
+          },
+        );
+        return null;
+      },
+    });
+    await e.boot();
+    const { shiftId } = e.start("cutoff", plan);
+    await e.idle();
+    expect(reads).toBe(when === "before" ? 0 : 1);
+    expect(sends).toBe(0);
+    expect(q.status(shiftId)).toMatchObject({
+      state: "partial",
+      reason: "deadline",
+      accepted: 0,
+      blocked: 0,
+      totals: { requests: 0, reservedRequests: 0, reservedTokens: 0 },
+    });
+    expect(q.ledger.intent(shiftId, "0." + role)).toBeUndefined();
+    const tail = q.events(shiftId).slice(-3);
+    const name = charge === "meta" ? "Meta" : "Tirion";
+    expect(tail[0]).toMatchObject({
+      jobId: "0.deadline." + charge,
+      kind: "state",
+      outcome: "skipped",
+      role: "controller",
+      message:
+        name + " request skipped, " + seconds + " seconds or less available",
+    });
+    expect(tail[0].usage).toBeUndefined();
+    expect(tail[0].resultRef).toBeUndefined();
+    expect(tail[1].message).toBe("Shift draining (deadline)");
+    expect(tail[2].message).toBe("Shift partial (deadline)");
+  },
+);
+
+test("already committed work stays usable inside a model cutoff", async () => {
+  const step = {
+    key: "planner",
+    role: "planner",
+    summary: "Select scope",
+    input: {},
+    charge: "meta",
+  } as const;
+  let sends = 0;
+  let reads = 0;
+  const { q, e, tick } = fixture({
+    prepare: async () => async (work, drain) => {
+      tick(plan.durationSec * 1000 - 20_001);
+      const send = async () => {
+        sends++;
+        return { usage: { totalTokens: 12 } };
+      };
+      const verify = async () => {
+        reads++;
+      };
+      const value = await work.perform(step, send, verify);
+      tick(2);
+      expect(await work.perform(step, send, verify)).toEqual(value);
+      return recorded(work, drain);
+    },
+  });
+  await e.boot();
+  const { shiftId } = e.start("cached", plan);
+  await e.idle();
+  expect(q.get(shiftId)).toMatchObject({ state: "completed", accepted: 1 });
+  expect(sends).toBe(1);
+  expect(reads).toBe(1);
+  expect(q.ledger.totals(shiftId)).toMatchObject({ requests: 1, tokens: 12 });
+  expect(
+    q
+      .events(shiftId)
+      .filter((e) => e.outcome === "skipped")
+      .map((e) => e.jobId),
+  ).toEqual(["0.planner"]);
+});
+
 test("a successful fork check after the monotonic deadline cannot spend a model request", async () => {
   let beforeCatch;
   let calls = 0;

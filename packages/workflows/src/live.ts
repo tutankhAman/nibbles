@@ -32,6 +32,7 @@ import {
 } from "../../contracts/src";
 import { AccountedRejection } from "../../contracts/src/rejection";
 import type { TrialTest } from "./proof";
+import type { ForkReadRetry } from "./investigate";
 
 type LocalAdapters = {
   owner?: string;
@@ -204,7 +205,8 @@ export function livePorts(
   }
   return {
     ...ports,
-    verifyBase: () => verifyForkTip(install, { signal, exec: adapters.exec }),
+    verifyBase: (onRetry?: ForkReadRetry) =>
+      verifyForkTip(install, { signal, exec: adapters.exec, onRetry }),
     signals: (module: string) =>
       run(module, "Signals unavailable", () =>
         (adapters.signals ?? readSignals)(module, signal),

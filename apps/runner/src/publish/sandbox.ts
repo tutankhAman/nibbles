@@ -16,7 +16,13 @@ import { migrations } from "../scope";
 import { Work } from "../work";
 import { sample } from "./sample";
 
-export async function sandbox(local = false, pin = true, durationSec = 300) {
+export async function sandbox(
+  local = false,
+  pin = true,
+  durationSec = 300,
+  extra: readonly string[] = [],
+  requestLimit?: number,
+) {
   const home = mkdtempSync(join(import.meta.dir, ".draft-"));
   const cleanup = new DisposableStack();
   onTestFinished(() => cleanup.dispose());
@@ -27,7 +33,15 @@ export async function sandbox(local = false, pin = true, durationSec = 300) {
   const base = trialPlan("isWithinInterval");
   const plan = local
     ? base
-    : { ...base, mode: "shift", output: "draft", prLimit: 1, durationSec };
+    : {
+        ...base,
+        modules: [...base.modules, ...extra],
+        mode: "shift",
+        output: "draft",
+        prLimit: 1,
+        requestLimit: requestLimit ?? base.requestLimit,
+        durationSec,
+      };
   const { shiftId } = queue.start("run", plan, 1000, true);
   let time = 1400;
   const options = { now: () => time };

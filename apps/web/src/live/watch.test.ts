@@ -373,3 +373,72 @@ test("abort after commit cancels the pending debounce and all future refreshes",
   expect(watcher.follows()).toBe(1);
   expect(watcher.refreshes()).toBe(0);
 }, 2500);
+
+test("refreshes the first burst on the next turn and throttles rapid replay", async () => {
+  const close = deferred<void>();
+  const release = deferred<void>();
+  let announce!: (cursor: number) => void;
+  const watcher = setup({
+    batchMs: 60_000,
+    follow: async (_, __, ___, commit) => {
+      announce = commit;
+      for (let i = 1; i <= 32; i++) commit(i);
+      await close.promise;
+      return { reason: "done", cursor: 300 };
+    },
+    refresh: async () => {
+      if (watcher.refreshes() > 1) return 300;
+      await release.promise;
+      return 32;
+    },
+  });
+  const running = watcher.run();
+  try {
+    await delay(10);
+    expect(watcher.refreshes()).toBe(1);
+    for (let i = 33; i <= 200; i++) announce(i);
+    release.resolve();
+    await delay(10);
+    for (let i = 201; i <= 300; i++) announce(i);
+    await delay(10);
+    expect(watcher.refreshes()).toBe(1);
+    close.resolve();
+    await running;
+    expect(watcher.refreshes()).toBe(2);
+    expect(watcher.states).toEqual(["connected", "connected"]);
+  } finally {
+    watcher.controller.abort();
+    release.resolve();
+    close.resolve();
+    await running;
+  }
+});
+
+test("new commits wake a stale snapshot retry without opening a second stream", async () => {
+  const close = deferred<void>();
+  let announce!: (cursor: number) => void;
+  const watcher = setup({
+    retryMs: 60_000,
+    follow: async (_, __, ___, commit) => {
+      announce = commit;
+      commit(50);
+      await close.promise;
+      return { reason: "expired", cursor: 99 };
+    },
+    refresh: async () => (watcher.refreshes() === 1 ? 49 : 99),
+  });
+  const running = watcher.run();
+  try {
+    await delay(10);
+    expect(watcher.states).toEqual(["stale"]);
+    for (let i = 51; i <= 99; i++) announce(i);
+    await delay(10);
+    expect(watcher.states).toEqual(["stale", "connected"]);
+    expect(watcher.refreshes()).toBe(2);
+    expect(watcher.follows()).toBe(1);
+  } finally {
+    watcher.controller.abort();
+    close.resolve();
+    await running;
+  }
+});

@@ -412,6 +412,27 @@ test("a prompt guard rejects module documentation during preparation", async () 
   expect(exec).not.toHaveBeenCalled();
 });
 
+test("live model preflight forwards transient fork reads for durable recording", async () => {
+  const { live, exec } = fixture();
+  exec.mockResolvedValueOnce({
+    code: 128,
+    stdout: "",
+    stderr:
+      "fatal: unable to access 'https://github.com/tutankhAman/date-fns.git/': Could not resolve host: github.com\n",
+  });
+  exec.mockResolvedValueOnce({
+    code: 0,
+    stdout: forkBase + "\trefs/heads/main\n",
+    stderr: "",
+  });
+  const retry = mock(() => {
+    expect(exec).toHaveBeenCalledTimes(1);
+  });
+  await live.verifyBase(retry);
+  expect(retry).toHaveBeenCalledWith(2, 300);
+  expect(exec).toHaveBeenCalledTimes(2);
+});
+
 test("live work rechecks the advertised main tip and replay has no such network capability", async () => {
   const { live, replay, exec, controller } = fixture();
   expect(replay).not.toHaveProperty("verifyBase");

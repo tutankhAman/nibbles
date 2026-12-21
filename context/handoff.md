@@ -227,7 +227,7 @@ bun --no-env-file dist/nibbles.js checks "$SHIFT_ID" --json
 bun --no-env-file dist/nibbles.js export "$SHIFT_ID" > "$NIBBLES_HOME/$SHIFT_ID.jsonl"
 ```
 
-`health` checks controller availability. Inspect the study, assertion, events, model usage and unresolved charges separately. A trial has one module, one zone, at most 300 seconds and three requests. A fully covered module may never need Tirion. A second `start` is unnecessary for recovery. Restart the same binary with the same home. Run `backup`, `restore` and `reconcile` only after stopping the controller. [Restore](../README.md#run-an-independent-shift) into a fresh path, prepare the cache again and retain original exported files separately. Follow [recovery instructions](../deploy/runner.md) and keep that demonstration outside the qualifying run.
+`health` checks controller availability. Inspect the study, assertion, events, model usage and unresolved charges separately. A trial has one module, one zone, at most 300 seconds and three requests. A fully covered module may never need Tirion. A second `start` is unnecessary for recovery. Restart the same binary with the same home. Run `backup`, `restore` and `reconcile` only after stopping the controller. [Restore](../README.md#backup-and-restore) into a fresh path, prepare the cache again and retain original exported files separately. Follow [recovery instructions](../deploy/runner.md) and keep that demonstration outside the qualifying run.
 
 ## Resume development after setup
 

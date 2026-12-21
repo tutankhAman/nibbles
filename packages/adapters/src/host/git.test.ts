@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import {
   existsSync,
   readdirSync,
@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execute, minimalEnv, type Execute } from "./execute";
+import { execute, minimalEnv, type Command, type Execute } from "./execute";
 import * as git from "./git";
 import { forkBase } from "../../../contracts/src";
 
@@ -526,4 +526,238 @@ test("overlapping preparations cannot borrow another fetch's verified revision",
   expect(
     calls.some((argv) => argv.includes("FETCH_HEAD^{commit}")),
   ).toBeFalse();
+});
+
+const advertised = forkBase + "\trefs/heads/main\n";
+const dns = "Could not resolve host: github.com";
+function inaccessible(reason: string, url = git.origin + "/") {
+  return {
+    code: 128,
+    stdout: "",
+    stderr: `fatal: unable to access '${url}': ${reason}\n`,
+  };
+}
+
+test("fork tip retries opt in, wait, record each attempt, then repeat only ls-remote", async () => {
+  const signal = new AbortController().signal;
+  const order: string[] = [];
+  let reads = 0;
+  let lastRead = 0;
+  await git.verifyForkTip(install, {
+    signal,
+    exec: async (command) => {
+      expect(command.argv).toEqual([
+        ...prefix,
+        "--git-dir",
+        install.gitDir,
+        "ls-remote",
+        "--exit-code",
+        "--refs",
+        git.origin,
+        "refs/heads/main",
+      ]);
+      expect(command.signal).toBe(signal);
+      expect(command.timeoutMs).toBe(120_000);
+      order.push("read " + ++reads);
+      lastRead = performance.now();
+      return reads === 3 ? ok(advertised) : inaccessible(dns);
+    },
+    onRetry: async (...args) => {
+      expect(args).toEqual(reads === 1 ? [2, 300] : [3, 1000]);
+      expect(performance.now() - lastRead).toBeGreaterThanOrEqual(args[1] - 10);
+      await Promise.resolve();
+      order.push("record " + args[0]);
+    },
+  });
+  expect(order).toEqual(["read 1", "record 2", "read 2", "record 3", "read 3"]);
+});
+
+test("fork tip stops after two retries and reports no transport details", async () => {
+  const onRetry = mock((_attempt: number, _delayMs: number) => {});
+  const exec = mock(async () => inaccessible(dns));
+  await expect(git.verifyForkTip(install, { exec, onRetry })).rejects.toThrow(
+    /^Git command failed$/,
+  );
+  expect(exec).toHaveBeenCalledTimes(3);
+  expect(onRetry.mock.calls).toEqual([
+    [2, 300],
+    [3, 1000],
+  ]);
+});
+
+test("a transient fork read needs a retry observer", async () => {
+  const exec = mock(async () => inaccessible(dns));
+  await expect(git.verifyForkTip(install, { exec })).rejects.toThrow(
+    /^Git command failed$/,
+  );
+  expect(exec).toHaveBeenCalledTimes(1);
+});
+
+test("a matching transport error on a fetch is never retried", async () => {
+  const onRetry = mock(() => {});
+  const exec = mock(async ({ argv }: Command) => {
+    if (argv.includes("init")) {
+      mkdirSync(install.gitDir);
+      return ok();
+    }
+    expect(argv).toContain("fetch");
+    return inaccessible(dns);
+  });
+  const options = { exec, onRetry };
+  await expect(git.fetchTarget(install, options)).rejects.toThrow(
+    /^Git command failed$/,
+  );
+  expect(exec).toHaveBeenCalledTimes(2);
+  expect(onRetry).not.toHaveBeenCalled();
+});
+
+test("only recognized temporary transport failures retry", async () => {
+  await Promise.all(
+    [
+      inaccessible("Recv failure: Connection reset by peer"),
+      inaccessible("Connection timed out"),
+      inaccessible("Connection timed out after 1300 milliseconds"),
+      inaccessible(
+        "Operation timed out after 2000 milliseconds with 0 bytes received",
+      ),
+      inaccessible(
+        "Failed to connect to github.com port 443 after 999 ms: Connection timed out",
+      ),
+      inaccessible("The requested URL returned error: 502"),
+      inaccessible("The requested URL returned error: 503"),
+      inaccessible("The requested URL returned error: 504"),
+      inaccessible(
+        "GnuTLS recv error (-110): The TLS connection was non-properly terminated.",
+      ),
+      inaccessible(
+        "gnutls_handshake() failed: The TLS connection was non-properly terminated.",
+      ),
+      inaccessible(dns, git.origin),
+    ].map(async (failure) => {
+      let reads = 0;
+      await git.verifyForkTip(install, {
+        exec: async () => (++reads === 1 ? failure : ok(advertised)),
+        onRetry: (attempt) => {
+          expect(attempt).toBe(2);
+        },
+      });
+      expect(reads).toBe(2);
+    }),
+  );
+});
+
+test("failed authentication, local errors, partial output and ambiguous diagnostics never retry", async () => {
+  const failure = inaccessible(dns);
+  for (const reply of [
+    inaccessible("Authentication failed"),
+    inaccessible("SSL certificate problem: certificate has expired"),
+    inaccessible("SSL connect error"),
+    inaccessible("Could not resolve host: elsewhere.invalid"),
+    inaccessible("Could not read from remote repository."),
+    inaccessible("Connection refused"),
+    inaccessible("The requested URL returned error: 401"),
+    inaccessible("The requested URL returned error: 403"),
+    inaccessible("The requested URL returned error: 429"),
+    inaccessible("The requested URL returned error: 500"),
+    inaccessible("The requested URL returned error: 5030"),
+    { ...failure, code: 2 },
+    { ...failure, code: 1 },
+    inaccessible(dns, "https://elsewhere.invalid"),
+    { ...failure, stderr: failure.stderr + "fatal: Authentication failed\n" },
+    { ...failure, stderr: "warning: private\n" + failure.stderr },
+    { ...failure, stdout: advertised },
+    { ...failure, stdout: " " },
+  ]) {
+    const exec = mock(async () => reply);
+    const onRetry = mock(() => {});
+    await expect(git.verifyForkTip(install, { exec, onRetry })).rejects.toThrow(
+      /^Git command failed$/,
+    );
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(onRetry).not.toHaveBeenCalled();
+  }
+});
+
+test("fork reads never retry drift or invalid evidence, even after a transport retry", async () => {
+  for (const value of [
+    "",
+    git.targetSha + "\trefs/heads/main\n",
+    advertised + advertised,
+  ]) {
+    const exec = mock(async () => ok(value));
+    const onRetry = mock(() => {});
+    await expect(git.verifyForkTip(install, { exec, onRetry })).rejects.toThrow(
+      /^Invalid Git installation$/,
+    );
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(onRetry).not.toHaveBeenCalled();
+  }
+  let count = 0;
+  await expect(
+    git.verifyForkTip(install, {
+      exec: async () =>
+        ++count === 1
+          ? inaccessible(dns)
+          : ok(git.targetSha + "\trefs/heads/main\n"),
+      onRetry: (attempt) => {
+        expect(attempt).toBe(2);
+      },
+    }),
+  ).rejects.toThrow(/^Invalid Git installation$/);
+  expect(count).toBe(2);
+});
+
+test("rejected local commands, including process timeouts, are never retried", async () => {
+  const error = Error("Command timed out");
+  const exec = mock(async () => {
+    throw error;
+  });
+  const onRetry = mock(() => {});
+  await expect(git.verifyForkTip(install, { exec, onRetry })).rejects.toBe(
+    error,
+  );
+  expect(exec).toHaveBeenCalledTimes(1);
+  expect(onRetry).not.toHaveBeenCalled();
+});
+
+test("offline and pre-aborted fork checks cannot start a read", async () => {
+  const exec = mock(async () => inaccessible(dns));
+  const onRetry = mock(() => {});
+  await expect(
+    git.verifyForkTip(install, { exec, onRetry, offline: true }),
+  ).rejects.toThrow("Git offline");
+  await expect(
+    git.verifyForkTip(install, { exec, onRetry, signal: AbortSignal.abort() }),
+  ).rejects.toThrow();
+  expect(exec).not.toHaveBeenCalled();
+  expect(onRetry).not.toHaveBeenCalled();
+});
+
+test("an interrupted retry cannot launch another read", async () => {
+  await Promise.all(
+    ["backoff", "observer", "storage"].map(async (point) => {
+      const controller = new AbortController();
+      let reads = 0,
+        notices = 0;
+      const pending = git.verifyForkTip(install, {
+        signal: controller.signal,
+        exec: async () => {
+          reads++;
+          if (point === "backoff") setTimeout(() => controller.abort(), 5);
+          return inaccessible(dns);
+        },
+        onRetry: async () => {
+          notices++;
+          await Promise.resolve();
+          if (point === "storage") throw Error("journal unavailable");
+          controller.abort();
+        },
+      });
+      await expect(pending).rejects.toThrow(
+        point === "storage" ? /journal unavailable/ : /abort/i,
+      );
+      expect(reads).toBe(1);
+      expect(notices).toBe(point === "backoff" ? 0 : 1);
+    }),
+  );
 });
