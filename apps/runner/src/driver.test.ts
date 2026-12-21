@@ -625,3 +625,31 @@ test("a scheduled scope cannot fall back to a new live analysis", async () => {
   expect(deps.livePorts).not.toHaveBeenCalled();
   expect(deps.transport).not.toHaveBeenCalled();
 });
+
+test("an explicit draft binds preflight to the runner home and keeps the publisher on the original daemon", async () => {
+  const { deps, controller, work, server } = fixture();
+  const checkDraft = mock(async (_root: string, _signal: AbortSignal) => {});
+  const publish = mock(async () => undefined);
+  const machine = driver(home, "toolchain", key, {
+    ...deps,
+    checkDraft,
+    publish,
+  });
+  const execute = await machine.prepare(owner, controller.signal);
+  expect(checkDraft).not.toHaveBeenCalled();
+  await machine.checkDraft!(controller.signal);
+  expect(checkDraft).toHaveBeenCalledWith(home, controller.signal);
+  const { study } = await example();
+  const drain = new AbortController();
+  await execute.publish!(work, study, drain.signal);
+  expect(publish).toHaveBeenCalledWith(
+    work,
+    study,
+    expect.objectContaining({ create: expect.any(Function) }),
+    drain.signal,
+  );
+  expect(deps.livePorts.mock.calls[0][2]).toBe(work.options.signal);
+  server.id = second;
+  await expect(execute.publish!(work, study, drain.signal)).rejects.toThrow();
+  expect(publish).toHaveBeenCalledTimes(1);
+});

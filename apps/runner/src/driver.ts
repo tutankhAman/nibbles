@@ -33,12 +33,22 @@ import {
   createMetaProvider,
   type Transport,
 } from "../../../packages/workflows/src/meta";
+import { checkFork } from "../../../packages/adapters/src/fork/access";
+import { forkApi } from "../../../packages/adapters/src/fork/transport";
+import { publishStudy } from "./publish";
+import { livePublisher } from "./publish/live";
 import { runScope } from "./scope";
 import type { Work } from "./work";
 
-export type Session = (work: Work, drain: AbortSignal) => Promise<Study | null>;
+export type Session = ((
+  work: Work,
+  drain: AbortSignal,
+) => Promise<Study | null>) & {
+  publish?: (work: Work, study: Study, drain: AbortSignal) => Promise<void>;
+};
 type Pin = (binding: string) => void;
 export type Runtime = {
+  checkDraft?: (signal: AbortSignal) => Promise<void>;
   rank?: (
     modules: string[],
     history: Record<string, number>,
@@ -51,6 +61,8 @@ export type Runtime = {
 
 type PortOptions = { owner: string; lab: Lab; signals?: typeof readSignals };
 type Dependencies = {
+  checkDraft?: (root: string, signal: AbortSignal) => Promise<void>;
+  publish?: typeof publishStudy;
   exec: Execute;
   cleanupOwned: typeof cleanupOwned;
   prepare: typeof prepare;
@@ -129,6 +141,10 @@ export function driver(
     return { cache, daemon, confirm };
   }
   return {
+    async checkDraft(signal) {
+      if (deps.checkDraft) return deps.checkDraft(root, signal);
+      await checkFork(forkApi(root, signal));
+    },
     async reap(owner, legacy = false, pin) {
       const { cache, daemon, confirm } = await binding(owner);
       if (!legacy) confirm(pin);
@@ -155,13 +171,8 @@ export function driver(
       });
       signal.throwIfAborted();
       installed = install.root;
-      return async (work, drain) => {
+      function portsFor(work: Work) {
         const active = work.options.signal;
-        await daemon.verify(active);
-        const provider = createMetaProvider(
-          apiKey,
-          scopedTransport(deps.transport, active),
-        );
         const { module, timezone } = work.scope;
         const fixed = work.options.signals;
         if (work.lease.schedule && !fixed)
@@ -179,9 +190,28 @@ export function driver(
             if (name !== module) throw Error("Unexpected scheduled module");
             return fixed;
           };
-        const ports = deps.livePorts(install, timezone, active, adapters);
-        return runScope(work, provider, ports, { drain });
+        return deps.livePorts(install, timezone, active, adapters);
+      }
+      const execute: Session = async (work, drain) => {
+        const active = work.options.signal;
+        await daemon.verify(active);
+        const provider = createMetaProvider(
+          apiKey,
+          scopedTransport(deps.transport, active),
+        );
+        return runScope(work, provider, portsFor(work), { drain });
       };
+      execute.publish = async (work, study, drain) => {
+        await daemon.verify(work.options.signal);
+        const remote = livePublisher(work, {
+          install,
+          owner,
+          exec: daemon.exec,
+          ports: portsFor(work),
+        });
+        await (deps.publish ?? publishStudy)(work, study, remote, drain);
+      };
+      return execute;
     },
     async save(study) {
       const id = shiftSchema.shape.shiftId.parse(study.shiftId);
