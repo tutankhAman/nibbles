@@ -19,7 +19,7 @@ import { minimalEnv, type Command, type Execute } from "./execute";
 import { targetSha } from "./git";
 import { pins } from "./sources";
 import { prepareWithSources } from "./cache";
-import { image, prepare } from "./index";
+import { dockerUser, image, prepare } from "./index";
 
 let base: string, root: string, calls: Command[];
 beforeEach(() => {
@@ -71,6 +71,21 @@ const exec: Execute = async (c) => {
 const setup = (options: import("./git").HostOptions = {}) =>
   prepareWithSources(root, base, { exec, ...options }, sources);
 
+test("uses the non-root Linux owner of private bind mounts", () => {
+  expect(dockerUser("linux", 1203, 2007)).toBe("1203:2007");
+  expect(dockerUser("darwin", 501, 20)).toBe("node");
+  for (const [uid, gid] of [
+    [0, 1000],
+    [1000, 0],
+    [1, -1],
+    [Number.NaN, 20],
+  ]) {
+    expect(() => dockerUser("linux", uid, gid)).toThrow(
+      /^Non-root Linux user required$/,
+    );
+  }
+});
+
 test("publishes a private pinned installation after two isolated installs", async () => {
   const install = await setup();
   expect(dirname(install.root)).toBe(realpathSync(root));
@@ -103,7 +118,9 @@ test("publishes a private pinned installation after two isolated installs", asyn
       "--name",
       name,
       "--user",
-      "node",
+      dockerUser(),
+      "--env",
+      "HOME=/tmp",
       "--cpus",
       "2",
       "--memory",

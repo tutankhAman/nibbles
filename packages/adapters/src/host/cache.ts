@@ -28,6 +28,19 @@ const targetScript =
 const toolsScript = "npm ci --ignore-scripts --no-audit --no-fund";
 type Sources = Pick<typeof trusted, "copySources" | "verifySources">;
 
+export function dockerUser(
+  platform: NodeJS.Platform = process.platform,
+  uid = process.getuid?.(),
+  gid = process.getgid?.(),
+): string {
+  if (platform !== "linux") return "node";
+  for (const id of [uid, gid]) {
+    if (id === undefined || !Number.isSafeInteger(id) || id <= 0)
+      throw new Error("Non-root Linux user required");
+  }
+  return `${uid}:${gid}`;
+}
+
 function installation(root: string): Installation {
   return {
     root,
@@ -66,7 +79,9 @@ async function dependencies(
         "--name",
         name,
         "--user",
-        "node",
+        dockerUser(),
+        "--env",
+        "HOME=/tmp",
         "--cpus",
         "2",
         "--memory",
