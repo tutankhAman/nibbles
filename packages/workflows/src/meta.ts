@@ -1,4 +1,9 @@
-import type { ModelProvider } from "@future-agi/omega-core";
+import {
+  normalizeModelUsage,
+  type ModelProvider,
+  type ModelResponse,
+} from "@future-agi/omega-core";
+import { AccountedRejection } from "../../contracts/src/rejection";
 import { chatCompletionsModel } from "@future-agi/omega-core/framework";
 
 const baseUrl = "https://api.meta.ai/v1";
@@ -6,13 +11,37 @@ export const model = "muse-ember-1.1";
 export const investigationTokens = 1536;
 export type Transport = (url: string, init: RequestInit) => Promise<Response>;
 
+export function metaTokens(usage: ModelResponse["usage"]) {
+  const totals: Record<string, number> = {};
+  for (const key of [
+    "inputTokens",
+    "outputTokens",
+    "reasoningTokens",
+    "totalTokens",
+  ] as const) {
+    const n = usage?.[key];
+    if (n == null) continue;
+    if (!Number.isSafeInteger(n) || n < 0) throw Error("Invalid usage");
+    totals[key] = n;
+  }
+  return totals;
+}
+
+export function metaRejection(usage: ModelResponse["usage"]) {
+  try {
+    return new AccountedRejection("meta", metaTokens(usage));
+  } catch {
+    return Error("Meta request failed");
+  }
+}
+
 async function boundedReply(response: Response) {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Missing response");
   const bytes = new Uint8Array(65536);
   let size = 0;
   try {
-    if (!response.ok || response.redirected)
+    if (response.status !== 200 || response.redirected)
       throw new Error("Request rejected");
     while (true) {
       const { value, done } = await reader.read();
@@ -26,7 +55,7 @@ async function boundedReply(response: Response) {
     void reader.cancel().catch(() => {});
   }
   const body = bytes.slice(0, size);
-  const { choices } = JSON.parse(
+  const { choices, usage } = JSON.parse(
     new TextDecoder("utf-8", { fatal: true }).decode(body),
   );
   if (
@@ -36,7 +65,7 @@ async function boundedReply(response: Response) {
     typeof choices[0].message?.content !== "string" ||
     choices[0].message.tool_calls?.length
   )
-    throw new Error("Incomplete response");
+    throw metaRejection(normalizeModelUsage(usage));
   return new Response(body, {
     headers: { "content-type": "application/json" },
   });
@@ -105,11 +134,13 @@ export function createMetaProvider(
           typeof content !== "string" ||
           content.includes(key)
         )
-          throw new Error("Unsafe content");
+          throw metaRejection(usage);
         return { content, usage };
-      } catch {
-        throw new Error("Meta request failed");
+      } catch (error) {
+        if (error instanceof AccountedRejection) throw error;
       }
+      // A transport error may include credentials in its message or cause.
+      throw new Error("Meta request failed");
     },
   };
 }

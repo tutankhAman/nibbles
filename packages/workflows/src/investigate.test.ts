@@ -4,6 +4,7 @@ import type {
   ModelProvider,
   ModelResponse,
 } from "@future-agi/omega-core";
+import { AccountedRejection } from "../../contracts/src/rejection";
 import { digest, fingerprint, makeMutation } from "../../contracts/src";
 import { investigate, type Tasks, type Ports, type Step } from "./investigate";
 import { createMetaProvider } from "./meta";
@@ -61,6 +62,7 @@ function setup(
   const results = new Map<string, string>();
   const steps = new Map<string, Step>();
   const refs = new Map<string, string>();
+  const rejected: unknown[] = [];
   const tasks: Tasks = {
     async perform(step, run) {
       const ref = refs.get(step.key);
@@ -68,7 +70,10 @@ function setup(
         expect(step).toEqual(steps.get(step.key)!);
         return JSON.parse(results.get(ref)!);
       }
-      const result = await run();
+      const result = await run().catch((error: unknown) => {
+        rejected.push(error);
+        throw error;
+      });
       const id = fingerprint(result);
       results.set(id, JSON.stringify(result));
       refs.set(step.key, id);
@@ -142,7 +147,7 @@ function setup(
     options?: Parameters<typeof investigate>[4],
     input: Parameters<typeof investigate>[0] = scope,
   ) => investigate(input, provider, ports, tasks, options);
-  return { run, ports, steps, generate, results, refs };
+  return { run, ports, steps, generate, results, refs, rejected };
 }
 
 test("cancellation during replay stops before the next test", async () => {
@@ -325,4 +330,103 @@ test("investigation leaves generation room for reasoning on both Meta calls", as
   generate.mockImplementation(provider.generate);
   await run();
   expect(caps).toEqual([1536, 1536]);
+});
+
+const receipt = {
+  prompt_tokens: 79,
+  completion_tokens: 256,
+  completion_tokens_details: { reasoning_tokens: 256 },
+  total_tokens: 335,
+  private: "private",
+};
+function reply(content: unknown, fields: object = {}, finish_reason = "stop") {
+  return { message: { role: "assistant", content, ...fields }, finish_reason };
+}
+function rejectedMeta(
+  choice: object,
+  usage: unknown,
+  second = false,
+  status = 200,
+) {
+  const ctx = setup();
+  const send = mock(async () =>
+    Response.json({ choices: [choice], usage }, { status }),
+  );
+  if (second)
+    send.mockResolvedValueOnce(Response.json({ choices: [reply("calendar")] }));
+  ctx.generate.mockImplementation(createMetaProvider("fixture", send).generate);
+  return { ...ctx, send };
+}
+
+test.each([
+  ["truncated", reply("", {}, "length")],
+  ["malformed", reply({ text: "private" })],
+  ["tool", reply("calendar", { tool_calls: [{ raw: "private" }] })],
+  ["refusal", reply("calendar", { refusal: "private" })],
+  ["credential", reply("fixture")],
+  ["focus", reply("private")],
+  ["selection", reply("private")],
+] as const)(
+  "preserve a completed Meta receipt on %s rejection without committing its output",
+  async (at, choice) => {
+    const second = at === "selection";
+    const { run, ports, refs, rejected, send } = rejectedMeta(
+      choice,
+      receipt,
+      second,
+    );
+    await expect(run()).rejects.toThrow();
+    expect(send).toHaveBeenCalledTimes(second ? 2 : 1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]).toBeInstanceOf(AccountedRejection);
+    expect(rejected[0]).toMatchObject({
+      provider: "meta",
+      message: "Meta request failed",
+      usage: {
+        inputTokens: 79,
+        outputTokens: 0,
+        reasoningTokens: 256,
+        totalTokens: 335,
+      },
+    });
+    expect(JSON.stringify(rejected)).not.toMatch(/fixture|private/);
+    expect(refs.has(second ? "investigator" : "planner")).toBeFalse();
+    expect(ports.generate).not.toHaveBeenCalled();
+  },
+);
+
+test("uncertain Meta errors never fabricate a receipt", async () => {
+  for (const [usage, status] of [
+    [{ prompt_tokens: 23 }, 200],
+    [{ prompt_tokens: 8, completion_tokens: -1 }, 200],
+    [{ total_tokens: "335" }, 200],
+    [receipt, 202],
+    [receipt, 429],
+  ] as const) {
+    const { run, send, rejected } = rejectedMeta(
+      reply(JSON.stringify(receipt)),
+      usage,
+      false,
+      status,
+    );
+    await expect(run()).rejects.toThrow();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]).not.toBeInstanceOf(AccountedRejection);
+  }
+});
+
+test("a provider total or a complete breakdown supports a rejected receipt", async () => {
+  for (const [usage, expected] of [
+    [{ total_tokens: 90 }, { totalTokens: 90 }],
+    [
+      { prompt_tokens: 8, completion_tokens: 0 },
+      { inputTokens: 8, outputTokens: 0 },
+    ],
+  ] as const) {
+    const { run, rejected } = rejectedMeta(reply("", {}, "length"), usage);
+    await expect(run()).rejects.toThrow();
+    expect(rejected[0]).toBeInstanceOf(AccountedRejection);
+    expect(rejected[0]).toMatchObject({ usage: expected });
+  }
 });
