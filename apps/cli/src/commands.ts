@@ -18,6 +18,7 @@ import {
 } from "../../../packages/workflows/src/investigate";
 import { summarize } from "../../../packages/workflows/src/proof";
 import { TrialLog } from "./trial-log";
+import { withReplayProgress } from "./trial-report";
 
 export type Io = {
   dataRoot: string;
@@ -191,16 +192,18 @@ export async function commands(args: string[], io: Io): Promise<number> {
       step = "read study";
       const study = await readStudy(arg);
       runId = study.shiftId;
+      io.progress(`Replay · ${runId.slice(0, 8)} · ${study.module}`);
       step = "prepare";
       const install = await io.prepare(cache, io.toolchain, {
         signal,
         offline: true,
       });
       step = "replay";
-      const finding = await replayStudy(
-        study,
-        io.replayPorts(install, study.timezone, signal),
-      );
+      const ports = io.replayPorts(install, study.timezone, signal);
+      const finding = await replayStudy(study, {
+        ...ports,
+        test: withReplayProgress(ports.test, io.progress),
+      });
       signal?.throwIfAborted();
       return report(
         io,

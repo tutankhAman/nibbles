@@ -206,6 +206,38 @@ test("offline replay checks six fresh stages without a model or new evidence", a
   expect(readdirSync(root, { recursive: true })).toEqual(before);
 });
 
+test("offline progress tracks each dispatch and stops at the failed check", async () => {
+  const { study, ports, progress, json } = await fixture();
+  const path = await saveStudy(root, study);
+  const run = ports.test;
+  const seen: string[] = [];
+  ports.test = (name, options) => {
+    seen.push(progress.at(-1) ?? "");
+    return run(name, options);
+  };
+  expect((await json("replay", path)).code).toBe(0);
+  expect(progress.slice(0, 1)).toEqual([
+    `Replay · ${study.shiftId.slice(0, 8)} · ${study.module}`,
+  ]);
+  expect(seen).toEqual([
+    expect.stringMatching(/baseline.*original tests/i),
+    expect.stringMatching(/exact mutation/i),
+    expect.stringMatching(/clean.*1\/2/i),
+    expect.stringMatching(/clean.*2\/2/i),
+    expect.stringMatching(/changed.*mutation/i),
+    expect.stringMatching(/regression/i),
+  ]);
+  expect(progress.slice(1)).toEqual(seen);
+  progress.length = 0;
+  ports.test = async (name, options) => {
+    if (options?.testSource) throw Error(root);
+    return run(name, options);
+  };
+  expect((await json("replay", path)).code).toBe(1);
+  expect(progress.slice(1)).toEqual(seen.slice(0, 3));
+  expect(progress.join(" ")).not.toContain(root);
+});
+
 test("zero survivors and rejected proofs save different truthful outcomes", async () => {
   const zero = await fixture("NONE");
   zero.study.mutations = [];
