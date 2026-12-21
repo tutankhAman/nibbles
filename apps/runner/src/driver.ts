@@ -37,7 +37,7 @@ import { checkFork } from "../../../packages/adapters/src/fork/access";
 import { forkApi } from "../../../packages/adapters/src/fork/transport";
 import { publishStudy } from "./publish";
 import { livePublisher } from "./publish/live";
-import { runScope } from "./scope";
+import { runScanScope, runScope } from "./scope";
 import type { Work } from "./work";
 
 type RunSlot = (work: Work, drain: AbortSignal) => Promise<Study | null>;
@@ -199,6 +199,11 @@ export function driver(
           scopedTransport(deps.transport, active),
         );
         return runScope(work, provider, portsFor(work), { drain });
+      };
+      execute.scan = async (work, drain) => {
+        await daemon.verify(work.options.signal);
+        const { test, scan, signals } = portsFor(work);
+        return runScanScope(work, { test, scan, signals }, drain);
       };
       execute.publish = async (work, study, drain) => {
         await daemon.verify(work.options.signal);
