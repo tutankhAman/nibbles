@@ -49,27 +49,89 @@ beforeAll(async () => {
 });
 afterAll(() => rmSync(home, { recursive: true, force: true }));
 
-function interrupt(point: string, stage: string) {
-  const root = copy();
+function killAt(root: string, body: string) {
   const script = `
     import { writeSync } from "node:fs";
     import { fixture } from ${JSON.stringify(import.meta.resolve("./fixtures/fault"))};
-    const child = fixture(${JSON.stringify(root)},(at,calls)=>{
-      if (at === ${JSON.stringify(point)} && calls.at(-1) === ${JSON.stringify(stage)}) {
-        writeSync(1, JSON.stringify(calls));
-        process.kill(process.pid, "SIGKILL");
-      }
-    });
-    await child.run(child.prepare());`;
+    const root = ${JSON.stringify(root)};
+    function stop(calls) {
+      writeSync(1, JSON.stringify(calls));
+      process.kill(process.pid, "SIGKILL");
+    }
+    ${body}`;
   const child = Bun.spawnSync(
     [process.execPath, "--no-env-file", "--no-install", "-e", script],
     { env: {}, timeout: 4000, stderr: "inherit" },
   );
   expect(child.signalCode).toBe("SIGKILL");
-  const calls = JSON.parse(child.stdout.toString());
+  return JSON.parse(child.stdout.toString());
+}
+
+function interrupt(point: string, stage: string) {
+  const root = copy();
+  const calls = killAt(
+    root,
+    `
+    const child = fixture(root, (at, calls) => {
+      if (at === ${JSON.stringify(point)} && calls.at(-1) === ${JSON.stringify(stage)})
+        stop(calls);
+    });
+    await child.run(child.prepare());`,
+  );
   expect(calls).toEqual(full.slice(0, full.indexOf(stage) + 1));
   return fixture(root);
 }
+
+test("SIGKILL after a failed engineer fork check resumes without repeating earlier charges", async () => {
+  const root = copy();
+  const prior = killAt(
+    root,
+    `
+    const child = fixture(root);
+    const work = child.prepare();
+    let checks = 0;
+    try {
+      await child.run(work, undefined, async () => {
+        if (++checks === 3) throw Error("Fork unavailable");
+      });
+    } catch (error) {
+      if (work.failure !== "preflight") throw error;
+      stop(child.calls);
+    }`,
+  );
+  expect(prior).toEqual(full.slice(0, 3));
+  const { queue, vault, prepare, run, calls } = fixture(root);
+  try {
+    expect(queue.get(id).state).toBe("running");
+    expect(queue.ledger.totals(id)).toMatchObject({
+      ...charges,
+      requests: 2,
+      tokens: 14,
+    });
+    expect(queue.ledger.intent(id, "0.engineer")).toBeUndefined();
+    const journal = vault.db.query(
+      "SELECT status FROM omega_journal WHERE node='engineer'",
+    );
+    expect(journal.values()).toEqual([["started"]]);
+    expect(queue.restart(Date.now())).toMatchObject({
+      shiftId: id,
+      state: "recovering",
+    });
+    const work = prepare();
+    let checks = 0;
+    const study = await run(work, undefined, async () => {
+      checks++;
+    });
+    expect(checks).toBe(1);
+    expect(calls).toEqual(["engineer"]);
+    expect(journal.values()).toEqual([["succeeded"]]);
+    expect(fingerprint(study)).toBe(reference);
+    expect(work.ref("publish")).toBe(reference);
+    expect(queue.ledger.totals(id)).toMatchObject(charges);
+  } finally {
+    vault.close();
+  }
+});
 
 test.each([
   ["before-artifact-flush", false],

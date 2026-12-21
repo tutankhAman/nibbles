@@ -112,12 +112,9 @@ export class Work implements Tasks {
   assertActive(finishing = true) {
     if (this.failure === "expired") throw new LeaseLostError();
     this.options.signal?.throwIfAborted();
-    // A pause may finish an admitted job. Leave an interrupted tool open for resume.
-    return this.queue.assertWorker(
-      this.lease,
-      this.options.now(),
-      finishing && !this.interrupted,
-    );
+    // A failed fork check leaves the tool open even before the controller stops the shift.
+    if (this.interrupted) throw new TransitionError();
+    return this.queue.assertWorker(this.lease, this.options.now(), finishing);
   }
   renew() {
     if (this.failure === "expired") return false;
