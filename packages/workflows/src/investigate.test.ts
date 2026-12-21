@@ -400,6 +400,15 @@ test("uncertain Meta errors never fabricate a receipt", async () => {
     [{ prompt_tokens: 23 }, 200],
     [{ prompt_tokens: 8, completion_tokens: -1 }, 200],
     [{ total_tokens: "335" }, 200],
+    [
+      {
+        prompt_tokens: 100,
+        inputTokens: 120,
+        completion_tokens: 20,
+        total_tokens: 120,
+      },
+      200,
+    ],
     [receipt, 202],
     [receipt, 429],
   ] as const) {
@@ -419,6 +428,20 @@ test("uncertain Meta errors never fabricate a receipt", async () => {
 test("a provider total or a complete breakdown supports a rejected receipt", async () => {
   for (const [usage, expected] of [
     [{ total_tokens: 90 }, { totalTokens: 90 }],
+    [
+      {
+        prompt_tokens: 100,
+        completion_tokens: 20,
+        completion_tokens_details: { reasoning_tokens: 21 },
+        total_tokens: 141,
+      },
+      {
+        inputTokens: 100,
+        outputTokens: 20,
+        reasoningTokens: 21,
+        totalTokens: 141,
+      },
+    ],
     [
       { prompt_tokens: 8, completion_tokens: 0 },
       { inputTokens: 8, outputTokens: 0 },

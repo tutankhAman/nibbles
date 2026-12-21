@@ -3,6 +3,8 @@ import {
   type ModelProvider,
   type ModelResponse,
 } from "@future-agi/omega-core";
+import { z } from "zod";
+import { consistentTokens } from "../../contracts/src/tokens";
 import { AccountedRejection } from "../../contracts/src/rejection";
 import { chatCompletionsModel } from "@future-agi/omega-core/framework";
 
@@ -35,6 +37,50 @@ export function metaRejection(usage: ModelResponse["usage"]) {
   }
 }
 
+// Validate chat-completions counts before SDK normalization discards malformed values.
+const tokenCount = z.int().nonnegative().optional();
+const chatUsage = z
+  .object({
+    prompt_tokens: tokenCount,
+    completion_tokens: tokenCount,
+    total_tokens: tokenCount,
+    completion_tokens_details: z
+      .object({ reasoning_tokens: tokenCount })
+      .nullish(),
+    input_tokens: z.never().optional(),
+    output_tokens: z.never().optional(),
+    inputTokens: z.never().optional(),
+    outputTokens: z.never().optional(),
+    totalTokens: z.never().optional(),
+  })
+  .refine((u) => {
+    const inputTokens = u.prompt_tokens,
+      outputTokens = u.completion_tokens,
+      totalTokens = u.total_tokens,
+      reasoningTokens = u.completion_tokens_details?.reasoning_tokens;
+    if (
+      !consistentTokens({
+        inputTokens,
+        outputTokens,
+        reasoningTokens,
+        totalTokens,
+      })
+    )
+      return false;
+    if (
+      reasoningTokens === undefined ||
+      (outputTokens !== undefined && reasoningTokens <= outputTokens)
+    )
+      return true;
+    // The SDK treats reasoning as separate only when the provider explicitly totals all three parts.
+    return (
+      outputTokens !== undefined &&
+      inputTokens !== undefined &&
+      totalTokens === inputTokens + outputTokens + reasoningTokens
+    );
+  })
+  .nullish();
+
 async function boundedReply(response: Response) {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Missing response");
@@ -58,6 +104,8 @@ async function boundedReply(response: Response) {
   const { choices, usage } = JSON.parse(
     new TextDecoder("utf-8", { fatal: true }).decode(body),
   );
+  if (!chatUsage.safeParse(usage).success)
+    throw Error("Invalid provider usage");
   if (
     !Array.isArray(choices) ||
     choices.length !== 1 ||

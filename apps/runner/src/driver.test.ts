@@ -453,3 +453,50 @@ test("an Omega planner response at its length cap settles its tokens and blocks 
     queue.events(shiftId).filter((e) => e.outcome === "rejected"),
   ).toHaveLength(1);
 });
+
+test.each([
+  ["stop", 100, 20, 119, 0],
+  ["length", 100, 20, 0, 0],
+  ["stop", 100, 20, 119, 10],
+  ["length", 100, 20, 121, 21],
+  ["stop", 100, 20, -1, 0],
+  ["stop", 100, -1, 120, 0],
+] as const)(
+  "a %s receipt for %i + %i inconsistent with total %i or reasoning %i stays held",
+  async (
+    finish_reason,
+    prompt_tokens,
+    completion_tokens,
+    total_tokens,
+    reasoning_tokens,
+  ) => {
+    const { deps, runtime, queue, shiftId, work } = fixture();
+    deps.transport.mockResolvedValueOnce(
+      Response.json({
+        choices: [
+          {
+            message: { role: "assistant", content: "calendar" },
+            finish_reason,
+          },
+        ],
+        usage: {
+          prompt_tokens,
+          completion_tokens,
+          total_tokens,
+          completion_tokens_details: { reasoning_tokens },
+        },
+      }),
+    );
+    const signal = new AbortController().signal;
+    const session = await runtime.prepare(owner, signal);
+    await expect(session(work, signal)).rejects.toThrow();
+    expect(work.failure).toBe("held");
+    expect(queue.ledger.totals(shiftId)).toMatchObject({
+      requests: 0,
+      unknown: 1,
+      tokens: 0,
+      reservedTokens: 8192,
+    });
+    expect(deps.transport).toHaveBeenCalledTimes(1);
+  },
+);
