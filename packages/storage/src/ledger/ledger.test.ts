@@ -148,7 +148,8 @@ test("restart fences only the requested shift, including active nonexpired claim
 test("rejects malformed identifiers, references and times before storing anything", () => {
   using db = new Database(":memory:");
   const ledger = setup(db);
-  for (const bad of ["", " ", "\0", "x\ny", "\ud800"]) {
+  const unpaired = [0xd800, 0xdc00].map((unit) => String.fromCharCode(unit));
+  for (const bad of ["", " ", "\0", "x\ny", ...unpaired]) {
     expect(() => ledger.begin({ ...work, jobId: bad })).toThrow();
     expect(() => ledger.begin({ ...work, digest: bad })).toThrow();
   }
