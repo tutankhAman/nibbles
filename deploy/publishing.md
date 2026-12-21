@@ -13,6 +13,20 @@ bun run nibbles status
 
 A trial works without a SonarQube project. A full shift requires a fresh SonarQube analysis of every selected source file on the pinned revision. Keep modules and time zones distinct within their lists. The first time zone covers every module. Additional zones apply to `regionalModules`, or all modules if omitted.
 
+### Select regional work
+
+For a local CLI shift, use `zoneModules` to narrow a later zone to a nonempty subset of `regionalModules`. This lets you skip duplicate calendar behavior. For example, a plan with `["UTC", "Europe/Paris", "Asia/Tokyo"]`, two regional modules and `"zoneModules": {"Asia/Tokyo": ["differenceInDays"]}` runs both regional modules in Paris and only `differenceInDays` in Tokyo. The first zone still covers the whole selection. The runner preserves the frozen ranking within each zone.
+
+### If a model receipt goes missing
+
+By default, an uncertain model request stops the shift. For a ranked local CLI shift, you can set `"onUncertainModel": "scan"` in the plan **before launch**. Trials and draft plans reject this option.
+
+1. Nibbles holds the request and its full token allowance. It blocks the affected slot as `uncertain` and disables further model requests for the entire shift, including after a restart. Check actual usage with the provider. Reconciliation of GitHub writes cannot settle a model charge.
+2. For later slots, Omega runs the existing tests on the pinned source, reads the frozen SonarQube signals and runs Stryker. It reruns one caught mutation and one surviving mutation when available. No test generation, repair or remote publication occurs in these slots. The same deadline applies.
+3. Read `report <id> --json` for `localScans` and `totals`. The report keeps original scan outcomes, flags inconsistent suite counts or inconclusive reruns, and never credits a recheck as a new test or detection. A held request keeps total cost unknown.
+
+The event log links the blocked slot to its `.hold` entry and later progress to `.local` checkpoints. Restarting a local graph reuses saved task receipts. A budget stop or a failed fork check cannot activate this policy.
+
 ### Which revision a shift uses
 
 | Revision | What it identifies |
