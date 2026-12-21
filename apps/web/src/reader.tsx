@@ -1,10 +1,10 @@
-import type { FindingsQuery } from "../../runner/src/report";
+import { active, defaultQuery, navigation, type Actions } from "./navigation";
 import { Hero } from "./hero";
 import { metricsFor, Overview } from "./overview";
 import { Findings, MorningReport, Proof } from "./review";
 import type { Route } from "./routes";
 import { sampleReader, type Sample } from "./sample";
-import { Shell, type Destination } from "./shell";
+import { Shell } from "./shell";
 import { ShiftDetails, ShiftHistory } from "./shifts";
 import { elapsed, utc } from "./shifts/model";
 
@@ -15,20 +15,6 @@ type Props = {
   onBack?: (fallback: Route) => void;
   onExit: () => void;
 };
-
-const active = {
-  home: "home",
-  history: "shifts",
-  shift: "shifts",
-  findings: "findings",
-  proof: "findings",
-  report: "reports",
-  settings: "settings",
-} satisfies Record<Route["view"], Destination>;
-
-function defaultQuery(): FindingsQuery {
-  return { offset: 0, limit: 25 };
-}
 
 function repository({ report }: Sample) {
   const { owner, repo } = report.plan.target;
@@ -69,47 +55,6 @@ function Settings({ data }: { data: Sample }) {
     </section>
   );
 }
-
-function navigation(
-  shiftId: string,
-  query: FindingsQuery,
-  go: Props["onRoute"],
-) {
-  const onQuery = (next: FindingsQuery) =>
-    go({ sample: true, view: "findings", shiftId, query: next });
-  const onFindings = (metric?: FindingsQuery["metric"]) =>
-    onQuery(metric ? { ...defaultQuery(), metric } : defaultQuery());
-  const onReport = (id = shiftId) =>
-    go({ sample: true, view: "report", shiftId: id });
-  const onOpen = (id: string) =>
-    go({ sample: true, view: "shift", shiftId: id });
-  const onHistory = () => go({ sample: true, view: "history" });
-  const onProof = (slot: number, mutationId: string) =>
-    go({ sample: true, view: "proof", shiftId, slot, mutationId, query });
-  function onNavigate(id: Destination) {
-    switch (id) {
-      case "shifts":
-        return onHistory();
-      case "findings":
-        return onFindings();
-      case "reports":
-        return onReport();
-      default:
-        return go({ sample: true, view: id });
-    }
-  }
-  return {
-    onQuery,
-    onFindings,
-    onReport,
-    onOpen,
-    onHistory,
-    onProof,
-    onNavigate,
-  };
-}
-
-type Actions = ReturnType<typeof navigation>;
 
 function Home({
   data,
@@ -261,7 +206,7 @@ export function SampleWorkspace(props: Props) {
     const shiftId = "shiftId" in route ? route.shiftId : first.status.shiftId;
     const data = reader.get(shiftId);
     const query = "query" in route ? route.query : defaultQuery();
-    const actions = navigation(shiftId, query, onRoute);
+    const actions = navigation(shiftId, query, onRoute, true);
     return (
       <Shell
         sample
