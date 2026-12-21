@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import {
   renameSync,
+  realpathSync,
   symlinkSync,
   mkdirSync,
   mkdtempSync,
@@ -263,8 +264,15 @@ afterEach(() => {
 function fixture(
   ...responses: (string | Error | { code: number; stdout: string })[]
 ) {
-  const root = mkdtempSync(join(tmpdir(), "nibbles-lab-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "nibbles-lab-")));
   roots.push(root);
+  for (const name of ["core", "tz", "utc"]) {
+    const pkg = join(root, "pkgs", name);
+    mkdirSync(join(pkg, "src"), { recursive: true });
+    writeFileSync(join(pkg, "package.json"), "{}");
+  }
+  mkdirSync(join(root, "node_modules"));
+  mkdirSync(join(root, "pkgs/core/node_modules"));
   const src = join(root, "pkgs/core/src");
   const dir = join(src, name);
   mkdirSync(dir, { recursive: true });

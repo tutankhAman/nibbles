@@ -60,6 +60,8 @@ const exec: Execute = async (c) => {
         writeFileSync(join(modules, name), "entry");
         symlinkSync("../" + name, join(modules, ".bin", name));
       }
+    } else {
+      mkdirSync(join(dir, "pkgs/core/node_modules"), { recursive: true });
     }
   }
   return {
@@ -196,6 +198,25 @@ for (const change of [
     await expect(setup()).rejects.toThrow(expected);
     for (const c of calls) expect(c.argv).toContain("rev-parse");
   });
+
+test.each(["missing", "file", "link", "linked parent"])(
+  "rejects invalid core dependencies (%s) before cache reuse",
+  async (change) => {
+    const { targetDir } = await setup();
+    const modules = join(targetDir, "pkgs/core/node_modules");
+    const path = change === "linked parent" ? dirname(modules) : modules;
+    const moved = join(base, "outside");
+    renameSync(path, moved);
+    if (change === "file") writeFileSync(path, "");
+    if (change === "link" || change === "linked parent")
+      symlinkSync(moved, path);
+    calls = [];
+    await expect(setup({ offline: true })).rejects.toThrow(
+      /^Installed dependencies failed verification$/,
+    );
+    expect(calls.some((c) => c.argv[0] === "docker")).toBe(false);
+  },
+);
 
 test("public offline API uses pinned sources", async () => {
   await setup();

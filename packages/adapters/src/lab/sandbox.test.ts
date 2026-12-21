@@ -5,9 +5,13 @@ import {
   mkdirSync,
   writeFileSync,
   readFileSync,
+  realpathSync,
+  renameSync,
+  symlinkSync,
   rmSync,
 } from "node:fs";
-import { dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { worker } from "./worker";
 import {
   type Command,
@@ -18,12 +22,34 @@ import {
 } from "../host";
 import { runSandbox, type Job } from "./sandbox";
 
-const install = {
-  root: "/lab",
-  targetDir: "/lab/date fns",
-  toolsDir: "/lab/tools",
-  gitDir: "/lab/git",
-};
+const paths = [
+  "node_modules",
+  "pkgs/core/src",
+  "pkgs/core/package.json",
+  "pkgs/core/node_modules",
+  "pkgs/tz/src",
+  "pkgs/tz/package.json",
+  "pkgs/utc/src",
+  "pkgs/utc/package.json",
+];
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
+function mountFixture() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "nibbles-mount-")));
+  dirs.push(root);
+  const targetDir = join(root, "date fns");
+  const toolsDir = join(root, "tools");
+  for (const path of paths) {
+    const source = join(targetDir, path);
+    if (path.endsWith(".json")) writeFileSync(source, "{}");
+    else mkdirSync(source, { recursive: true });
+  }
+  mkdirSync(join(toolsDir, "node_modules"), { recursive: true });
+  return { root, targetDir, toolsDir, gitDir: join(root, "git") };
+}
 const job: Job = {
   kind: "test",
   module: "isWithinInterval",
@@ -42,6 +68,7 @@ function record(run: Execute = async () => result) {
 }
 
 test("runs one confined command with fixed worker and only job JSON on stdin", async () => {
+  const install = mountFixture();
   const { calls, exec } = record();
   const signal = new AbortController().signal;
   expect(await runSandbox(install, { exec, signal }, job)).toEqual(result);
@@ -50,16 +77,6 @@ test("runs one confined command with fixed worker and only job JSON on stdin", a
   expect(name).toMatch(
     /^nibbles-lab-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/,
   );
-  const paths = [
-    "node_modules",
-    "pkgs/core/src",
-    "pkgs/core/package.json",
-    "pkgs/core/node_modules",
-    "pkgs/tz/src",
-    "pkgs/tz/package.json",
-    "pkgs/utc/src",
-    "pkgs/utc/package.json",
-  ];
   expect(calls).toEqual([
     {
       cwd: install.root,
@@ -101,10 +118,10 @@ test("runs one confined command with fixed worker and only job JSON on stdin", a
         "TZ=UTC",
         ...paths.flatMap((p) => [
           "--mount",
-          `type=bind,src=/lab/date fns/${p},dst=/target/${p},readonly`,
+          `type=bind,src=${install.targetDir}/${p},dst=/target/${p},readonly`,
         ]),
         "--mount",
-        "type=bind,src=/lab/tools/node_modules,dst=/tools/node_modules,readonly",
+        `type=bind,src=${install.toolsDir}/node_modules,dst=/tools/node_modules,readonly`,
         image,
         "timeout",
         "180",
@@ -130,6 +147,7 @@ test("runs one confined command with fixed worker and only job JSON on stdin", a
 });
 
 test("rejects unsafe mounts, invalid zones and out-of-scope jobs before execution", async () => {
+  const install = mountFixture();
   const { calls, exec } = record();
   for (const key of ["targetDir", "toolsDir"])
     for (const path of [
@@ -159,7 +177,28 @@ test("rejects unsafe mounts, invalid zones and out-of-scope jobs before executio
   expect(calls).toHaveLength(0);
 });
 
+test.each([
+  "date fns/pkgs/core/node_modules",
+  "date fns/pkgs/tz/src",
+  "date fns/pkgs/utc/package.json",
+  "date fns/pkgs/core",
+  "tools/node_modules",
+])("refuses a swapped %s before the next worker starts", async (path) => {
+  const install = mountFixture();
+  const { exec, calls } = record();
+  await runSandbox(install, { exec }, job);
+  const source = join(install.root, path);
+  const moved = join(install.root, "moved");
+  renameSync(source, moved);
+  symlinkSync(moved, source);
+  await expect(runSandbox(install, { exec }, job)).rejects.toThrow(
+    /^Invalid sandbox mount$/,
+  );
+  expect(calls).toHaveLength(1);
+});
+
 test("cleans up even on abort without leaking execution or cleanup errors", async () => {
+  const install = mountFixture();
   for (const abort of [false, true]) {
     const controller = new AbortController();
     const { exec, calls } = record(async () => {
@@ -184,6 +223,7 @@ test("cleans up even on abort without leaking execution or cleanup errors", asyn
 });
 
 test("distinguishes host timeout from late cancellation", async () => {
+  const install = mountFixture();
   const controller = new AbortController();
   const { exec, calls } = record(async (c) => {
     if (!c.signal) return result;
@@ -198,11 +238,6 @@ test("distinguishes host timeout from late cancellation", async () => {
   expect(calls).toHaveLength(4);
 });
 
-const dirs: string[] = [];
-afterEach(() => {
-  for (const dir of dirs.splice(0))
-    rmSync(dir, { recursive: true, force: true });
-});
 function fixture() {
   const root = mkdtempSync(import.meta.dir + "/.sandbox-");
   dirs.push(root);

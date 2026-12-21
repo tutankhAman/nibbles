@@ -10,6 +10,7 @@ import {
   execute,
   type Result,
 } from "../host";
+import { isBindSource } from "../host/mount";
 import { worker } from "./worker";
 
 export type Options = {
@@ -37,11 +38,17 @@ const targetPaths = [
 ];
 
 function mount(root: string, destination: string, path: string) {
-  if (!isAbsolute(root) || /[\p{Cc}",']/u.test(root))
+  const source = join(root, path);
+  const kind = path.endsWith("/package.json") ? "file" : "directory";
+  if (
+    !isAbsolute(root) ||
+    /[\p{Cc}",']/u.test(root) ||
+    !isBindSource(source, kind)
+  )
     throw Error("Invalid sandbox mount");
   return [
     "--mount",
-    `type=bind,src=${join(root, path)},dst=${destination}/${path},readonly`,
+    `type=bind,src=${source},dst=${destination}/${path},readonly`,
   ];
 }
 

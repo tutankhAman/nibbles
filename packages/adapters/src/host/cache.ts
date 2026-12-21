@@ -10,6 +10,7 @@ import {
   type HostOptions,
   type Installation,
 } from "./git";
+import { isBindSource } from "./mount";
 import * as trusted from "./sources";
 import { CacheLockError, ensureInstalled } from "./ownership";
 
@@ -143,8 +144,13 @@ async function verify(
 async function verifyDependencies(install: Installation) {
   const modules = join(install.toolsDir, "node_modules");
   const bin = join(modules, ".bin");
-  for (const dir of [join(install.targetDir, "node_modules"), modules, bin]) {
-    if (!(await lstat(dir)).isDirectory()) invalid();
+  for (const dir of [
+    join(install.targetDir, "node_modules"),
+    join(install.targetDir, "pkgs/core/node_modules"),
+    modules,
+    bin,
+  ]) {
+    if (!isBindSource(dir)) invalid();
   }
   for (const name of ["vitest", "stryker"]) {
     const path = await realpath(join(bin, name));
