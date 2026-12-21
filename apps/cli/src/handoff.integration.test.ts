@@ -87,7 +87,7 @@ for (const [name, response] of Object.entries({
 
 test("a failed investigator records only completed stages and never echoes the key", async () => {
   const send = mock(async () =>
-    reply(`Equal dates should return false. ${key}`),
+    reply(`isAfter(2026-12-21, 2026-12-21) => false ${key}`),
   ).mockResolvedValueOnce(reply("isAfter"));
   const report = await runSmoke(live, key, send);
   expect(report.result).toEqual({ ok: false, reason: "handoff_failed" });
@@ -115,7 +115,7 @@ test("gateway rejects missing credentials and aborts an unresponsive transport",
 
 test("budget survives reuse; explicit retry uses fresh provider and baseline", async () => {
   const send = mock(async () =>
-    reply("Equal dates should return false."),
+    reply("isAfter(2026-12-21, 2026-12-21) => false"),
   ).mockResolvedValueOnce(reply("isAfter"));
   const provider = createMetaProvider(key, send);
   expect(JSON.stringify(provider)).not.toContain(key);

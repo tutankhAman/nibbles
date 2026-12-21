@@ -9,6 +9,7 @@ for (const [choice, answer, calls] of [
   ["isAfter", "Error: private\n at foo.ts:12", 2],
   ["isAfter", "Bearer secret should return true.", 2],
   ["isAfter", "Pick a function to investigate.", 2],
+  ["isAfter", "Equal dates should return false.", 2],
   ["isAfter", "nonsense", 2],
 ] as const) {
   test(`reject unsafe step ${calls} (${choice}, ${answer.slice(0, 12)})`, async () => {

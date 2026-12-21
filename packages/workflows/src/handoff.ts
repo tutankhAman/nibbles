@@ -50,12 +50,6 @@ function checkedProvider({ provider, onStage }: HandoffOptions): ModelProvider {
 }
 
 function validSuggestion(choice: string, text: string) {
-  if (
-    /^(Equal|Identical|Matching) (dates|timestamps) (should return|return|yield) (true|false)\.$/.test(
-      text,
-    )
-  )
-    return choice !== "isWithinInterval";
   return (
     text.startsWith(choice + "(") &&
     (choice === "isWithinInterval" ? interval : pair).test(text)

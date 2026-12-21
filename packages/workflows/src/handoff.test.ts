@@ -7,7 +7,7 @@ function setup() {
     content:
       request.agent.id === "planner"
         ? "isAfter"
-        : "Equal dates should return false.",
+        : "isAfter(2026-12-21, 2026-12-21) => false",
   }));
   return {
     hasCredential: true,
@@ -24,7 +24,7 @@ test("Omega passes the planner's date-fns choice to the boundary investigator", 
     ok: true,
     value: {
       functionName: "isAfter",
-      suggestion: "Equal dates should return false.",
+      suggestion: "isAfter(2026-12-21, 2026-12-21) => false",
     },
   });
   const { generate } = gate.provider;
