@@ -1,6 +1,7 @@
 import { expect, test, afterEach } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   mkdtempSync,
   mkdirSync,
   writeFileSync,
@@ -21,6 +22,7 @@ import {
   minimalEnv,
 } from "../host";
 import { runSandbox, type Job } from "./sandbox";
+import { workspaceMount } from "./workspace";
 
 const paths = [
   "node_modules",
@@ -67,6 +69,15 @@ function record(run: Execute = async () => result) {
   return { calls, exec };
 }
 
+test("assigns the private mount to the effective container user", () => {
+  expect(workspaceMount(dockerUser("linux", 1203, 2007))).toBe(
+    "/workspace:rw,nosuid,nodev,size=768m,mode=0700,uid=1203,gid=2007",
+  );
+  expect(workspaceMount(dockerUser("darwin", 501, 20))).toBe(
+    "/workspace:rw,nosuid,nodev,size=768m,mode=0700,uid=1000,gid=1000",
+  );
+});
+
 test("runs one confined command with fixed worker and only job JSON on stdin", async () => {
   const install = mountFixture();
   const { calls, exec } = record();
@@ -74,6 +85,8 @@ test("runs one confined command with fixed worker and only job JSON on stdin", a
   expect(await runSandbox(install, { exec, signal }, job)).toEqual(result);
   const [{ argv }] = calls;
   const name = argv[5];
+  const uid = process.platform === "linux" ? process.getuid?.() : 1000;
+  const gid = process.platform === "linux" ? process.getgid?.() : 1000;
   expect(name).toMatch(
     /^nibbles-lab-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/,
   );
@@ -109,11 +122,13 @@ test("runs one confined command with fixed worker and only job JSON on stdin", a
         "--security-opt=no-new-privileges",
         "--read-only",
         "--tmpfs",
-        "/tmp:rw,size=768m,mode=1777",
+        `/workspace:rw,nosuid,nodev,size=768m,mode=0700,uid=${uid},gid=${gid}`,
         "-w",
-        "/tmp",
+        "/workspace",
         "--env",
-        "HOME=/tmp",
+        "HOME=/workspace",
+        "--env",
+        "TMPDIR=/workspace",
         "--env",
         "TZ=UTC",
         ...paths.flatMap((p) => [
@@ -238,7 +253,7 @@ test("distinguishes host timeout from late cancellation", async () => {
   expect(calls).toHaveLength(4);
 });
 
-function fixture() {
+function fixture(mode = 0o700) {
   const root = mkdtempSync(import.meta.dir + "/.sandbox-");
   dirs.push(root);
   function put(path: string, text: string) {
@@ -249,16 +264,22 @@ function fixture() {
   put(src + "index.ts", "original");
   put(src + "test.ts", "original");
   put("/target/pkgs/core/package.json", '{"type":"module"}');
-  const script = worker.replaceAll(/\/(target|tools|tmp)\//g, root + "/$1/");
+  const cwd = join(root, "workspace");
+  mkdirSync(cwd);
+  chmodSync(cwd, mode);
+  const script = worker.replaceAll(
+    /\/(target|tools|tmp|workspace)(?=\/|')/g,
+    root + "/$1",
+  );
   function run(input: Job) {
     const { status, stdout, stderr } = spawnSync(
       "node",
       ["--input-type=module", "-e", script],
       {
-        cwd: root,
+        cwd,
         input: JSON.stringify(input),
         encoding: "utf8",
-        env: { PATH: process.env.PATH },
+        env: { PATH: process.env.PATH, HOME: cwd, TMPDIR: cwd },
         timeout: 5000,
       },
     );
@@ -321,8 +342,14 @@ test("property import, exceptions, early exits and non-booleans are not countere
   ])
     expect(property(source)).toEqual({ status: 2, stdout: "" });
 });
-const scratch = "/tmp/test/";
+const scratch = "/workspace/test/";
 const runner = `import {writeFileSync} from 'node:fs';console.log('private');writeFileSync('report.json',JSON.stringify(process.argv.slice(2))+'\\n');process.exitCode=1`;
+
+test("refuses to prepare a project on a shared scratch mount", () => {
+  const { run, put } = fixture(0o755);
+  put(vitest, runner);
+  expect(run({ ...job, quality: false })).toEqual({ status: 2, stdout: "" });
+});
 
 test("Vitest relays exact report and status from scratch only", () => {
   const { run, put, read } = fixture();

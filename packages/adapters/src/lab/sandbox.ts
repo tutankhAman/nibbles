@@ -12,6 +12,7 @@ import {
 } from "../host";
 import { isBindSource } from "../host/mount";
 import { worker } from "./worker";
+import { workspace, workspaceMount } from "./workspace";
 
 export type Options = {
   exec?: Execute;
@@ -75,6 +76,7 @@ export async function runSandbox(
 ): Promise<Result> {
   validate(job, timezone);
   const name = `nibbles-lab-${randomUUID()}`;
+  const user = dockerUser();
   const argv = [
     "docker",
     "run",
@@ -87,7 +89,7 @@ export async function runSandbox(
     "--network",
     "none",
     "--user",
-    dockerUser(),
+    user,
     "--cpus",
     "2",
     "--memory",
@@ -99,11 +101,13 @@ export async function runSandbox(
     "--security-opt=no-new-privileges",
     "--read-only",
     "--tmpfs",
-    "/tmp:rw,size=768m,mode=1777",
+    workspaceMount(user),
     "-w",
-    "/tmp",
+    workspace,
     "--env",
-    "HOME=/tmp",
+    `HOME=${workspace}`,
+    "--env",
+    `TMPDIR=${workspace}`,
     "--env",
     `TZ=${timezone}`,
     ...targetPaths.flatMap((path) => mount(install.targetDir, "/target", path)),

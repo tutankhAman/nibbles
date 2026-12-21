@@ -1,4 +1,5 @@
 import { digest, moduleName, type Proof } from "../../../contracts/src";
+import { projectDir } from "./workspace";
 
 export type Observation = Omit<Proof["runs"][number], "stage" | "mutationId">;
 type Expectation = {
@@ -13,7 +14,7 @@ type Assertion = {
   status: "passed" | "failed" | "pending" | "skipped" | "todo";
   failure?: string;
 };
-const root = "/tmp/test/";
+const root = `${projectDir}/`;
 
 function check(valid: unknown): asserts valid {
   if (!valid) throw Error("Invalid Vitest result");

@@ -58,7 +58,7 @@ function report(paths = [name], line?: number) {
     numPendingTests: 0,
     numTodoTests: 0,
     testResults: paths.map((path) => {
-      const file = `/tmp/test/src/${path}/test.ts`;
+      const file = `/workspace/test/src/${path}/test.ts`;
       const status = line ? "failed" : "passed";
       return {
         name: file,

@@ -1,7 +1,9 @@
+import { projectDir, workspace } from "./workspace";
+
 const probe = String.raw`
 import { writeSync } from 'node:fs';
 const [start,end] = process.argv.slice(1).map(Number);
-const { isWithinInterval } = await import('/tmp/test/src/isWithinInterval/index.ts');
+const { isWithinInterval } = await import('${projectDir}/src/isWithinInterval/index.ts');
 const included = isWithinInterval(end, { start, end });
 const after = isWithinInterval(end + 1, { start, end });
 if (typeof included !== 'boolean' || typeof after !== 'boolean') throw Error();
@@ -18,8 +20,11 @@ const write = (path, value) => fs.writeFileSync(path, JSON.stringify(value));
 const run = (...args) => spawnSync(process.execPath, args, { stdio: 'ignore' }).status;
 
 function prepare(job, indexPath, testPath) {
-  fs.mkdirSync('/tmp/test', { recursive: true });
-  process.chdir('/tmp/test');
+  const scratch = fs.lstatSync('${workspace}');
+  if (!scratch.isDirectory() || (scratch.mode & 0o7777) !== 0o700 ||
+      scratch.uid !== process.getuid() || scratch.gid !== process.getgid()) throw Error();
+  fs.mkdirSync('${projectDir}', { mode: 0o700 });
+  process.chdir('${projectDir}');
   for (const file of ['src', 'package.json']) fs.cpSync(core + file, file, { recursive: true });
   fs.mkdirSync('node_modules');
   for (const name of ['@date-fns', '@types', 'lodash', 'js-fns', 'fp-ts'])
@@ -63,7 +68,7 @@ function ordered(a,b) {
 // Only the parent owns fast-check and report stdout. The target returns one bit.
 function checkPair({start,end}) {
   const child = spawnSync(process.execPath, [
-    '--permission', '--allow-fs-read=/tmp/test', '--allow-fs-read=/target/pkgs',
+    '--permission', '--allow-fs-read=${projectDir}', '--allow-fs-read=/target/pkgs',
     '--input-type=module', '-e', ${JSON.stringify(probe)}, '--', String(start), String(end)
   ], { stdio: ['ignore','ignore','ignore','pipe'], maxBuffer: 16 });
   const bit = child.output?.[3]?.toString();

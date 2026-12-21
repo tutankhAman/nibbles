@@ -8,7 +8,7 @@ const title = "rejects the next millisecond";
 const proof = { ...baseline, title, firstAddedLine: 126, lastAddedLine: 127 };
 const passed = { title, status: "passed", failureMessages: [] };
 const other = {
-  name: `/tmp/test/${files[0]}`,
+  name: `/workspace/test/${files[0]}`,
   status: "passed",
   message: "",
   assertionResults: ["passed", "pending", "skipped", "todo"].map((status) => ({
@@ -18,7 +18,7 @@ const other = {
   })),
 };
 const target = {
-  name: `/tmp/test/${files[1]}`,
+  name: `/workspace/test/${files[1]}`,
   status: "passed",
   message: "",
   assertionResults: [passed],
@@ -67,6 +67,18 @@ test("reconciles unordered suites and existing skips for baseline and clean runs
       reportDigest: digest(raw),
     });
 });
+test("rejects suites and assertion frames from the old shared scratch path", () => {
+  const legacy = (report: unknown) =>
+    JSON.stringify(report).replaceAll("/workspace/test/", "/tmp/test/");
+  expect(observe(legacy(green), 0, baseline).outcome).toBe("invalid");
+  expect(observe(legacy(red), 1, proof).outcome).toBe("invalid");
+  const frameOnly = JSON.stringify(red).replace(
+    "at /workspace/test/",
+    "at /tmp/test/",
+  );
+  expect(observe(frameOnly, 1, proof).outcome).toBe("failed");
+});
+
 test("counts only the intended failing assertion, not its ancestor suites", () => {
   const raw = JSON.stringify(red);
   expect(observe(raw, 1, proof)).toMatchObject({
@@ -198,7 +210,7 @@ test("rejects non-assertions and misleading or missing first frames", () => {
     [
       message.replace(
         frame,
-        `    at /tmp/test/src/add/test.ts:200:1\n${frame}`,
+        `    at /workspace/test/src/add/test.ts:200:1\n${frame}`,
       ),
     ],
     [message.replace(":57", ":0")],
@@ -239,7 +251,7 @@ test("a different first frame cannot be hidden by a later target frame", () => {
   const failureMessages = [
     message.replace(
       frame,
-      `    at helper (/tmp/test/src/add/test.ts:130:1)\n${frame}`,
+      `    at helper (/workspace/test/src/add/test.ts:130:1)\n${frame}`,
     ),
   ];
   reject({
