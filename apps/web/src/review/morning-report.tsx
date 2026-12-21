@@ -34,6 +34,7 @@ const reviewLabels = {
 export function MorningReport(props: MorningReportProps) {
   const { report, sample, onFindings, onProof, onHistory, onExport } = props;
   const { plan, summary, runtime, checks } = report;
+  const measured = report.accepted > 0;
 
   const metrics = [
     { key: "tested", label: "Mutations tested", value: summary.total },
@@ -127,30 +128,42 @@ export function MorningReport(props: MorningReportProps) {
               Export report
             </button>
           )}
-          <button
-            type="button"
-            className="ev-button ev-primary"
-            onClick={() => onFindings()}
-          >
-            View findings
-            <ArrowRight size={16} aria-hidden="true" />
-          </button>
+          {measured && (
+            <button
+              type="button"
+              className="ev-button ev-primary"
+              onClick={() => onFindings()}
+            >
+              View findings
+              <ArrowRight size={16} aria-hidden="true" />
+            </button>
+          )}
         </div>
       </header>
 
       <div className="ev-metrics" role="group" aria-label="Finding categories">
-        {metrics.map((metric) => (
-          <button
-            key={metric.key}
-            type="button"
-            className={`ev-panel ev-metric ev-metric-${metric.key}`}
-            onClick={() => onFindings(metric.key)}
-          >
-            <span className="ev-metric-label">{metric.label}</span>
-            <strong className="ev-metric-value">{count(metric.value)}</strong>
-            <ArrowRight size={18} aria-hidden="true" />
-          </button>
-        ))}
+        {metrics.map((metric) =>
+          measured ? (
+            <button
+              key={metric.key}
+              type="button"
+              className={`ev-panel ev-metric ev-metric-${metric.key}`}
+              onClick={() => onFindings(metric.key)}
+            >
+              <span className="ev-metric-label">{metric.label}</span>
+              <strong className="ev-metric-value">{count(metric.value)}</strong>
+              <ArrowRight size={18} aria-hidden="true" />
+            </button>
+          ) : (
+            <div
+              key={metric.key}
+              className={`ev-panel ev-metric ev-metric-${metric.key}`}
+            >
+              <span className="ev-metric-label">{metric.label}</span>
+              <strong className="ev-metric-value">—</strong>
+            </div>
+          ),
+        )}
       </div>
 
       <div className="ev-report-layout">
@@ -159,11 +172,13 @@ export function MorningReport(props: MorningReportProps) {
             <div className="ev-panel-header">
               <h2>Review highlights</h2>
               <span className="ev-subtle">
-                {count(summary.needsReview)} flagged
+                {measured
+                  ? `${count(summary.needsReview)} flagged`
+                  : "No studies recorded"}
               </span>
             </div>
 
-            {highlights.length > 0 ? (
+            {!measured ? null : highlights.length > 0 ? (
               <ul className="ev-review-list">
                 {highlights.map((item) => (
                   <li key={`${item.slot}-${item.mutationId}`}>
@@ -254,65 +269,68 @@ export function MorningReport(props: MorningReportProps) {
             <div className="ev-panel-header">
               <h2>Mutation detection</h2>
               <span className="ev-subtle">
-                {count(summary.eligible)} eligible{" "}
-                {summary.eligible === 1 ? "mutation" : "mutations"}
+                {measured
+                  ? `${count(summary.eligible)} eligible ${summary.eligible === 1 ? "mutation" : "mutations"}`
+                  : "No studies recorded"}
               </span>
             </div>
 
-            <div className="ev-detection-body">
-              <div className="ev-comparison">
-                {detection.map((stage) => (
-                  <div className="ev-stage" key={stage.label}>
-                    {stage.label === "After" && (
-                      <MoveRight
-                        className="ev-comparison-arrow"
-                        size={24}
-                        aria-hidden="true"
-                      />
-                    )}
-                    <div className="ev-stage-content">
-                      <h3>{stage.label}</h3>
-                      <strong className="ev-percentage">
-                        {percentage(stage.value)}
-                      </strong>
-                      <span className="ev-detection-count">
-                        {count(stage.detected)} of {count(summary.eligible)}
-                      </span>
-                      {stage.value !== null && (
-                        <meter
-                          className="ev-detection-meter"
-                          aria-label={`${stage.label} detection`}
-                          min={0}
-                          max={100}
-                          value={stage.value}
+            {measured && (
+              <div className="ev-detection-body">
+                <div className="ev-comparison">
+                  {detection.map((stage) => (
+                    <div className="ev-stage" key={stage.label}>
+                      {stage.label === "After" && (
+                        <MoveRight
+                          className="ev-comparison-arrow"
+                          size={24}
+                          aria-hidden="true"
                         />
                       )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="ev-outcomes">
-                <h3>Detection breakdown</h3>
-                <p className="ev-subtle">
-                  {count(summary.detected)} newly detected ·{" "}
-                  {count(summary.testsAdded)} verified{" "}
-                  {summary.testsAdded === 1 ? "test" : "tests"}
-                </p>
-                <dl className="ev-outcome-grid">
-                  {outcomes.map(([name, value]) => (
-                    <div key={name} className="ev-outcome">
-                      <dt>{name}</dt>
-                      <dd>{count(value)}</dd>
+                      <div className="ev-stage-content">
+                        <h3>{stage.label}</h3>
+                        <strong className="ev-percentage">
+                          {percentage(stage.value)}
+                        </strong>
+                        <span className="ev-detection-count">
+                          {count(stage.detected)} of {count(summary.eligible)}
+                        </span>
+                        {stage.value !== null && (
+                          <meter
+                            className="ev-detection-meter"
+                            aria-label={`${stage.label} detection`}
+                            min={0}
+                            max={100}
+                            value={stage.value}
+                          />
+                        )}
+                      </div>
                     </div>
                   ))}
-                </dl>
-                <p className="ev-subtle">
-                  Detection excludes mixed results, timeouts and invalid or
-                  ignored changes.
-                </p>
+                </div>
+
+                <div className="ev-outcomes">
+                  <h3>Detection breakdown</h3>
+                  <p className="ev-subtle">
+                    {count(summary.detected)} newly detected ·{" "}
+                    {count(summary.testsAdded)} verified{" "}
+                    {summary.testsAdded === 1 ? "test" : "tests"}
+                  </p>
+                  <dl className="ev-outcome-grid">
+                    {outcomes.map(([name, value]) => (
+                      <div key={name} className="ev-outcome">
+                        <dt>{name}</dt>
+                        <dd>{count(value)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <p className="ev-subtle">
+                    Detection excludes mixed results, timeouts and invalid or
+                    ignored changes.
+                  </p>
+                </div>
               </div>
-            </div>
+            )}
           </section>
         </div>
 

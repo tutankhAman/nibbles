@@ -138,3 +138,49 @@ test("a missing price differs from an explicit zero", () => {
   expect(text).toContain("Covered amount —");
   expect(text).not.toContain("Total cost unknown");
 });
+
+test("an unmeasured partial shift reports blockers without offering empty metrics", () => {
+  const { input, result, status, events } = recording();
+  const { report } = projectReport({
+    ...input,
+    status: { ...status, accepted: 0, blocked: 1, state: "partial" },
+    events: events.map((event) => {
+      if (event.kind !== "scope") return event;
+      const { resultRef, ...rest } = event;
+      return {
+        ...rest,
+        outcome: "inconclusive" as const,
+        message: "Study blocked (signals)",
+      };
+    }),
+    results: [{ ...result, ref: null, reason: "signals" }],
+  });
+  const html = render(report);
+  expect(html).toContain("Blockers");
+  expect(html).toContain("Signals");
+  expect(html).toContain("No studies recorded");
+  expect(html.match(/class="ev-metric-value">—</g)).toHaveLength(4);
+  expect(html).not.toMatch(
+    /0 of 0|0 verified tests|0 newly detected|0 flagged|0 eligible|View findings|<meter\b/,
+  );
+  expect(html).not.toMatch(/<button[^>]+ev-metric/);
+});
+
+test("a completed study with measured zero results keeps interactive zeroes", () => {
+  const report = structuredClone(recovery);
+  report.summary = {
+    ...report.summary,
+    survived: 0,
+    killed: 20,
+    detected: 0,
+    testsAdded: 0,
+    before: 100,
+  };
+  report.highlights = [];
+  const html = render(report);
+  expect(html).toContain("0 verified tests");
+  expect(html).toContain("20 of 20");
+  expect(html).toContain("View findings");
+  expect(html.match(/class="ev-metric-value">0</g)).toHaveLength(3);
+  expect(html.match(/<button[^>]+ev-metric/g)).toHaveLength(4);
+});
