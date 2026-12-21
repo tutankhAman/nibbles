@@ -93,7 +93,7 @@ export function ShiftScreen(props: Props) {
           );
         }
       } finally {
-        if (!signal.aborted) onRetry();
+        if (!signal.aborted) await onRetry();
       }
     }, "The command outcome is uncertain. Refresh the shift before trying again.");
   }

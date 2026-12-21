@@ -20,16 +20,18 @@ const { input, study } = recording(guided ? "recovery" : "draft");
 const { shiftId } = input.status;
 const status = { ...input.status };
 const events = [...input.events];
-if (flow === "advance") {
+if (flow === "advance" || flow === "control") {
   events.pop();
+  if (flow === "control") events.pop();
   const latest = events.at(-1)!;
   const at = Date.parse(latest.at);
   Object.assign(status, {
     latest,
-    state: "draining",
+    state: flow === "control" ? "running" : "draining",
+    ...(flow === "control" ? { desired: "run", reason: null } : {}),
     updated: at,
     heartbeat: at,
-    revision: status.revision - 1,
+    revision: status.revision - (flow === "control" ? 2 : 1),
     ended: null,
   });
 }
@@ -125,6 +127,14 @@ function recorded(request: RequestData) {
       return { live: true, ready: true, pid: process.pid };
     case "start":
       return simulateStart(request);
+    case "pause":
+      if (flow !== "control") unsupported();
+      return {
+        kind: "conflict",
+        shiftId,
+        revision: status.revision,
+        state: status.state,
+      };
     case "status":
       return revealed ? status : null;
     case "history": {

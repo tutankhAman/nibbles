@@ -16,7 +16,7 @@ type Dashboard = Evidence & {
   advance(): Promise<number>;
 };
 
-type Flow = "recorded" | "save" | "conflict" | "advance";
+type Flow = "recorded" | "save" | "conflict" | "advance" | "control";
 const test = base.extend<{
   flow: Flow;
   requests: string[];
@@ -132,9 +132,14 @@ const test = base.extend<{
       const writes = calls.filter((entry) =>
         entry.startsWith("POST /v1/shifts"),
       );
-      expect(writes).toEqual(
-        flow === "conflict" ? ["POST /v1/shifts", "POST /v1/shifts"] : [],
-      );
+      if (flow === "control")
+        expect(writes).toEqual([
+          "POST /v1/shifts/" + dashboard.shiftId + "/commands",
+        ]);
+      else
+        expect(writes).toEqual(
+          flow === "conflict" ? ["POST /v1/shifts", "POST /v1/shifts"] : [],
+        );
     },
     { auto: true },
   ],
@@ -282,6 +287,43 @@ for (const width of [1440, 375]) {
     });
   });
 }
+
+test.describe("Shift commands", () => {
+  test.use({ flow: "control" });
+  test("a conflict keeps controls locked through the snapshot refresh", async ({
+    page,
+    dashboard,
+  }) => {
+    await enter(page, dashboard);
+    await button(page, "View live shift").click();
+    const pause = button(page, "Pause shift");
+    await expect(pause).toBeEnabled();
+    const release = Promise.withResolvers<void>();
+    const url =
+      dashboard.origin + "/v1/shifts/" + dashboard.shiftId + "/report";
+    await page.route(
+      url,
+      async (route) => {
+        await release.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const refresh = page.waitForRequest(url, { timeout: 6000 });
+    try {
+      await pause.click();
+      await refresh;
+      await expect(
+        page.getByText(/The shift changed before the command/),
+      ).toBeVisible();
+      await expect(pause).toBeDisabled({ timeout: 1500 });
+      await expect(button(page, "End shift")).toBeDisabled();
+    } finally {
+      release.resolve();
+    }
+    await expect(pause).toBeEnabled();
+  });
+});
 
 test.describe("Live evidence", () => {
   test.use({ flow: "advance" });
