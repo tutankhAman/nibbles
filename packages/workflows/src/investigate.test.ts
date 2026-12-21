@@ -45,7 +45,7 @@ const path = `pkgs/core/src/${scope.module}/test.ts`;
 const diff = `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,0 +2 @@\n+${block}`;
 const sample = {
   failed: false,
-  numRuns: 10,
+  numRuns: 100,
   counterexample: null,
   reportDigest,
 };
@@ -131,7 +131,11 @@ function setup(
         afterDigest: digest(originalTest + block),
       },
     })),
-    property: mock(async () => ({ seed: 1, original: sample, mutant: sample })),
+    property: mock(async () => ({
+      seed: 1729,
+      original: sample,
+      mutant: sample,
+    })),
   };
   const run = (
     options?: Parameters<typeof investigate>[4],
@@ -186,7 +190,7 @@ test("Omega resumes after engineering and publishes linked local evidence once",
     proposal: { model: "gpt-6.3-astra" },
     finding: { mutation: survivor, proof: { verdict: "verified" } },
     holdout: { mutationId: hidden.id, outcome: "already-detected" },
-    property: { seed: 1 },
+    property: { seed: 1729 },
   });
   expect(await run()).toEqual(study);
   expect(generate).toHaveBeenCalledTimes(2);
@@ -286,4 +290,15 @@ test("rejected proof retains proposal but skips supplements", async () => {
   expect(study?.proposal?.proposal.title).toBe(title);
   expect(study?.holdout).toBeNull();
   expect(ports.property).not.toHaveBeenCalled();
+});
+
+test("rejects a partial property result before committing a verified study", async () => {
+  const { run, ports, steps } = setup();
+  ports.property = async () => ({
+    seed: 1729,
+    original: { ...sample, numRuns: 1 },
+    mutant: sample,
+  });
+  await expect(run()).rejects.toThrow();
+  expect(steps.has("publish")).toBeFalse();
 });

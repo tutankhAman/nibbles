@@ -1,10 +1,7 @@
+import { responseSchema, sampleSchema, type Study } from "./bundle/study";
 import type { ModelProvider, ModelResponse } from "@future-agi/omega-core";
 import { z } from "zod";
-import {
-  proposalSchema,
-  type Proposal,
-  type propose,
-} from "../../adapters/src/engineer";
+import { type Proposal, type propose } from "../../adapters/src/engineer";
 import {
   candidateLabel,
   plannerInput,
@@ -21,40 +18,12 @@ import {
   type Role,
   type Mutation,
   type Patch,
-  type Finding,
 } from "../../contracts/src";
-import { holdout, verifyTest, type Observation, type TrialTest } from "./proof";
-import { runTrialGraph, type Focus, type TrialHandlers } from "./trial-graph";
+import { holdout, verifyTest, type TrialTest } from "./proof";
+import { runTrialGraph, type TrialHandlers } from "./trial-graph";
 
 const hash = proofSchema.shape.mutationId;
 const count = z.int().nonnegative();
-const sample = z.strictObject({
-  failed: z.boolean(),
-  numRuns: count,
-  counterexample: z
-    .strictObject({ start: z.number(), end: z.number() })
-    .nullable(),
-  reportDigest: hash,
-});
-export type Sample = z.infer<typeof sample>;
-export type Study = {
-  version: 1;
-  shiftId: string;
-  module: string;
-  timezone: string;
-  focus: Focus;
-  signals: Signals;
-  baseline: Observation;
-  reportDigest: string;
-  mutations: Mutation[];
-  proposal: Awaited<ReturnType<typeof propose>> | null;
-  finding: Finding | null;
-  property: { seed: number; original: Sample; mutant: Sample } | null;
-  holdout: {
-    mutationId: string;
-    outcome: Awaited<ReturnType<typeof holdout>>;
-  } | null;
-};
 export type Step = {
   key: string;
   role: Role;
@@ -101,25 +70,15 @@ const scanSchema = z.strictObject({
   reportDigest: hash,
   mutations: z.array(mutationSchema),
 });
-const generated = z.strictObject({
-  proposal: proposalSchema,
-  model: z.literal("gpt-6.3-astra"),
-  usage: z.strictObject({
-    inputTokens: count,
-    outputTokens: count,
-    estimatedUsdMicros: count.nullable(),
-    coveredUsdMicros: count.nullable(),
-  }),
-});
 const engineered = z.strictObject({
   scanRef: hash,
   mutationId: hash.nullable(),
-  proposal: generated.nullable(),
+  proposal: responseSchema.nullable(),
 });
 const propertySchema = z.strictObject({
-  seed: z.int(),
-  original: sample,
-  mutant: sample,
+  seed: z.literal(1729),
+  original: sampleSchema,
+  mutant: sampleSchema,
 });
 type Evidence = Pick<Study, "finding" | "holdout" | "property"> & {
   proposalRef: string;
@@ -383,7 +342,7 @@ function handlers(
             scanRef,
             mutationId,
             proposal: mutation
-              ? generated.parse(await ports.generate(mutation))
+              ? responseSchema.parse(await ports.generate(mutation))
               : null,
           }),
         ),
