@@ -90,7 +90,7 @@ export class Queue extends Control {
   settle(
     lease: Snapshot,
     now: number,
-    output: { ref: string } | { reason: Block },
+    output: { ref: string; stop?: "preflight" } | { reason: Block },
   ) {
     return this.atomic(() => {
       const s = this.assertWorker(lease, now, true);
@@ -111,14 +111,17 @@ export class Queue extends Control {
         message: ref ? "Study committed" : "Study blocked (" + reason + ")",
         outcome: ref ? "succeeded" : "inconclusive",
       });
-      const last = slot + 1 === s.planned;
+      const stop = "ref" in output ? output.stop : undefined;
+      const last = !!stop || slot + 1 === s.planned;
       this.db
         .query(
           `UPDATE shifts SET accepted=accepted+?,blocked=blocked+?,slot=slot+?,epoch=epoch+1,
       updated=?,heartbeat=?,revision=revision+1 WHERE shiftId=?`,
         )
         .run(Number(!!ref), Number(!ref), Number(!last), now, now, shiftId);
-      return last ? this.move(shiftId, "scope", now) : this.get(shiftId);
+      return last
+        ? this.move(shiftId, stop ?? "scope", now)
+        : this.get(shiftId);
     });
   }
 }

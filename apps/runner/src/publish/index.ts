@@ -1,3 +1,4 @@
+import { ForkBaseError } from "../../../../packages/adapters/src/fork/access";
 import { publication } from "../../../../packages/adapters/src/fork/identity";
 import { gateSchema, type Gate } from "../../../../packages/adapters/src/gate";
 import { fingerprint } from "../../../../packages/contracts/src";
@@ -165,6 +166,7 @@ export async function publishStudy(
       work.assertActive(false);
       fixed = await ports.revise(study, change, gate, attempt);
     } catch (error) {
+      if (error instanceof ForkBaseError) throw error;
       if (
         work.failure &&
         work.failure !== "rejected" &&

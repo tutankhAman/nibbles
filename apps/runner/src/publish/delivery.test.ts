@@ -1,3 +1,4 @@
+import { ForkBaseError } from "../../../../packages/adapters/src/fork/access";
 import { expect, test } from "bun:test";
 import { fingerprint } from "../../../../packages/contracts/src";
 import { deliver, job } from "./delivery";
@@ -237,3 +238,17 @@ test("a delayed preflight error cannot hide another worker's admitted push", asy
   expect(current().state).toBe("prepared");
   expect(remote.push).not.toHaveBeenCalled();
 });
+
+test.each(["push", "pr"])(
+  "the controller learns of a changed base before %s without reserving a write",
+  async (method) => {
+    const { work, remote, change, current, queue, shiftId } = await sandbox();
+    if (method === "pr") remote.authorize.mockResolvedValueOnce(undefined);
+    remote.authorize.mockRejectedValueOnce(new ForkBaseError());
+    await expect(deliver(work, change, remote)).rejects.toThrow(ForkBaseError);
+    expect(current().state).toBe("blocked");
+    expect(queue.ledger.intent(shiftId, "0.fork.0." + method)).toBeUndefined();
+    expect(remote.push).toHaveBeenCalledTimes(method === "push" ? 0 : 1);
+    expect(remote.create).not.toHaveBeenCalled();
+  },
+);

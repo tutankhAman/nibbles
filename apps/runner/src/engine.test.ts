@@ -1,3 +1,4 @@
+import { checkBase } from "../../../packages/adapters/src/fork/access";
 import { test, expect, afterEach } from "bun:test";
 import { mkdtempSync, rmSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -1095,3 +1096,54 @@ test("recovery stops an unfinished historical plan before model spend without ch
   });
   expect(q.ledger.totals(shiftId)).toMatchObject({ requests: 0, prs: 0 });
 });
+
+test.each([1, 2])(
+  "a changed fork stops further charges and retains the committed study with %i planned scopes",
+  async (count) => {
+    const run: Unit = async (work, drain) => {
+      await work.perform(
+        {
+          key: "planner",
+          role: "planner",
+          summary: "Choose ranking focus",
+          input: {},
+          charge: "meta",
+        },
+        async () => ({ content: "boundary", usage: { totalTokens: 199 } }),
+      );
+      return recorded(work, drain);
+    };
+    run.publish = () =>
+      checkBase(async () => ({
+        name: "main",
+        protected: true,
+        commit: { sha: "f".repeat(40) },
+      }));
+    const { q, e, saved, backups } = fixture({
+      checkDraft: async () => {},
+      prepare: async () => run,
+    });
+    await e.boot();
+    const { shiftId } = e.start("fork", {
+      ...draftPlan,
+      timezones: ["UTC", "Asia/Kolkata"].slice(0, count),
+    });
+    await e.idle();
+    expect(q.status(shiftId)).toMatchObject({
+      state: "partial",
+      reason: "preflight",
+      slot: 0,
+      accepted: 1,
+      planned: count,
+      totals: { requests: 1, tokens: 199, unknown: 0, prs: 0 },
+    });
+    expect(q.results(shiftId).map((r) => r.ref)).toEqual(saved);
+    expect(saved).toHaveLength(1);
+    expect(
+      q
+        .events(shiftId)
+        .some((event) => event.slot === 1 && event.kind === "step"),
+    ).toBeFalse();
+    expect(backups()).toHaveLength(1);
+  },
+);

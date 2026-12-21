@@ -1,3 +1,4 @@
+import { ForkBaseError } from "../../../packages/adapters/src/fork/access";
 import type { Ranking } from "../../../packages/adapters/src/ranking";
 import type { Signals } from "../../../packages/adapters/src/signals";
 import { scheduledWork } from "../../../packages/storage/src/shifts/schedule";
@@ -446,6 +447,22 @@ export class Engine {
       await this.execute!.publish!(work, study, this.drain!.signal);
     } catch (error) {
       if (!this.mayPublish(id)) return false;
+      if (error instanceof ForkBaseError) {
+        const now = this.clock.now();
+        this.queue.atomic(() => {
+          this.queue.append(lease, now, {
+            kind: "publication",
+            role: "publisher",
+            outcome: "failed",
+            message: "Fork base changed or unprotected, local proof retained",
+          });
+          this.queue.settle(lease, now, {
+            ref: fingerprint(study),
+            stop: "preflight",
+          });
+        });
+        return false;
+      }
       if (!work.failure) {
         this.queue.move(id, "storage", this.clock.now());
         return false;

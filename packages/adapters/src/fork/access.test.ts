@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { forkBase, target } from "../../../contracts/src";
-import { checkFork, checkBase } from "./access";
+import { checkFork, checkBase, ForkBaseError } from "./access";
 const owner = { login: target.owner, id: 132681496 };
 const repo = {
   id: target.repoId,
@@ -82,7 +82,7 @@ test("stop on a changed fork, user, base, permissions or missing credentials", a
     { commit: { sha: "f".repeat(40) } },
   ]) {
     const api = fixture({ "branches/main": { ...branch, ...wrong } });
-    await expect(checkFork(api)).rejects.toThrow("Fork base");
+    await expect(checkFork(api)).rejects.toThrow(ForkBaseError);
     await expect(checkBase(api.github)).rejects.toThrow("Fork base");
   }
   const api = fixture();

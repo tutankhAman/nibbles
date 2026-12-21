@@ -1,3 +1,4 @@
+import { ForkBaseError } from "../../../../packages/adapters/src/fork/access";
 import {
   publication,
   type Identity,
@@ -126,7 +127,9 @@ class Delivery {
       const seen = await remote.inspect(this.id).catch(() => undefined);
       return this.settle(entry, method, seen);
     }
-    const seen = await this.witness().catch(() => undefined);
+    const seen = await this.witness().catch((error: unknown) =>
+      error instanceof ForkBaseError ? error : undefined,
+    );
     const claim = queue.atomic(() => {
       const current = this.book.current(work.assertActive(false));
       if (
@@ -136,7 +139,8 @@ class Delivery {
       )
         throw Error("Publication changed");
       const now = options.now();
-      if (!seen) return this.book.mark(lease, entry, now, { state: "blocked" });
+      if (!seen || seen instanceof ForkBaseError)
+        return this.book.mark(lease, entry, now, { state: "blocked" });
       if (!allowed(entry, method, seen))
         return this.book.mark(lease, entry, now, blocked(entry, seen));
       const admission = queue.ledger.begin({
@@ -160,6 +164,7 @@ class Delivery {
       });
       return admission.claim;
     });
+    if (seen instanceof ForkBaseError) throw seen;
     if ("state" in claim) return claim;
     return work.external(claim, async () => {
       try {

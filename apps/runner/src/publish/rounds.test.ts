@@ -1,3 +1,4 @@
+import { ForkBaseError } from "../../../../packages/adapters/src/fork/access";
 import { expect, mock, test } from "bun:test";
 import { dirname, join } from "node:path";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
@@ -456,14 +457,26 @@ test.each(["moved", "unrelated", "wrong workflow", "unavailable"])(
   },
 );
 
-test("a fork that drifted after the first review blocks repair before model spend", async () => {
+test("unavailable authorization after the first review blocks repair before model spend", async () => {
   const ctx = await rounds();
   const readGate = ctx.read.getMockImplementation()!;
   ctx.read.mockImplementationOnce(async (expected) => {
-    ctx.remote.authorize.mockRejectedValueOnce(Error("Updated fork"));
+    ctx.remote.authorize.mockRejectedValueOnce(Error("Unavailable"));
     return readGate(expected);
   });
   expect(await ctx.run()).toMatchObject({ round: 0, state: "failed" });
+  expect(ctx.generate).not.toHaveBeenCalled();
+  expect(ctx.remote.push).toHaveBeenCalledTimes(1);
+});
+
+test("a changed fork after review reaches the controller without another repair", async () => {
+  const ctx = await rounds();
+  ctx.read.mockImplementationOnce(async (expected) => {
+    ctx.remote.authorize.mockRejectedValueOnce(new ForkBaseError());
+    return decision(expected, 0, false);
+  });
+  await expect(ctx.run()).rejects.toThrow(ForkBaseError);
+  expect(ctx.current()).toMatchObject({ round: 0, state: "failed" });
   expect(ctx.generate).not.toHaveBeenCalled();
   expect(ctx.remote.push).toHaveBeenCalledTimes(1);
 });

@@ -48,10 +48,15 @@ function unavailable(): never {
   throw Error("Fork access unavailable");
 }
 
+export class ForkBaseError extends Error {
+  constructor() {
+    super("Fork base changed or unprotected");
+  }
+}
+
 export async function checkBase(read: Reader) {
   const result = await read("branches/main").catch(unavailable);
-  if (!branch.safeParse(result).success)
-    throw Error("Fork base changed or unprotected");
+  if (!branch.safeParse(result).success) throw new ForkBaseError();
 }
 export async function checkFork({
   viewer,
