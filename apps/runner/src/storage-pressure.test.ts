@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fingerprint, trialPlan } from "../../../packages/contracts/src";
@@ -21,6 +22,16 @@ const planner = {
   input: {},
   summary: "Choose focus",
 } as const;
+
+// An insert into this test-only table needs fresh pages even on a small vault.
+const grow = "INSERT INTO pressure VALUES (zeroblob(131072))";
+
+function limitPages(db: Database) {
+  const pages = db.query("PRAGMA page_count").values()[0][0];
+  expect(db.query(`PRAGMA max_page_count=${pages}`).values()).toEqual([
+    [pages],
+  ]);
+}
 
 test("SQLITE_FULL rolls back a charged result and holds the reservation after reopen", async () => {
   const dir = mkdtempSync(join(import.meta.dir, ".storage-pressure-"));
@@ -47,13 +58,9 @@ test("SQLITE_FULL rolls back a charged result and holds the reservation after re
           outcome: "succeeded",
           resultRef: fingerprint(output),
         });
-        // Pin this connection to its current allocation only at the commit boundary.
-        const pages = db.query("PRAGMA page_count").values()[0][0];
-        expect(db.query(`PRAGMA max_page_count=${pages}`).values()).toEqual([
-          [pages],
-        ]);
+        limitPages(db);
         try {
-          db.run("INSERT INTO pressure VALUES (zeroblob(131072))");
+          db.run(grow);
         } catch (error) {
           fault = error;
           throw error;
@@ -112,6 +119,56 @@ test("SQLITE_FULL rolls back a charged result and holds the reservation after re
         .filter((event) => event.jobId === "0.planner")
         .map((event) => event.outcome),
     ).toEqual(["started"]);
+  } finally {
+    vault.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a full intent journal prevents dispatch until SQLite can allocate pages again", async () => {
+  const dir = mkdtempSync(join(import.meta.dir, ".storage-pressure-"));
+  const vault = openVault(dir, migrations);
+  try {
+    const { db } = vault;
+    const queue = new Queue(db);
+    const { shiftId } = queue.start("start", trialPlan("isLeapYear"), 1000);
+    const lease = queue.move(shiftId, "prepared", 1010);
+    const before = queue.status(shiftId);
+    const limit = db.query("PRAGMA max_page_count").values();
+    db.exec(`CREATE TEMP TRIGGER grow_on_dispatch AFTER INSERT ON main.shift_events
+      WHEN json_extract(new.event,'$.outcome') = 'started'
+      BEGIN ${grow}; END`);
+    limitPages(db);
+
+    const work = () => new Work(queue, vault, lease, { now: () => 1020 });
+    let calls = 0;
+    const invoke = async () => {
+      calls++;
+      return { usage: { totalTokens: 51 } };
+    };
+    await expect(work().perform(planner, invoke)).rejects.toThrow(
+      "Job storage",
+    );
+    expect(calls).toBe(0);
+    expect(queue.status(shiftId)).toEqual(before);
+    expect(db.inTransaction).toBeFalse();
+
+    // The same trigger must run successfully once pages are available.
+    expect(db.query(`PRAGMA max_page_count=${limit[0][0]}`).values()).toEqual(
+      limit,
+    );
+    await work().perform(planner, invoke);
+    expect(calls).toBe(1);
+    expect(db.query("SELECT length(payload) FROM pressure").values()).toEqual([
+      [131072],
+    ]);
+    expect(queue.status(shiftId)?.totals).toMatchObject({
+      requests: 1,
+      tokens: 51,
+      reservedRequests: 0,
+      reservedTokens: 0,
+      unknown: 0,
+    });
   } finally {
     vault.close();
     rmSync(dir, { recursive: true, force: true });
