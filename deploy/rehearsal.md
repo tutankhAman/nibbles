@@ -58,7 +58,9 @@ Validate fresh module and zone combinations against the real pinned tests, keep 
 
 Before an uncached paid call the controller checks the smaller of the wall and monotonic windows. Meta needs more than 20 seconds and Tirion needs more than 105 seconds. These include five seconds to settle the receipt. Admission runs again after the fork read, inside the reservation transaction. A skipped late call leaves a controller event and starts the deadline drain. A hard deadline remains authoritative. An uncertain call still holds its reservation.
 
-A transient pinned fork read in this path can retry twice after 300 ms and 1,000 ms. Each retry gets a durable event before the next read. Revision drift, denied credentials and malformed output stop the read. This retry policy grants no permission to repeat a write.
+After a recognized transient failure, the controller can retry the pinned fork read at most twice. It waits 7,500–7,999 ms before the second read and 15,000–15,999 ms before the third. The total scheduled wait is 22,500–23,998 ms, plus the time spent reading. Each retry gets a durable event with the chosen delay before dispatch. The controller checks the remaining time again before reserving a model call. Revision drift, denied credentials and malformed output stop the read. This policy grants no permission to repeat a write.
+
+The [interrupted first attempt](../examples/stopped/README.md) records the earlier 300 ms and 1,000 ms waits. Preserve an early stop and its original logs. Use a fresh plan, a new key and a separate clock for any subsequent attempt.
 
 If a prerequisite fails, hold launch. Save the error and resolve it before freezing the release. If a live run requires intervention, retain its partial results as a distinct attempt. Keep its original service, vault and credentials together until the controller has ended and all possible writes have been reconciled.
 
