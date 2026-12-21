@@ -1,3 +1,4 @@
+import { RunnerError } from "../../runner/src/rpc/protocol";
 import {
   timeline,
   type TimelineEvent,
@@ -183,8 +184,15 @@ export class EventStreams {
           if (remaining <= 0) return send(encoder.encode(": keepalive\n\n"));
           await delay(Math.min(remaining, pollMs), signal);
         }
-      } catch {
-        // Closing without an event lets the browser reconnect at its last committed ID.
+      } catch (error) {
+        if (
+          error instanceof RunnerError &&
+          (error.code === "failed" || error.code === "invalid")
+        ) {
+          if (live()) finish("resync");
+          return;
+        }
+        // A transport outage can retry at the last delivered ID.
         close();
       }
     }

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { reply, RunnerError } from "../../runner/src/rpc/protocol";
 import { EventStreams, type EventReader } from "./events";
 import { recording, shiftId } from "./fixtures/recording";
 
@@ -276,4 +277,63 @@ test("a reconnect after interruption reads only the missing suffix", async () =>
   const text = await replay.text();
   expect(text.startsWith(connected + "id: 33\n")).toBeTrue();
   expect(text.endsWith(done(recording.length))).toBeTrue();
+});
+
+test("a discontinuous page rejected by the RPC validator requests a fresh snapshot", async () => {
+  const streams = new EventStreams({ capacity: 1 });
+  const source = playback({
+    async events(after, limit) {
+      const rows = [recording[after], recording[after + 2]];
+      reply({ op: "events", shiftId, after, limit }, rows);
+      return rows;
+    },
+  });
+  const result = streams.response(request(2), shiftId, source, live);
+  expect(await result.text()).toBe(
+    connected + 'event: resync\ndata: {"cursor":2}\n\n',
+  );
+  expect(
+    await streams.response(request(63), shiftId, playback(), live).text(),
+  ).toBe(connected + done(63));
+});
+
+test("reader validation errors trigger a resync while transport outages only reconnect", async () => {
+  for (const code of ["failed", "invalid", "unavailable"] as const) {
+    const reject = async (): Promise<never> => {
+      throw new RunnerError(code);
+    };
+    for (const source of [
+      playback({ status: reject }),
+      playback({ events: reject }),
+    ]) {
+      const result = new EventStreams().response(
+        request(2),
+        shiftId,
+        source,
+        live,
+      );
+      const expected =
+        code === "unavailable" ? "" : 'event: resync\ndata: {"cursor":2}\n\n';
+      expect(await result.text()).toBe(connected + expected);
+    }
+  }
+});
+
+test("a revoked reader cannot request a new snapshot after a failed page", async () => {
+  let active = true;
+  const source = playback({
+    async events() {
+      active = false;
+      throw new RunnerError("failed");
+    },
+  });
+  const result = new EventStreams().response(
+    request(2),
+    shiftId,
+    source,
+    () => active,
+  );
+  expect(await result.text()).toBe(
+    connected + 'event: expired\ndata: {"cursor":2}\n\n',
+  );
 });
