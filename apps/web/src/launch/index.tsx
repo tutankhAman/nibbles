@@ -211,7 +211,7 @@ export function LaunchSheet({
         <header className="launch-header">
           <div>
             <h2 id="launch-title" ref={heading} tabIndex={-1}>
-              Configure night shift
+              {trial ? "Configure trial" : "Configure night shift"}
             </h2>
             <p>{repository} · main</p>
           </div>

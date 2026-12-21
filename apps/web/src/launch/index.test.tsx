@@ -68,6 +68,8 @@ test("the controlled sheet describes the pinned fork and the actual time ceiling
 test("the trial preset can run locally without remote permissions", () => {
   const html = render(trial, { draftEnabled: true });
   expect(html).toContain("Run 5-minute trial");
+  expect(html).toContain("Configure trial");
+  expect(html).not.toContain("Configure night shift");
   expect(html).toContain('value="5"');
   expect(html).toContain('value="256000"');
   expect(html).not.toContain("Draft pull requests");
