@@ -101,11 +101,11 @@ async function boundedReply(response: Response) {
     void reader.cancel().catch(() => {});
   }
   const body = bytes.slice(0, size);
-  const { choices, usage } = JSON.parse(
+  const { choices, usage: raw } = JSON.parse(
     new TextDecoder("utf-8", { fatal: true }).decode(body),
   );
-  if (!chatUsage.safeParse(usage).success)
-    throw Error("Invalid provider usage");
+  // Only validated chat-completions fields may reach either SDK normalization path.
+  const usage = chatUsage.parse(raw);
   if (
     !Array.isArray(choices) ||
     choices.length !== 1 ||
@@ -114,9 +114,7 @@ async function boundedReply(response: Response) {
     choices[0].message.tool_calls?.length
   )
     throw metaRejection(normalizeModelUsage(usage));
-  return new Response(body, {
-    headers: { "content-type": "application/json" },
-  });
+  return Response.json({ choices, usage });
 }
 
 export function createMetaProvider(

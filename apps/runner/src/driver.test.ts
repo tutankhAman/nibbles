@@ -500,3 +500,62 @@ test.each([
     expect(deps.transport).toHaveBeenCalledTimes(1);
   },
 );
+
+test.each(["length", "stop"])(
+  "cache counts cannot substitute for prompt tokens on a %s reply",
+  async (finish_reason) => {
+    const { deps, runtime, queue, shiftId, work } = fixture();
+    deps.transport.mockResolvedValueOnce(
+      Response.json({
+        choices: [
+          {
+            message: { role: "assistant", content: "calendar" },
+            finish_reason,
+          },
+        ],
+        usage: {
+          completion_tokens: 20,
+          cache_read_input_tokens: 5,
+          cache_creation_input_tokens: 6,
+        },
+      }),
+    );
+    deps.transport.mockResolvedValueOnce(
+      Response.json({
+        choices: [
+          {
+            message: { role: "assistant", content: "NONE" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+      }),
+    );
+    const signal = new AbortController().signal;
+    const session = await runtime.prepare(owner, signal);
+    if (finish_reason === "length") {
+      await expect(session(work, signal)).rejects.toThrow();
+      expect(work.failure).toBe("held");
+      expect(queue.ledger.totals(shiftId)).toMatchObject({
+        requests: 0,
+        unknown: 1,
+        tokens: 0,
+        reservedTokens: 8192,
+      });
+      expect(deps.transport).toHaveBeenCalledTimes(1);
+    } else {
+      expect(await session(work, signal)).not.toBeNull();
+      expect(queue.ledger.totals(shiftId)).toMatchObject({
+        requests: 2,
+        tokens: 8197,
+        unknown: 0,
+      });
+      expect(
+        queue
+          .events(shiftId)
+          .find((ev) => ev.jobId === "0.planner" && ev.outcome === "succeeded")
+          ?.usage,
+      ).toEqual({ outputTokens: 20 });
+    }
+  },
+);
