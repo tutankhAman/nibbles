@@ -2,7 +2,7 @@
 
 Nibbles finds behavior the test suite would miss. Its Omega agents change one expression temporarily, ask Tirion for a regression test, then try the test on the original code and on the changed copy. A maintainer decides what to merge.
 
-**[Explore a real finding](examples/interval/README.md)** · Existing tests accepted a version of `isWithinInterval` that ignored the end date. A new test for one millisecond past the end detected that change. This revision supports local trials and replay on a [personal date-fns fork](https://github.com/tutankhAman/date-fns). It never pushes to the fork.
+**[Explore a real finding](examples/interval/README.md)** · Existing tests accepted a version of `isWithinInterval` that ignored the end date. A new test for one millisecond past the end detected that change. Trials and the example shift keep all output local. An explicitly approved draft shift can publish to [one controlled date-fns fork](https://github.com/tutankhAman/date-fns). Follow [a real draft through its checks](examples/draft/README.md).
 
 ## Replay without API keys
 
@@ -54,9 +54,15 @@ Use `pause <id>`, `resume <id>` or `end <id>` after `bun run nibbles`. A pause t
 
 [See a live crash and recovery](examples/recovery/README.md) or [configure an optional user service](deploy/runner.md). Keep the private data directory on a local disk. It contains authorization material. Never share the directory, the SQLite database or its backups.
 
+### Rank more than one module
+
+With the controller running, use `bun run nibbles start --live --plan deploy/local-plan.json` to prioritize two modules from SonarQube, recent source history and earlier survivors. This local example permits six billable model requests. See [shift limits, draft permissions and recovery](deploy/publishing.md) before changing the output.
+
+For a draft shift, `bun run nibbles checks <id>` shows the recorded workflow and SonarQube evidence. Add `--refresh` for a separate observation of the latest revision. Only a matched, passing draft earns **Ready for review**. A local proof alone earns **Verified locally**.
+
 ### Backup and restore
 
-The runner takes a backup after each shift and before schema upgrades. To take one manually, stop the runner and run `bun run --silent nibbles backup --json`. Check the `restorable` field. Active work, pending worker cleanup and unresolved remote writes block restoration. A closed shift with an interrupted model call can be restored. The `heldModelRequests` count records those reservations. They remain charged against that shift’s limits and never replay. Check the provider’s actual usage before budgeting the next run. Use the original home to reconcile them.
+The runner takes a backup after each shift and before schema upgrades. To take one manually, stop the runner and run `bun run --silent nibbles backup --json`. Check the `restorable` field. Active work, pending worker cleanup and unresolved remote writes block restoration. A closed shift with an interrupted model call can be restored. The `heldModelRequests` count records those reservations. They remain charged against that shift’s limits and never replay. Check the provider’s actual usage before budgeting the next run. For uncertain GitHub writes, stop the runner and use `bun run nibbles reconcile <id>` in the original home before creating a fresh backup.
 
 ```sh
 bun run nibbles restore /absolute/path/to/snapshot /absolute/path/to/new-home

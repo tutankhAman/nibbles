@@ -1,7 +1,13 @@
 import { test, expect, afterEach } from "bun:test";
 import { mkdtempSync, rmSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { trialPlan, fingerprint } from "../../../packages/contracts/src";
+import { orderModules } from "../../../packages/adapters/src/ranking";
+import { missing } from "../../../packages/adapters/src/signals";
+import {
+  target,
+  trialPlan,
+  fingerprint,
+} from "../../../packages/contracts/src";
 import { Queue } from "../../../packages/storage/src/shifts/queue";
 import { openVault } from "../../../packages/storage/src/vault";
 import { example } from "../../../packages/workflows/src/bundle/example";
@@ -690,4 +696,372 @@ test("one accounted model rejection blocks only its own scope", async () => {
     totals: { requests: 2, tokens: 534, unknown: 0 },
   });
   expect(q.results(id)[0]).toMatchObject({ reason: "model" });
+});
+
+const full = {
+  ...plan,
+  mode: "shift" as const,
+  modules: ["getMonth", "isWithinInterval"],
+  regionalModules: ["getMonth", "isWithinInterval"],
+  timezones: ["UTC", "Asia/Kolkata"],
+};
+function ranked(modules: string[], history: Record<string, number> = {}) {
+  return orderModules(
+    modules.map((module, index) => ({
+      module,
+      signals: {
+        ...missing,
+        status: "available",
+        revision: target.baseSha,
+        complexity: index + 1,
+      },
+      changes: null,
+      survivors: history[module] ?? null,
+    })),
+  );
+}
+
+test("rank once after installation, reuse measured inputs, and preserve every approved scope", async () => {
+  const order: string[] = [];
+  const { q, e, v } = fixture({
+    async prepare() {
+      order.push("prepare");
+      return async (work, drain) => {
+        const { module, timezone } = work.scope;
+        order.push(
+          [module, timezone, work.options.signals?.complexity].join("-"),
+        );
+        return recorded(work, drain);
+      };
+    },
+    async rank(modules, history) {
+      order.push("rank");
+      expect(history).toEqual({ isWithinInterval: 0 });
+      return ranked(modules, history);
+    },
+  });
+  await e.boot();
+  e.start("earlier", plan);
+  await e.idle();
+  expect(order).toEqual(["prepare", "isWithinInterval-UTC-"]);
+  order.length = 0;
+  const start = e.start("full", full);
+  await e.idle();
+  const s = q.get(start.shiftId);
+  expect(s.state).toBe("completed");
+  expect(order).toEqual([
+    "prepare",
+    "rank",
+    "isWithinInterval-UTC-2",
+    "getMonth-UTC-1",
+    "isWithinInterval-Asia/Kolkata-2",
+    "getMonth-Asia/Kolkata-1",
+  ]);
+  expect(s.schedule?.order).toEqual(full.modules.toReversed());
+  expect(v.read(s.schedule!.ref)).toEqual(
+    ranked(full.modules, { isWithinInterval: 0 }),
+  );
+  expect(
+    q.events(s.shiftId).filter((event) => event.jobId === "schedule"),
+  ).toMatchObject([
+    { resultRef: s.schedule!.ref, role: "planner", module: "isWithinInterval" },
+  ]);
+  expect(e.start("full", full)).toEqual(start);
+  expect(q.page()).toHaveLength(2);
+});
+
+test("an existing schedule is loaded once on resume and never recomputed by a new controller", async () => {
+  let calls = 0;
+  const { q, e, v, runtime } = fixture({
+    async rank(modules) {
+      calls++;
+      return ranked(modules);
+    },
+    async prepare() {
+      return async (work) => {
+        e.act("pause", work.lease.shiftId, "pause", work.lease.revision);
+        return null;
+      };
+    },
+  });
+  await e.boot();
+  const { shiftId } = e.start("first", full);
+  await e.idle();
+  const paused = q.get(shiftId);
+  expect(paused.schedule).toBeDefined();
+  expect(paused.state).toBe("paused");
+  await e.close();
+  let reads = 0;
+  const read = v.read;
+  v.read = <T>(ref: string) => {
+    if (ref === paused.schedule!.ref) reads++;
+    return read<T>(ref);
+  };
+  const next = new Engine(
+    v,
+    { ...runtime, prepare: async () => recorded },
+    { now: () => 101000, elapsed: () => 0 },
+  );
+  try {
+    await next.boot();
+    next.act("resume", shiftId, "resume", q.get(shiftId).revision);
+    await next.idle();
+    expect(q.status(shiftId)).toMatchObject({
+      state: "completed",
+      schedule: paused.schedule,
+    });
+    expect(reads).toBe(1);
+    expect(calls).toBe(1);
+  } finally {
+    await next.close();
+  }
+});
+
+test("in-flight work from an older release retains the original order", async () => {
+  let calls = 0;
+  const { q, e } = fixture({
+    async rank(modules) {
+      calls++;
+      return ranked(modules);
+    },
+  });
+  await e.boot();
+  const { shiftId } = e.start("legacy", full);
+  q.atomic(() =>
+    q.append(q.get(shiftId), 100000, {
+      kind: "checkpoint",
+      checkpoint: 1,
+      message: "Initial Omega checkpoint",
+    }),
+  );
+  await e.idle();
+  expect(calls).toBe(0);
+  expect(q.get(shiftId).schedule).toBeUndefined();
+  expect(
+    q
+      .events(shiftId)
+      .filter((event) => event.kind === "scope")
+      .map((event) => event.module),
+  ).toEqual([...full.modules, ...full.modules]);
+});
+
+test("missing Sonar analysis ends preflight before any scope or provider call", async () => {
+  const { q, e, saved } = fixture({
+    async rank(modules) {
+      return orderModules(
+        modules.map((module) => ({
+          module,
+          signals: { ...missing, status: "unavailable", revision: null },
+          changes: null,
+          survivors: null,
+        })),
+      );
+    },
+  });
+  await e.boot();
+  const { shiftId } = e.start("start", full);
+  await e.idle();
+  expect(q.get(shiftId)).toMatchObject({
+    state: "failed",
+    reason: "preflight",
+    accepted: 0,
+  });
+  expect(q.ledger.totals(shiftId).requests).toBe(0);
+  expect(saved).toEqual([]);
+});
+
+test.each(["pause", "stop", "deadline", "clock", "shutdown"])(
+  "discard a late ranking after %s",
+  async (mode) => {
+    const entered = Promise.withResolvers<AbortSignal>();
+    const release = Promise.withResolvers<void>();
+    const { q, e, tick, saved } = fixture({
+      async rank(modules, _, signal) {
+        entered.resolve(signal);
+        await release.promise;
+        return ranked(modules);
+      },
+    });
+    await e.boot();
+    const { shiftId } = e.start("start", full);
+    const signal = await Promise.race([
+      entered.promise,
+      e.idle().then(() => {
+        throw Error("Ranking skipped");
+      }),
+    ]);
+    if (mode === "pause" || mode === "stop")
+      e.act("control", shiftId, mode === "pause" ? "pause" : "end", 1);
+    if (mode === "deadline" || mode === "clock") {
+      tick(mode === "deadline" ? 300001 : -1);
+      e.pulse();
+    }
+    const closed = mode === "shutdown" ? e.close() : null;
+    release.resolve();
+    await closed;
+    await e.idle();
+    expect(signal.aborted).toBeTrue();
+    const s = q.get(shiftId);
+    expect(s.schedule).toBeUndefined();
+    expect(saved).toEqual([]);
+    if (mode === "shutdown") expect(s.state).toBe("preparing");
+    else if (mode === "pause") expect(s.state).toBe("paused");
+    else expect(s.reason).toBe(mode === "stop" ? "user" : mode);
+  },
+);
+
+test("expiry while flushing the ranking rolls back its reference and prepared state", async () => {
+  const { q, e, v, ahead } = fixture({
+    async rank(modules) {
+      return ranked(modules);
+    },
+  });
+  const write = v.write;
+  v.write = (value) => {
+    const ref = write(value);
+    ahead(300001);
+    return ref;
+  };
+  await e.boot();
+  const { shiftId } = e.start("start", full);
+  await e.idle();
+  expect(q.get(shiftId).schedule).toBeUndefined();
+  expect(q.get(shiftId).reason).toBe("deadline");
+  expect(v.db.query("SELECT digest FROM artifacts").all()).toEqual([]);
+});
+
+const draftPlan = { ...plan, mode: "shift", output: "draft", prLimit: 1 };
+type Publish = NonNullable<Unit["publish"]>;
+function withDraft(publish: Publish, ports: Partial<Machine> = {}) {
+  const unit: Unit = (...args) => recorded(...args);
+  unit.publish = publish;
+  let preflight = 0;
+  const ctx = fixture({
+    checkDraft: async () => {
+      preflight++;
+    },
+    prepare: async () => unit,
+    ...ports,
+  });
+  return { ...ctx, preflight: () => preflight };
+}
+test("draft work begins only after local persistence and never runs in a trial", async () => {
+  const order: string[] = [];
+  const { q, e, preflight } = withDraft(
+    async (work, study) => {
+      order.push("draft", work.ref("publish")!, fingerprint(study));
+    },
+    {
+      save: async () => {
+        order.push("local");
+      },
+    },
+  );
+  await e.boot();
+  e.start("local", plan);
+  await e.idle();
+  expect(order).toEqual(["local"]);
+  expect(preflight()).toBe(0);
+  const { shiftId } = e.start("fork", draftPlan);
+  await e.idle();
+  expect(preflight()).toBe(1);
+  expect(q.get(shiftId)).toMatchObject({ state: "completed", accepted: 1 });
+  const ref = q.results(shiftId)[0].ref!;
+  expect(order).toEqual(["local", "local", "draft", ref, ref]);
+});
+
+test.each([
+  "missing",
+  "denied",
+  "save",
+  "pause",
+  "budget",
+  "unverified",
+  "unavailable",
+  "exhausted",
+])("draft preflight and local evidence survive %s", async (mode) => {
+  let published = 0;
+  let runs = 0;
+  const fail = async (): Promise<never> => {
+    throw Error("do not leak");
+  };
+  const { q, e } = withDraft(
+    async (work, _study, drain) => {
+      published++;
+      if (mode === "pause" && published === 1) {
+        e.act("pause", work.lease.shiftId, "pause", work.lease.revision);
+        drain.throwIfAborted();
+      }
+      if (mode === "budget" || mode === "exhausted") {
+        work.failure = mode === "budget" ? "limited" : "exhausted";
+        return fail();
+      }
+      if (mode === "unavailable") return fail();
+    },
+    {
+      ...(mode === "missing" && { prepare: async () => recorded }),
+      ...(mode === "denied" && { checkDraft: fail }),
+      ...(mode === "save" && { save: fail }),
+      ...(mode === "unverified" && {
+        prepare: async () => {
+          const run: Unit = async (work) => {
+            const { study } = await example();
+            runs++;
+            return work.perform(
+              {
+                key: "publish",
+                role: "publisher",
+                input: {},
+                summary: "Save proof",
+              },
+              async () => ({ ...study, ...work.scope, finding: null }),
+            );
+          };
+          run.publish = async () => {
+            published++;
+          };
+          return run;
+        },
+      }),
+    },
+  );
+  await e.boot();
+  const { shiftId } = e.start("draft", draftPlan);
+  await e.idle();
+  if (mode === "pause") {
+    expect(q.get(shiftId)).toMatchObject({
+      state: "paused",
+      accepted: 0,
+      slot: 0,
+    });
+    e.act("resume", shiftId, "resume", q.get(shiftId).revision);
+    await e.idle();
+    expect(published).toBe(2);
+    expect(
+      q
+        .events(shiftId)
+        .filter((ev) => ev.jobId === "0.publish" && ev.outcome === "started"),
+    ).toHaveLength(1);
+  } else if (mode === "unverified") expect(runs).toBe(1);
+  if (["missing", "denied", "save", "unverified"].includes(mode))
+    expect(published).toBe(0);
+  const reason =
+    (
+      {
+        missing: "preflight",
+        denied: "preflight",
+        save: "storage",
+        budget: "budget",
+        unavailable: "storage",
+      } as Record<string, string>
+    )[mode] ?? "scope";
+  expect(q.get(shiftId)).toMatchObject({ reason });
+  expect(q.get(shiftId).accepted).toBe(reason === "scope" ? 1 : 0);
+  expect(JSON.stringify(q.events(shiftId))).not.toContain("do not leak");
+  if (mode === "exhausted")
+    expect(
+      q
+        .events(shiftId)
+        .some((ev) => ev.kind === "publication" && ev.outcome === "failed"),
+    ).toBe(true);
 });

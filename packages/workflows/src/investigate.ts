@@ -42,7 +42,14 @@ export type Ports = {
     module: string,
   ) => Promise<{ mutations: Mutation[]; reportDigest: string }>;
   signals: (module: string) => Promise<Signals>;
-  generate: (mutation: Mutation) => ReturnType<typeof propose>;
+  prepareGeneration?: (
+    mutation: Mutation,
+    feedback?: string,
+  ) => Promise<() => ReturnType<typeof propose>>;
+  generate: (
+    mutation: Mutation,
+    feedback?: string,
+  ) => ReturnType<typeof propose>;
   patch: (
     module: string,
     proposal: Proposal,
@@ -88,6 +95,22 @@ type Evidence = Pick<Study, "finding" | "holdout" | "property"> & {
 function check(valid: unknown): asserts valid {
   if (!valid) throw new Error("Invalid investigation evidence");
 }
+export async function prepareGeneration(
+  ports: Ports,
+  mutation: Mutation,
+  feedback?: string,
+) {
+  const selected = structuredClone(mutation);
+  if (!ports.prepareGeneration)
+    return () =>
+      feedback === undefined
+        ? ports.generate(selected)
+        : ports.generate(selected, feedback);
+  const send = await ports.prepareGeneration(selected, feedback);
+  check(typeof send === "function");
+  return send;
+}
+
 function read<T>(tasks: Tasks, ref: string) {
   const result = tasks.read<T>(hash.parse(ref));
   check(fingerprint(result) === ref);
@@ -204,15 +227,16 @@ function patchSources(ports: Ports, module: string, proposal: Proposal) {
   };
 }
 
-async function verify(
+export async function verifySelection(
   proposalRef: string,
   base: Pick<Study, "module" | "baseline">,
   test: TrialTest,
   ports: Ports,
   tasks: Tasks,
+  selected = selection(tasks, base.module, proposalRef),
 ) {
   const { module, baseline } = base;
-  const { scan, mutation, proposal } = selection(tasks, module, proposalRef);
+  const { scan, mutation, proposal } = selected;
   const evidence: Evidence = {
     proposalRef,
     finding: null,
@@ -283,16 +307,14 @@ async function verify(
         );
     }
   }
-  return fingerprint(
-    await tasks.perform(
-      {
-        key: "verify",
-        role: "verifier",
-        summary: "Link verification evidence",
-        input: { ...input, evidenceRef: fingerprint(evidence) },
-      },
-      async () => evidence,
-    ),
+  return tasks.perform(
+    {
+      key: "verify",
+      role: "verifier",
+      summary: "Link verification evidence",
+      input: { ...input, evidenceRef: fingerprint(evidence) },
+    },
+    async () => evidence,
   );
 }
 
@@ -328,6 +350,7 @@ function handlers(
       const mutation = index === null ? null : ranked[index];
       check(index === null ? !ranked.length : mutation);
       const mutationId = mutation?.id ?? null;
+      const send = mutation ? await prepareGeneration(ports, mutation) : null;
       return fingerprint(
         await tasks.perform(
           {
@@ -342,14 +365,13 @@ function handlers(
           async () => ({
             scanRef,
             mutationId,
-            proposal: mutation
-              ? responseSchema.parse(await ports.generate(mutation))
-              : null,
+            proposal: send ? responseSchema.parse(await send()) : null,
           }),
         ),
       );
     },
-    verify: (ref) => verify(ref, base, test, ports, tasks),
+    verify: async (ref) =>
+      fingerprint(await verifySelection(ref, base, test, ports, tasks)),
     async publish(proofRef) {
       const { proposalRef, finding, property, holdout } = read<Evidence>(
         tasks,

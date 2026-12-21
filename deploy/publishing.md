@@ -1,0 +1,69 @@
+# Rank a shift and inspect a draft
+
+The default output stays on disk. The [live example](../examples/draft/README.md) follows a generated test through the personal fork and shows why a locally verified test can still require review.
+
+## Start with local output
+
+After [setup](../README.md#try-a-live-module), start `bun run nibbles runner` in its own terminal. From a second terminal in the same checkout, use the [two-module example](local-plan.json). This starts **real, billable work** for at most ten minutes. It cannot push.
+
+```sh
+bun run nibbles start --live --plan deploy/local-plan.json
+bun run nibbles status
+```
+
+A trial works without a SonarQube project. A full shift requires a fresh SonarQube analysis of every selected source file on the pinned revision. Keep modules and time zones distinct within their lists. The first time zone covers every module. Additional zones apply to `regionalModules`, or all modules if omitted.
+
+### How Nibbles orders work
+
+One frozen ranking determines scope order through restarts. Each score is a sum of evidence. Ties retain the submitted order.
+
+| Signal | Contribution |
+|---|---|
+| SonarQube coverage | One point per five percentage points of uncovered code, rounded up |
+| SonarQube issues | Five points per issue, up to 20 |
+| Complexity | One point per unit above one, up to 20 |
+| Recent changes | Three points per source edit in up to 99 first-parent commits, up to 15 |
+| Unresolved survivors | Five points each, up to 25 |
+
+Missing inputs remain unknown and earn no points. The [saved schedule](../examples/draft/ranking.json) includes the original position, resulting rank and where each module would rank without each factor. An unknown history means no usable prior result was found within the bounded search. Review the reported score alongside the number of mutations actually assessed.
+
+## Enable a draft deliberately
+
+Only `tutankhAman/date-fns` at the pinned base is supported. Sign in to GitHub CLI as the owner on the runner host. Confirm that the GitHub App can analyze fork PRs, that Actions is enabled on this fork and that the fork contains no sensitive workflow credentials. A different account can use local output. Never put credentials into a plan.
+
+Nibbles checks the account, repository ID, upstream identity, push permissions, main branch SHA and protection before a draft shift and again before a new write. This fork requires both the GitHub Actions `tests` context and the SonarCloud analysis with their specific App IDs. Strict status checks apply to administrators. Force pushes and deletion of main are disabled. Every fork workflow uses the same job name, so the runner verifies the five distinct workflow IDs separately.
+
+To request draft output, save a separate copy of the plan and edit it before launching.
+
+- Choose `"mode": "shift"`, `"output": "draft"` and a `prLimit` from 1 through 5. The allowance applies to the whole shift. A repair stays on the same PR.
+- Set a bounded `durationSec`, `requestLimit` and `tokenLimit`. Leave time for CI. Before a request the runner reserves 8,192 tokens for Meta or 220,000 for Tirion. An uncertain response holds the full reservation. These are admission limits. Dollar estimates may be incomplete.
+- Review the selected modules. Run `bun run nibbles start --live --plan /absolute/path/to/your-plan.json`. Use a stable `--key` when resending the same request after a lost connection. A new request key never authorizes the replacement of an existing branch.
+
+The publisher saves the local study first. A scope proposes at most one test for its selected survivor. The change builder accepts up to four compatible tests for a single module and time zone, regenerates the append-only diff, runs the formatter and rechecks each claimed mutation. The live runner sends one verified scope per publication. It never includes production files, writes to upstream, promotes a draft or merges a PR.
+
+## Interpret the result
+
+```sh
+bun run nibbles checks <id>
+bun run nibbles checks <id> --refresh
+bun run --silent nibbles checks <id> --refresh --json
+```
+
+Replace `<id>` with the shift ID. Reading the stored report requires only a running controller. Refresh uses the client's GitHub CLI and public SonarQube access. It leaves the original report unchanged. The command exit code describes the read. Inspect the recorded and current gate states separately.
+
+**Ready for review** requires the draft, operation marker, exact head, base, appended file, all five workflows and PR-specific SonarQube analysis to agree. Synthetic merge commits must have exactly the expected parents. A changed head invalidates earlier evidence. The runner makes at most twelve observations per review, bounded by the original deadline. For late CI, refresh after the shift.
+
+A confirmed SonarQube failure can reach Tirion only when GitHub tests pass and there are supported unresolved issues on newly added test lines. Nibbles sends the rule, file and line, checks a different proposal and independently repeats verification. It permits at most two repair rounds. A failing dependency, stale result, unsupported issue, timeout or human change keeps the result blocked. Local tests remain **Verified locally** when their proof passes.
+
+## Recover a lost response
+
+The runner journals a write before dispatch. A restart reads the deterministic branch and marked PR across open, closed and merged states. An exact witness confirms the operation. An unexpected human commit or a closure stops publication. A later approved shift can retry an earlier blocked preflight only when the original journal proves that no write was attempted.
+
+If a finished draft shift still has a held GitHub operation, stop the runner and check the original home. A direct read can confirm the previous push or PR without repeating it.
+
+```sh
+bun run --silent nibbles reconcile <id> --json
+bun run --silent nibbles backup --json
+```
+
+`confirmed` counts verified writes. `held` counts unresolved GitHub operations and results in a nonzero exit status when positive. Inspect those manually before another attempt. This command appends a recovery event for confirmed writes and keeps the original shift and gate snapshots intact. Uncertain model charges cannot be released by a GitHub observation. Use only a fresh backup marked `restorable`.

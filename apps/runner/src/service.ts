@@ -4,6 +4,7 @@ import { openVault } from "../../../packages/storage/src/vault";
 import { Engine, type Machine } from "./engine";
 import { driver } from "./driver";
 import { migrations } from "./scope";
+import { recordedChecks } from "./publish/summary";
 import { RunnerError, serveRunner, type RequestData } from "./rpc";
 
 function dispatch(engine: Engine, req: RequestData) {
@@ -11,6 +12,8 @@ function dispatch(engine: Engine, req: RequestData) {
   switch (req.op) {
     case "health":
       return { live: true, ready: engine.ready, pid: process.pid };
+    case "checks":
+      return recordedChecks(engine.vault, q, req.shiftId);
     case "status":
       return q.status(req.shiftId);
     case "history":
@@ -18,7 +21,8 @@ function dispatch(engine: Engine, req: RequestData) {
     case "events":
       return q.events(req.shiftId, req.after, req.limit);
     case "start":
-      if (req.plan.output !== "local") throw new RunnerError("invalid");
+      if (req.plan.output !== "local" && !engine.publishing)
+        throw new RunnerError("invalid");
       return engine.start(req.key, req.plan);
     default:
       return engine.act(

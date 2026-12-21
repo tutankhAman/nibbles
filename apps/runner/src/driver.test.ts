@@ -14,9 +14,11 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { orderModules } from "../../../packages/adapters/src/ranking";
+import type { readSignals } from "../../../packages/adapters/src/signals";
 import type { Command } from "../../../packages/adapters/src/host";
 import { Lab } from "../../../packages/adapters/src/lab";
-import { digest, trialPlan } from "../../../packages/contracts/src";
+import { digest, target, trialPlan } from "../../../packages/contracts/src";
 import { openVault, type Vault } from "../../../packages/storage/src/vault";
 import { Queue } from "../../../packages/storage/src/shifts/queue";
 import { readStudy } from "../../../packages/workflows/src/bundle";
@@ -27,6 +29,14 @@ import { migrations } from "./scope";
 import { driver } from "./driver";
 import { Engine } from "./engine";
 
+const fixed = {
+  status: "available",
+  revision: target.baseSha,
+  complexity: 6,
+  ncloc: 10,
+  issues: 1,
+  coverage: null,
+} as const;
 const owner = digest("controller");
 const key = "test-provider-key";
 const first = "b317e23a-4647-46c1-834d-5ff584a4567a";
@@ -93,7 +103,24 @@ function fixture() {
     })),
     cleanupOwned: mock(async () => 2),
     prepare: mock(async () => install),
-    livePorts: mock(() => ports),
+    rank: mock(async (modules: string[]) =>
+      orderModules(
+        modules.map((module) => ({
+          module,
+          signals: fixed,
+          changes: 0,
+          survivors: null,
+        })),
+      ),
+    ),
+    livePorts: mock(
+      (
+        _install: unknown,
+        _zone: string,
+        _active: AbortSignal | undefined,
+        adapters: { owner: string; signals?: typeof readSignals },
+      ) => ({ ...ports, signals: adapters.signals ?? ports.signals }),
+    ),
     transport: mock(async (_url: string, _init: RequestInit) =>
       Response.json({
         choices: [
@@ -559,3 +586,70 @@ test.each(["length", "stop"])(
     }
   },
 );
+
+test("rank only after installation and feed the pinned module signals into the actual workflow", async () => {
+  const { runtime, deps, work, install } = fixture();
+  const signal = new AbortController().signal;
+  await expect(runtime.rank!(["getMonth"], {}, signal)).rejects.toThrow(
+    "Installation required",
+  );
+  expect(deps.rank).not.toHaveBeenCalled();
+  const execute = await runtime.prepare(owner, signal);
+  const ranking = await runtime.rank!(["getMonth"], {}, signal);
+  expect(deps.rank).toHaveBeenCalledWith(
+    ["getMonth"],
+    {},
+    { root: install.root, signal },
+  );
+  work.options.signals = ranking.rows[0].signals;
+  const study = await execute(work, signal);
+  expect(study?.signals).toEqual(fixed);
+  const pinned = deps.livePorts.mock.calls[0][3].signals!;
+  await expect(pinned("anotherModule")).rejects.toThrow();
+  await expect(pinned("getMonth", AbortSignal.abort())).rejects.toThrow();
+  deps.prepare.mockRejectedValueOnce(Error("reset"));
+  await expect(runtime.prepare(owner, signal)).rejects.toThrow("reset");
+  await expect(runtime.rank!(["getMonth"], {}, signal)).rejects.toThrow(
+    "Installation required",
+  );
+});
+
+test("a scheduled scope cannot fall back to a new live analysis", async () => {
+  const { runtime, work, deps } = fixture();
+  const signal = new AbortController().signal;
+  const execute = await runtime.prepare(owner, signal);
+  work.lease.schedule = { ref: digest("ranking"), order: ["getMonth"] };
+  await expect(execute(work, signal)).rejects.toThrow(
+    "Missing scheduled signals",
+  );
+  expect(deps.livePorts).not.toHaveBeenCalled();
+  expect(deps.transport).not.toHaveBeenCalled();
+});
+
+test("an explicit draft binds preflight to the runner home and keeps the publisher on the original daemon", async () => {
+  const { deps, controller, work, server } = fixture();
+  const checkDraft = mock(async (_root: string, _signal: AbortSignal) => {});
+  const publish = mock(async () => undefined);
+  const machine = driver(home, "toolchain", key, {
+    ...deps,
+    checkDraft,
+    publish,
+  });
+  const execute = await machine.prepare(owner, controller.signal);
+  expect(checkDraft).not.toHaveBeenCalled();
+  await machine.checkDraft!(controller.signal);
+  expect(checkDraft).toHaveBeenCalledWith(home, controller.signal);
+  const { study } = await example();
+  const drain = new AbortController();
+  await execute.publish!(work, study, drain.signal);
+  expect(publish).toHaveBeenCalledWith(
+    work,
+    study,
+    expect.objectContaining({ create: expect.any(Function) }),
+    drain.signal,
+  );
+  expect(deps.livePorts.mock.calls[0][2]).toBe(work.options.signal);
+  server.id = second;
+  await expect(execute.publish!(work, study, drain.signal)).rejects.toThrow();
+  expect(publish).toHaveBeenCalledTimes(1);
+});

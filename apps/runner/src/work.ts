@@ -1,5 +1,7 @@
+import type { Signals } from "../../../packages/adapters/src/signals";
 import { AccountedRejection } from "../../../packages/contracts/src/rejection";
-import { fingerprint, workAt } from "../../../packages/contracts/src";
+import { scheduledWork } from "../../../packages/storage/src/shifts/schedule";
+import { fingerprint } from "../../../packages/contracts/src";
 import {
   LeaseLostError,
   type Claim,
@@ -22,6 +24,7 @@ type Failure =
 export type WorkOptions = {
   now: () => number;
   signal?: AbortSignal;
+  signals?: Signals;
   onLeaseLost?: () => void;
   boundary?: (at: "before-result" | "after-result", step: string) => void;
 };
@@ -61,14 +64,15 @@ export class Work implements Tasks {
     readonly lease: Snapshot,
     readonly options: WorkOptions,
   ) {
-    const { shiftId, plan, slot, digest } = lease;
-    this.scope = { shiftId, ...workAt(plan, slot) };
+    const { shiftId, slot, digest, schedule } = lease;
+    this.scope = { shiftId, ...scheduledWork(lease, slot) };
     this.sessionId = fingerprint(this.scope);
     this.runId = fingerprint({ shiftId, slot });
     this.inputDigest = fingerprint({
       sessionId: this.sessionId,
       version: 1,
       digest,
+      ...(schedule ? { schedule: schedule.ref } : {}),
     });
   }
   private reject(reason: Failure): never {
@@ -99,6 +103,23 @@ export class Work implements Tasks {
       !this.live || this.queue.ledger.heartbeat(this.live, this.options.now())
     );
   }
+  async external<T>(claim: Claim, action: () => Promise<T>): Promise<T> {
+    if (this.live || claim.shiftId !== this.lease.shiftId) this.reject("busy");
+    this.live = claim;
+    try {
+      return await action();
+    } catch (error) {
+      if (error instanceof LeaseLostError) this.lost(error);
+      throw error;
+    } finally {
+      this.live = undefined;
+    }
+  }
+  private lost(error: LeaseLostError): never {
+    this.failure = "expired";
+    this.options.onLeaseLost?.();
+    throw error;
+  }
   private begin(step: Step) {
     const { queue, lease: s } = this;
     const digest = fingerprint({ input: this.inputDigest, step });
@@ -109,11 +130,7 @@ export class Work implements Tasks {
       const now = this.options.now(),
         jobId = s.slot + "." + step.key;
       const { ledger } = queue;
-      if (
-        step.charge &&
-        !this.ref(step.key) &&
-        ledger.totals(s.shiftId).unknown
-      )
+      if (step.charge && !this.ref(step.key) && ledger.heldModel(s.shiftId))
         return { kind: "held" as const };
       const admission = ledger.begin({
         shiftId: s.shiftId,
@@ -175,11 +192,7 @@ export class Work implements Tasks {
       });
       if (result) options.boundary?.("before-result", job.step.key);
     });
-    if (lost) {
-      this.failure = "expired";
-      this.options.onLeaseLost?.();
-      throw lost;
-    }
+    if (lost) this.lost(lost);
   }
   private save<T>(job: Active, value: T): T {
     this.assertActive();

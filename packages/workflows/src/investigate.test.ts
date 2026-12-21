@@ -4,6 +4,7 @@ import type {
   ModelProvider,
   ModelResponse,
 } from "@future-agi/omega-core";
+import { prepareProposal } from "../../adapters/src/engineer";
 import { AccountedRejection } from "../../contracts/src/rejection";
 import { digest, fingerprint, makeMutation } from "../../contracts/src";
 import { investigate, type Tasks, type Ports, type Step } from "./investigate";
@@ -63,8 +64,10 @@ function setup(
   const steps = new Map<string, Step>();
   const refs = new Map<string, string>();
   const rejected: unknown[] = [];
+  const admissions: Step[] = [];
   const tasks: Tasks = {
     async perform(step, run) {
+      admissions.push(step);
       const ref = refs.get(step.key);
       if (ref) {
         expect(step).toEqual(steps.get(step.key)!);
@@ -147,7 +150,7 @@ function setup(
     options?: Parameters<typeof investigate>[4],
     input: Parameters<typeof investigate>[0] = scope,
   ) => investigate(input, provider, ports, tasks, options);
-  return { run, ports, steps, generate, results, refs, rejected };
+  return { run, ports, steps, generate, results, refs, rejected, admissions };
 }
 
 test("cancellation during replay stops before the next test", async () => {
@@ -214,6 +217,10 @@ test("Omega resumes after engineering and publishes linked local evidence once",
 });
 test("no gap still publishes without generation or proof runs", async () => {
   const { run, ports, steps } = setup("NONE");
+  const prepare = mock(async () => {
+    throw Error("unexpected preflight");
+  });
+  ports.prepareGeneration = prepare;
   ports.scan = async () => ({ reportDigest, mutations: [hidden] });
   expect(await run()).toMatchObject({
     finding: null,
@@ -224,6 +231,7 @@ test("no gap still publishes without generation or proof runs", async () => {
   });
   expect(ports.test).toHaveBeenCalledTimes(1);
   expect(ports.generate).not.toHaveBeenCalled();
+  expect(prepare).not.toHaveBeenCalled();
   expect(steps.get("engineer")?.charge).toBeUndefined();
 });
 test("failed baseline, missing required signals, invalid scope and cancellation block dispatch", async () => {
@@ -452,4 +460,64 @@ test("a provider total or a complete breakdown supports a rejected receipt", asy
     expect(rejected[0]).toBeInstanceOf(AccountedRejection);
     expect(rejected[0]).toMatchObject({ usage: expected });
   }
+});
+
+test("a credential-like test comment cannot admit a charged engineering step", async () => {
+  const { run, ports, admissions } = setup();
+  const exec = mock(async () => {
+    throw Error("unexpected dispatch");
+  });
+  const prepare: NonNullable<Ports["prepareGeneration"]> = async (mutation) =>
+    prepareProposal(
+      {
+        module: mutation.module,
+        mutation,
+        source: "source",
+        timezone: "UTC",
+        tests:
+          'import { it, expect } from "vitest";\nimport { isWithinInterval } from "./index.ts";\n// token: private\n',
+      },
+      { exec },
+    );
+  ports.prepareGeneration = prepare;
+  ports.generate = async (mutation) => (await prepare(mutation))();
+  await expect(run()).rejects.toThrow();
+  expect(admissions.filter((step) => step.charge === "tirion")).toBeEmpty();
+  expect(admissions.some((step) => step.key === "scan")).toBeTrue();
+  expect(exec).not.toHaveBeenCalled();
+});
+
+test("cancellation at the end of generation preparation prevents admission", async () => {
+  const { run, ports, admissions } = setup();
+  const controller = new AbortController();
+  const send = mock(async () => {
+    throw Error("unexpected dispatch");
+  });
+  ports.prepareGeneration = async () => {
+    controller.abort();
+    return send;
+  };
+  await expect(run({ signal: controller.signal })).rejects.toThrow();
+  expect(admissions.some((step) => step.charge === "tirion")).toBeFalse();
+  expect(send).not.toHaveBeenCalled();
+});
+
+test("a lagging checkpoint reuses the original engineering step without redispatch", async () => {
+  const { run, ports, steps, refs } = setup();
+  const first = await run();
+  expect(steps.get("engineer")).toEqual({
+    key: "engineer",
+    role: "engineer",
+    charge: "tirion",
+    summary: "Propose regression test",
+    input: { scanRef: refs.get("scan"), mutationId: survivor.id },
+  });
+  const send = mock(async () => {
+    throw Error("unexpected dispatch");
+  });
+  const prepare = mock(async () => send);
+  ports.prepareGeneration = prepare;
+  expect(await run()).toEqual(first);
+  expect(prepare).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
 });

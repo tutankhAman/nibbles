@@ -4,6 +4,7 @@ import { livePorts, replayPorts } from "../../../packages/workflows/src/live";
 import { createMetaProvider } from "../../../packages/workflows/src/meta";
 import { commands, type Io } from "./commands";
 import { remote } from "./remote";
+import { reconcile } from "./reconcile";
 import { snapshots } from "./snapshots";
 import { foreground } from "../../runner/src/service";
 const clients = new Set([
@@ -14,6 +15,7 @@ const clients = new Set([
   "pause",
   "resume",
   "end",
+  "checks",
   "events",
   "export",
 ]);
@@ -48,6 +50,7 @@ async function main(args: string[]) {
       provider: createMetaProvider,
     };
     if (command === "runner") return await foreground(args, io);
+    if (command === "reconcile") return await reconcile(args, io);
     if (command === "backup" || command === "restore")
       return await snapshots(args, io);
     if (clients.has(command)) return await remote(args, io);

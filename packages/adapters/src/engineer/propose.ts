@@ -2,17 +2,23 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { digest, mutationSchema } from "../../../contracts/src";
+import { timeZone, mutationSchema } from "../../../contracts/src";
 import { AccountedRejection } from "../../../contracts/src/rejection";
 import { execute, minimalEnv, type Execute } from "../host";
-import { proposalSchema, renderTest, type Proposal } from "./render";
+import { applyMutation } from "../lab/mutations";
+import {
+  assertRenderable,
+  proposalSchema,
+  renderTest,
+  type Proposal,
+} from "./render";
 
 const inputSchema = z.object({
   module: z.string(),
   source: z.string().max(65536),
   tests: z.string().max(131072),
   mutation: mutationSchema,
-  timezone: z.string().min(1).max(128),
+  timezone: timeZone,
   feedback: z.string().max(4096).optional(),
 });
 type Input = z.infer<typeof inputSchema>;
@@ -49,18 +55,17 @@ function prompt(input: Input) {
   if (
     mutation.status !== "Survived" ||
     mutation.module !== module ||
-    mutation.sourceDigest !== digest(source)
+    !tests.endsWith("\n") ||
+    tests.includes("\0")
   )
     throw new Error("Invalid proposal");
-  const { start, end, replacement, operator } = mutation;
-  const lines = source.split("\n");
-  if (
-    ![start, end].every(
-      ({ line, column }) => column <= (lines[line - 1]?.length ?? -1),
-    )
-  ) {
-    throw new Error("Invalid proposal");
+  try {
+    applyMutation(source, mutation);
+    assertRenderable(module, tests);
+  } catch {
+    throw Error("Invalid proposal");
   }
+  const { start, end, replacement, operator } = mutation;
   const data = JSON.stringify({
     module,
     source,
@@ -85,7 +90,7 @@ function prompt(input: Input) {
     ])
   )
     throw new Error("Invalid proposal");
-  return instructions + "\n```json\n" + data + "\n```";
+  return { module, tests, text: instructions + "\n```json\n" + data + "\n```" };
 }
 
 const zero = z.literal(0);
@@ -214,11 +219,27 @@ function parseEnvelope(stdout: string) {
   }
 }
 
+type Options = { exec?: Execute; signal?: AbortSignal };
 export async function propose(
   input: Input,
-  { exec = execute, signal }: { exec?: Execute; signal?: AbortSignal } = {},
+  options: Options = {},
 ): Promise<Response> {
-  const stdout = await request(prompt(input), exec, signal);
+  return prepareProposal(input, options)();
+}
+
+export function prepareProposal(
+  input: Input,
+  { exec = execute, signal }: Options = {},
+) {
+  const { text, module, tests } = prompt(input);
+  let dispatched = false;
+  return async (): Promise<Response> => {
+    if (dispatched) throw Error("Proposal already requested");
+    dispatched = true;
+    return response(await request(text, exec, signal), module, tests);
+  };
+}
+function response(stdout: string, module: string, tests: string): Response {
   const {
     effective_model: model,
     structured_output,
@@ -232,7 +253,7 @@ export async function propose(
   };
   try {
     const proposal = proposalSchema.parse(structured_output);
-    renderTest(input.module, input.tests, proposal);
+    renderTest(module, tests, proposal);
     return { model, proposal, usage };
   } catch {
     throw new AccountedRejection("tirion", usage);

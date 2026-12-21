@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import {
   createPatch,
   proposalSchema,
-  propose,
+  prepareProposal,
   renderTest,
   type Proposal,
 } from "../../adapters/src/engineer";
@@ -176,6 +176,31 @@ export function livePorts(
     signal,
     adapters,
   );
+  function prepareGeneration(input: Mutation, feedback?: string) {
+    return run(input?.module, "Invalid proposal", async () => {
+      const mutation = mutationSchema.parse(input);
+      const { module } = mutation;
+      const files = await checkout(async (dir) => ({
+        source: readSource(dir, module, "index.ts", 65536),
+        tests: readSource(dir, module, "test.ts", 131072),
+      }));
+      const send = prepareProposal(
+        { ...files, module, mutation, timezone, feedback },
+        { signal, exec: adapters.exec },
+      );
+      return async () => {
+        active(signal);
+        try {
+          const result = await send();
+          active(signal);
+          return result;
+        } catch (error) {
+          active(signal);
+          throw proposalError(error);
+        }
+      };
+    });
+  }
   return {
     ...ports,
     signals: (module: string) =>
@@ -186,28 +211,10 @@ export function livePorts(
       run(mutation?.module, "Property failed", () =>
         lab.property(mutationSchema.parse(mutation)),
       ),
+    prepareGeneration,
     async generate(input: Mutation, feedback?: string) {
-      const evidence = await run(
-        input?.module,
-        "Invalid proposal",
-        async () => {
-          const mutation = mutationSchema.parse(input);
-          const { module } = mutation;
-          const files = await checkout(async (dir) => ({
-            source: readSource(dir, module, "index.ts", 65536),
-            tests: readSource(dir, module, "test.ts", 131072),
-          }));
-          return { ...files, module, mutation, timezone, feedback };
-        },
-      );
-      try {
-        const result = await propose(evidence, { signal, exec: adapters.exec });
-        active(signal);
-        return result;
-      } catch (error) {
-        active(signal);
-        throw proposalError(error);
-      }
+      const send = await prepareGeneration(input, feedback);
+      return send();
     },
   };
 }

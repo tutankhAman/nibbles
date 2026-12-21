@@ -129,6 +129,19 @@ export class Ledger {
       .get(shiftId, jobId);
   }
 
+  intent(shiftId: string, jobId: string) {
+    const row = this.latest(shiftId, jobId);
+    if (!row) return;
+    const { state, digest, charge } = row;
+    return { state, digest, charge };
+  }
+  heldModel(shiftId: string) {
+    return !!this.db
+      .query(
+        "SELECT 1 FROM ledger_attempts WHERE shift_id=? AND state='held' AND max_tokens>0 LIMIT 1",
+      )
+      .get(shiftId);
+  }
   ref(shiftId: string, jobId: string): string | undefined {
     return this.latest(shiftId, jobId)?.ref ?? undefined;
   }

@@ -343,3 +343,91 @@ test("a receipt from a different provider cannot release an unknown charge", asy
     reservedTokens: 8192,
   });
 });
+
+test("ranked work uses scheduled modules and binds checkpoint identity to the ranking reference", () => {
+  const { q, v, s } = setup({
+    mode: "shift",
+    modules: ["getMonth", "isLeapYear"],
+    timezones: ["UTC", "Asia/Kolkata"],
+  });
+  const order = s.plan.modules.toReversed();
+  const ranked = (ref: string, slot = 0) =>
+    new Work(
+      q,
+      v,
+      { ...s, schedule: { ref, order }, slot },
+      { now: () => 5040 },
+    );
+  const first = ranked(fingerprint("one"));
+  expect(first.scope).toMatchObject({ module: "isLeapYear", timezone: "UTC" });
+  expect(ranked(fingerprint("one"), 2).scope).toMatchObject({
+    module: "isLeapYear",
+    timezone: "Asia/Kolkata",
+  });
+  expect(first.inputDigest).not.toBe(ranked(fingerprint("two")).inputDigest);
+});
+
+test("pending GitHub operations are distinct from lost model receipts, with the same lease heartbeat", async () => {
+  const { work, q, id, tick } = setup();
+  const begin = q.ledger.begin({
+    shiftId: id,
+    jobId: "0.push",
+    charge: "push",
+    digest: "push",
+    now: 5030,
+    deadline: work.lease.deadline,
+  });
+  if (begin.kind !== "claimed") throw Error("missing claim");
+  expect(q.ledger.intent(id, "0.push")).toMatchObject({
+    state: "active",
+    digest: "push",
+    charge: "push",
+  });
+  expect(q.ledger.intent(id, "0.pr")).toBeUndefined();
+  await work.external(begin.claim, async () => {
+    tick(25000);
+    expect(work.renew()).toBeTrue();
+    await expect(work.perform(scan, async () => {})).rejects.toThrow("busy");
+    tick(7000);
+    q.ledger.fail(begin.claim, work.options.now());
+  });
+  expect(q.ledger.intent(id, "0.push")?.state).toBe("held");
+  expect(work.renew()).toBeTrue();
+  expect(q.ledger.heldModel(id)).toBeFalse();
+  const independent = new Work(q, work.vault, work.lease, work.options);
+  const focus = await independent.perform(planner, async () => ({
+    usage: { totalTokens: 86 },
+    content: "calendar",
+  }));
+  expect(focus.content).toBe("calendar");
+  expect(q.status()?.totals).toMatchObject({
+    unknown: 1,
+    requests: 1,
+    tokens: 86,
+  });
+});
+test("a remote completion after lease expiry follows normal recovery and cannot settle", async () => {
+  const { work, q, id, tick } = setup();
+  let lost = 0;
+  work.options.onLeaseLost = () => {
+    lost++;
+  };
+  const begin = q.ledger.begin({
+    shiftId: id,
+    jobId: "0.push",
+    charge: "push",
+    digest: "push",
+    now: 5030,
+    deadline: work.lease.deadline,
+  });
+  if (begin.kind !== "claimed") throw Error("missing claim");
+  await expect(
+    work.external(begin.claim, async () => {
+      tick(30001);
+      q.ledger.finish(begin.claim, work.options.now(), "late");
+    }),
+  ).rejects.toThrow();
+  expect(lost).toBe(1);
+  expect(work.failure).toBe("expired");
+  expect(q.ledger.ref(id, "0.push")).toBeUndefined();
+});
