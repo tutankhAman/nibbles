@@ -122,11 +122,7 @@ function parseProposal(input: Proposal) {
   }
 }
 
-export function renderTest(
-  module: string,
-  originalTest: string,
-  proposal: Proposal,
-): { testSource: string; title: string } {
+export function assertRenderable(module: string, originalTest: string) {
   if (
     !moduleName.safeParse(module).success ||
     ["it", "expect", "await", "yield"].includes(module) ||
@@ -141,6 +137,14 @@ export function renderTest(
   ) {
     throw new Error("Invalid test source");
   }
+}
+
+export function renderTest(
+  module: string,
+  originalTest: string,
+  proposal: Proposal,
+): { testSource: string; title: string } {
+  assertRenderable(module, originalTest);
   const parsed = parseProposal(proposal);
   const { title } = parsed;
   if (
