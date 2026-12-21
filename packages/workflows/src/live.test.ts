@@ -12,7 +12,12 @@ import { join } from "node:path";
 import { renderTest, type Proposal } from "../../adapters/src/engineer";
 import type { Command, withWorktree } from "../../adapters/src/host";
 import { Lab } from "../../adapters/src/lab";
-import { digest, makeMutation, type Patch } from "../../contracts/src";
+import {
+  digest,
+  forkBase,
+  makeMutation,
+  type Patch,
+} from "../../contracts/src";
 import { AccountedRejection } from "../../contracts/src/rejection";
 import { livePorts, replayPorts } from "./live";
 
@@ -405,4 +410,24 @@ test("a prompt guard rejects module documentation during preparation", async () 
     /^Invalid proposal$/,
   );
   expect(exec).not.toHaveBeenCalled();
+});
+
+test("live work rechecks the advertised main tip and replay has no such network capability", async () => {
+  const { live, replay, exec, controller } = fixture();
+  expect(replay).not.toHaveProperty("verifyBase");
+  exec.mockResolvedValueOnce({
+    code: 0,
+    stdout: forkBase + "\trefs/heads/main\n",
+    stderr: "",
+  });
+  await live.verifyBase();
+  const [{ argv, signal }] = exec.mock.calls[0];
+  expect(argv).toContain("ls-remote");
+  expect(signal).toBe(controller.signal);
+  exec.mockResolvedValueOnce({
+    code: 0,
+    stdout: "f".repeat(40) + "\trefs/heads/main\n",
+    stderr: "",
+  });
+  await expect(live.verifyBase()).rejects.toThrow();
 });

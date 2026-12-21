@@ -155,6 +155,7 @@ export async function repair(
       return tasks.perform(
         { ...step, key: `repair.${attempt}.${step.key}` },
         run,
+        ports.verifyBase,
       );
     },
   };

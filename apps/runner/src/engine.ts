@@ -418,6 +418,10 @@ export class Engine {
       return;
     }
     if (current.desired === "pause") return;
+    if (failure === "preflight") {
+      this.queue.move(id, "preflight", now);
+      return;
+    }
     if (failure === "rejected") {
       this.queue.settle(lease, now, { reason: "model" });
       return;
@@ -447,14 +451,14 @@ export class Engine {
       await this.execute!.publish!(work, study, this.drain!.signal);
     } catch (error) {
       if (!this.mayPublish(id)) return false;
-      if (error instanceof ForkBaseError) {
+      if (error instanceof ForkBaseError || work.failure === "preflight") {
         const now = this.clock.now();
         this.queue.atomic(() => {
           this.queue.append(lease, now, {
             kind: "publication",
             role: "publisher",
             outcome: "failed",
-            message: "Fork base changed or unprotected, local proof retained",
+            message: "Fork base verification failed, local proof retained",
           });
           this.queue.settle(lease, now, {
             ref: fingerprint(study),

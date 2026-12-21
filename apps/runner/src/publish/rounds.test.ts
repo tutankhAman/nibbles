@@ -155,7 +155,7 @@ async function rounds(outcome: "ready" | "failed" = "ready") {
       },
       signal,
     );
-  return { ...ctx, generate, read, wait, run };
+  return { ...ctx, generate, read, wait, run, ports };
 }
 
 function decision(e: Expected, round: number, ready: boolean): Gate {
@@ -479,4 +479,21 @@ test("a changed fork after review reaches the controller without another repair"
   expect(ctx.current()).toMatchObject({ round: 0, state: "failed" });
   expect(ctx.generate).not.toHaveBeenCalled();
   expect(ctx.remote.push).toHaveBeenCalledTimes(1);
+});
+
+test("fork drift during the repair baseline leaves no model reservation", async () => {
+  const ctx = await rounds();
+  ctx.ports.verifyBase = async () => {
+    throw Error("private");
+  };
+  await expect(ctx.run()).rejects.toThrow("preflight");
+  expect(ctx.work.failure).toBe("preflight");
+  expect(ctx.generate).not.toHaveBeenCalled();
+  expect(ctx.current()).toMatchObject({ round: 0, state: "failed" });
+  expect(ctx.queue.ledger.totals(ctx.shiftId)).toMatchObject({
+    requests: 0,
+    reservedRequests: 0,
+    unknown: 0,
+    prs: 1,
+  });
 });

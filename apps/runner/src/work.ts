@@ -14,6 +14,7 @@ import type { Step, Tasks } from "../../../packages/workflows/src/investigate";
 import { usageFor } from "../../../packages/workflows/src/usage";
 
 type Failure =
+  | "preflight"
   | "limited"
   | "expired"
   | "busy"
@@ -57,6 +58,7 @@ export class Work implements Tasks {
   readonly inputDigest: string;
   failure?: Failure;
   private live?: Claim;
+  private checking = false;
   private node?: string;
   constructor(
     readonly queue: Queue,
@@ -104,7 +106,8 @@ export class Work implements Tasks {
     );
   }
   async external<T>(claim: Claim, action: () => Promise<T>): Promise<T> {
-    if (this.live || claim.shiftId !== this.lease.shiftId) this.reject("busy");
+    if (this.checking || this.live || claim.shiftId !== this.lease.shiftId)
+      this.reject("busy");
     this.live = claim;
     try {
       return await action();
@@ -250,20 +253,46 @@ export class Work implements Tasks {
       this.live = undefined;
     }
   }
-  async perform<T>(step: Step, run: () => Promise<T>): Promise<T> {
-    if (this.live) this.reject("busy");
+  private async dispatch<T>(step: Step, run: () => Promise<T>) {
+    for (;;) {
+      const decision = this.begin(step);
+      if (decision.kind === "cached") return this.cached<T>(step, decision.ref);
+      if (decision.kind !== "claimed") this.reject(decision.kind);
+      const result = await this.attempt(decision.active, run);
+      if (!result.retry) return result.value;
+      await Bun.sleep(
+        50 * 2 ** (decision.active.claim.attempt - 1) + Math.random() * 30,
+      );
+    }
+  }
+  private async checkCharge(verifyBase: () => Promise<void>) {
+    this.assertActive(false);
+    if (this.queue.ledger.heldModel(this.lease.shiftId)) this.reject("held");
     try {
-      for (;;) {
-        const decision = this.begin(step);
-        if (decision.kind === "cached")
-          return this.cached<T>(step, decision.ref);
-        if (decision.kind !== "claimed") this.reject(decision.kind);
-        const result = await this.attempt(decision.active, run);
-        if (!result.retry) return result.value;
-        await Bun.sleep(
-          50 * 2 ** (decision.active.claim.attempt - 1) + Math.random() * 30,
-        );
+      await verifyBase();
+    } catch {
+      this.reject("preflight");
+    }
+  }
+  async perform<T>(
+    step: Step,
+    run: () => Promise<T>,
+    verifyBase?: () => Promise<void>,
+  ): Promise<T> {
+    if (this.checking || this.live) this.reject("busy");
+    if (this.failure === "preflight") this.reject("preflight");
+    try {
+      // Check the live fork before reserving a charge. A cached result needs no network.
+      if (verifyBase && step.charge && !this.ref(step.key)) {
+        this.checking = true;
+        try {
+          await this.checkCharge(verifyBase);
+        } finally {
+          this.checking = false;
+        }
+        if (this.failure === "busy") this.reject("busy");
       }
+      return await this.dispatch(step, run);
     } catch (error) {
       if (
         error instanceof TransitionError ||

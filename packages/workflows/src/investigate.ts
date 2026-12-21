@@ -33,10 +33,15 @@ export type Step = {
   charge?: "meta" | "tirion";
 };
 export interface Tasks {
-  perform<T>(step: Step, run: () => Promise<T>): Promise<T>;
+  perform<T>(
+    step: Step,
+    run: () => Promise<T>,
+    verifyBase?: () => Promise<void>,
+  ): Promise<T>;
   read<T>(ref: string): T;
 }
 export type Ports = {
+  verifyBase?: () => Promise<void>;
   test: TrialTest;
   scan: (
     module: string,
@@ -429,11 +434,15 @@ export async function investigate(
     read: (ref) => tasks.read(ref),
     async perform(step, run) {
       options?.signal?.throwIfAborted();
-      return tasks.perform(step, async () => {
-        const result = await run();
-        options?.signal?.throwIfAborted();
-        return result;
-      });
+      return tasks.perform(
+        step,
+        async () => {
+          const result = await run();
+          options?.signal?.throwIfAborted();
+          return result;
+        },
+        ports.verifyBase,
+      );
     },
   };
   const test: TrialTest = async (name, args) => {

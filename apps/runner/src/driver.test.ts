@@ -653,3 +653,48 @@ test("an explicit draft binds preflight to the runner home and keeps the publish
   await expect(execute.publish!(work, study, drain.signal)).rejects.toThrow();
   expect(publish).toHaveBeenCalledTimes(1);
 });
+
+test("fork drift during the scan stops a shift before charging for the next model call", async () => {
+  const { deps, runtime } = fixture();
+  const original = deps.livePorts.getMockImplementation()!;
+  let checks = 0;
+  deps.livePorts.mockImplementation((...args) => ({
+    ...original(...args),
+    async verifyBase() {
+      if (++checks === 2) throw Error("private");
+    },
+  }));
+  const state = openVault(join(root, "checks"), migrations);
+  const engine = new Engine(state, runtime);
+  try {
+    await engine.boot();
+    const { shiftId } = engine.start("pin", {
+      ...trialPlan("getMonth"),
+      mode: "shift",
+      timezones: ["UTC", "Europe/Paris"],
+    });
+    await engine.idle();
+    expect(checks).toBe(2);
+    expect(deps.transport).toHaveBeenCalledTimes(1);
+    expect(engine.queue.status(shiftId)).toMatchObject({
+      state: "failed",
+      reason: "preflight",
+      slot: 0,
+      totals: {
+        requests: 1,
+        unknown: 0,
+        reservedRequests: 0,
+        reservedTokens: 0,
+      },
+    });
+    expect(
+      engine.queue.ledger.intent(shiftId, "0.investigator"),
+    ).toBeUndefined();
+    expect(JSON.stringify(engine.queue.events(shiftId))).not.toContain(
+      "private",
+    );
+  } finally {
+    await engine.close();
+    state.close();
+  }
+});

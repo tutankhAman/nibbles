@@ -431,3 +431,96 @@ test("a remote completion after lease expiry follows normal recovery and cannot 
   expect(work.failure).toBe("expired");
   expect(q.ledger.ref(id, "0.push")).toBeUndefined();
 });
+
+test("the fork check runs outside the ledger only for fresh model work", async () => {
+  const { q, v, id, work } = setup();
+  let checks = 0;
+  const guard = async () => {
+    expect(v.db.inTransaction).toBeFalse();
+    expect(q.ledger.intent(id, "0.planner")).toBeUndefined();
+    checks++;
+  };
+  const run = async () => ({ usage: { totalTokens: 22 } });
+  await work.perform(scan, run, guard);
+  await work.perform(planner, run, guard);
+  await work.perform(planner, run, guard);
+  expect(checks).toBe(1);
+  expect(q.ledger.totals(id)).toMatchObject({
+    requests: 1,
+    tokens: 22,
+    unknown: 0,
+  });
+});
+
+test("an unresolved charge takes priority over any further fork checks", async () => {
+  const { work, q, id } = setup();
+  const fail = async () => {
+    throw Error("unknown outcome");
+  };
+  await expect(work.perform(planner, fail)).rejects.toThrow("held");
+  let checks = 0;
+  await expect(
+    work.perform({ ...planner, key: "investigator" }, fail, async () => {
+      checks++;
+      throw Error("unexpected check");
+    }),
+  ).rejects.toThrow("held");
+  expect(checks).toBe(0);
+  expect(q.ledger.totals(id)).toMatchObject({
+    reservedRequests: 1,
+    unknown: 1,
+  });
+});
+
+test("a pause during the fork read fences the pending charge before reservation", async () => {
+  const { work, q, id } = setup();
+  let calls = 0;
+  await expect(
+    work.perform(
+      planner,
+      async () => {
+        calls++;
+      },
+      async () => {
+        q.act("pause", id, "pause", q.get(id).revision, 5030);
+      },
+    ),
+  ).rejects.toThrow("Shift state changed");
+  expect(calls).toBe(0);
+  expect(q.ledger.intent(id, "0.planner")).toBeUndefined();
+});
+
+test("overlapping work cannot dispatch while a fork read is in flight", async () => {
+  const { work, q, id } = setup();
+  const check = Promise.withResolvers<void>();
+  let calls = 0;
+  const run = async () => {
+    calls++;
+    return { usage: { totalTokens: 22 } };
+  };
+  const first = work.perform(planner, run, () => check.promise);
+  await expect(work.perform(scan, run)).rejects.toThrow("busy");
+  check.resolve();
+  await expect(first).rejects.toThrow("busy");
+  expect(calls).toBe(0);
+  expect(q.ledger.intent(id, "0.planner")).toBeUndefined();
+});
+
+test("a failed fork check cannot be retried by a model wrapper in the same scope", async () => {
+  const { work, q, id } = setup();
+  let calls = 0;
+  const run = async () => {
+    calls++;
+    return { usage: { totalTokens: 22 } };
+  };
+  await expect(
+    work.perform(planner, run, async () => {
+      throw Error("moved");
+    }),
+  ).rejects.toThrow("preflight");
+  await expect(work.perform(planner, run, async () => {})).rejects.toThrow(
+    "preflight",
+  );
+  expect(calls).toBe(0);
+  expect(q.ledger.intent(id, "0.planner")).toBeUndefined();
+});

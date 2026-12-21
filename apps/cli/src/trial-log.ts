@@ -46,7 +46,11 @@ export class TrialLog implements Tasks {
     this.events.push(detail);
     this.notify?.(detail);
   }
-  async perform<T>(step: Step, run: () => Promise<T>): Promise<T> {
+  async perform<T>(
+    step: Step,
+    run: () => Promise<T>,
+    verifyBase?: () => Promise<void>,
+  ): Promise<T> {
     const digest = fingerprint(step);
     const prior = this.claims.get(step.key);
     if (prior) {
@@ -60,6 +64,7 @@ export class TrialLog implements Tasks {
     this.claims.set(step.key, { digest });
     if (step.charge) this.remaining[step.charge]--;
     try {
+      if (step.charge && verifyBase) await verifyBase();
       const value = await run();
       const ref = fingerprint(value);
       this.data.set(ref, JSON.stringify(value));

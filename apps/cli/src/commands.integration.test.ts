@@ -485,3 +485,22 @@ test("cancel during baseline stops before model dispatch and reports safely on s
   expect(progress.join(" ")).not.toContain(root);
   expect(generate).not.toHaveBeenCalled();
 });
+
+test.each([1, 2, 3])(
+  "a changed fork before trial model request %i prevents dispatch",
+  async (at) => {
+    const { json, ports, generate, progress } = await fixture();
+    let checks = 0;
+    ports.verifyBase = async () => {
+      if (++checks === at) throw Error("private");
+    };
+    const { code, result } = await json("trial", "--live");
+    expect(code).toBe(1);
+    expect(checks).toBe(at);
+    expect(generate).toHaveBeenCalledTimes(at - 1);
+    expect(ports.generate).not.toHaveBeenCalled();
+    expect(
+      JSON.stringify([progress, result, trace(result.runId)]),
+    ).not.toContain("private");
+  },
+);
