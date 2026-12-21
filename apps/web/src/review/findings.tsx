@@ -1,5 +1,6 @@
 import { ArrowLeft, ArrowRight, ChevronRight } from "lucide-react";
 import type { FindingRow, FindingsQuery } from "../../../runner/src/report";
+import { sameSnapshot, ShiftMeta } from "./context";
 import type { FindingsProps } from "./types";
 
 const metrics = {
@@ -50,12 +51,7 @@ type Filter = "metric" | "module" | "outcome" | "review";
 export function Findings(props: FindingsProps) {
   const { report, sample, page, query, onQuery, onProof, onReport } = props;
 
-  if (
-    page.shiftId !== report.shiftId ||
-    page.revision !== report.revision ||
-    page.cursor !== report.cursor ||
-    page.offset !== query.offset
-  ) {
+  if (!sameSnapshot(report, page) || page.offset !== query.offset) {
     return (
       <section className="evidence ev-findings" aria-label="Findings">
         <p className="ev-subtle" role="status">
@@ -65,7 +61,7 @@ export function Findings(props: FindingsProps) {
     );
   }
 
-  const { target, modules } = report.plan;
+  const { modules } = report.plan;
   const { offset, limit } = query;
   const { items, total } = page;
   const end = offset + items.length;
@@ -110,17 +106,7 @@ export function Findings(props: FindingsProps) {
     >
       <header className="ev-header">
         <div>
-          <div className="ev-kicker">
-            {sample && (
-              <span className="ev-tag ev-violet">Read-only sample</span>
-            )}
-            <span>
-              {target.repo} · {target.branch}
-            </span>
-            <span className="ev-mono" title={report.shiftId}>
-              Shift {report.shiftId.slice(0, 8)}
-            </span>
-          </div>
+          <ShiftMeta report={report} sample={sample} />
           <h1 id="ev-findings-title">Findings</h1>
         </div>
         {onReport && (
