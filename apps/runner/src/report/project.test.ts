@@ -1,6 +1,17 @@
 import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { gateSchema } from "../../../../packages/adapters/src/gate";
-import { fingerprint, makeMutation } from "../../../../packages/contracts/src";
+import {
+  fingerprint,
+  makeMutation,
+  trialPlan,
+} from "../../../../packages/contracts/src";
+import { ledgerSql } from "../../../../packages/storage/src/ledger";
+import {
+  Queue,
+  resultSql,
+} from "../../../../packages/storage/src/shifts/queue";
+import { shiftSql } from "../../../../packages/storage/src/shifts/registry";
 import { recording } from "./recordings";
 import { markdown, projectReport } from "./index";
 import type { ProjectInput } from "./schema";
@@ -112,6 +123,82 @@ test("blocked settlements remain explicit and uncommitted studies cannot be read
     summary: { eligible: 0, before: null, after: null },
   });
   expect(markdown(report)).toContain("missing signals");
+});
+
+test.each([1199, 1201])(
+  "a settlement at 1199 after a step at 1200 can finish at %i",
+  (finish) => {
+    const db = new Database(":memory:", { strict: true });
+    try {
+      db.exec(ledgerSql + shiftSql + resultSql);
+      const queue = new Queue(db);
+      const { shiftId } = queue.start("start", trialPlan("getMonth"), 1000);
+      const lease = queue.move(shiftId, "prepared", 1100);
+      queue.atomic(() =>
+        queue.append(lease, 1200, { kind: "step", message: "Scan completed" }),
+      );
+      queue.settle(lease, 1199, { reason: "worker" });
+      queue.move(shiftId, "finish", finish);
+      const events = queue.events(shiftId);
+      const results = queue.results(shiftId);
+      expect(results[0].at).toBe(1199);
+      expect(Date.parse(events.find((e) => e.kind === "scope")!.at)).toBe(1200);
+      const input: ProjectInput = {
+        status: queue.status(shiftId)!,
+        events,
+        results,
+        checks: { shiftId, output: "local", publications: [] },
+        read() {
+          throw Error("Unexpected study");
+        },
+      };
+      const { report } = projectReport(input);
+      expect(report.blocked).toBe(1);
+      expect(report.runtime.elapsedMs).toBe(finish - 1000);
+      for (const at of [999, 1099, 1201]) {
+        expect(() =>
+          projectReport({ ...input, results: [{ ...results[0], at }] }),
+        ).toThrow(invalid);
+      }
+    } finally {
+      db.close();
+    }
+  },
+);
+
+test("a publication timestamp can move back only when the prior event forces its recorded time", () => {
+  const { input, checks, events } = recording("draft");
+  const { evidenceDigest, ...row } = checks.publications[0];
+  const index = events.findIndex((e) => e.resultRef === row.gateRef);
+  const step = {
+    ...events.find((e) => e.kind === "step" && !e.usage)!,
+    at: events[index].at,
+    message: "Probe completed",
+  };
+  const log = [...events.slice(0, index), step, ...events.slice(index)].map(
+    (event, i) => ({ ...event, seq: i + 1 }),
+  );
+  const clamped = {
+    ...input,
+    status: { ...input.status, latest: log.at(-1)! },
+    events: log,
+  };
+  function revised(updated: number) {
+    const change = { ...row, updated };
+    const entry = {
+      ...change,
+      evidenceDigest: fingerprint({ shiftId: checks.shiftId, ...change }),
+    };
+    return { ...checks, publications: [entry] };
+  }
+  const prior = revised(row.updated - 1);
+  expect(() => projectReport({ ...input, checks: prior })).toThrow(invalid);
+  expect(projectReport({ ...clamped, checks: prior }).report.checks).toEqual(
+    prior,
+  );
+  expect(() =>
+    projectReport({ ...clamped, checks: revised(row.updated + 1) }),
+  ).toThrow(invalid);
 });
 
 test("inconsistent or foreign data never yields a successful report", () => {

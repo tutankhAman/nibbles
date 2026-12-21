@@ -17,7 +17,7 @@ import {
 } from "../../../../packages/workflows/src/bundle";
 import { checksSchema, type Checks } from "../publish/summary";
 
-import { inspectActivity } from "./activity";
+import { inspectActivity, type RecordedEvent } from "./activity";
 import { Population, page } from "./population";
 import {
   blockSchema,
@@ -82,6 +82,22 @@ function readStudy(
 type Status = ProjectInput["status"];
 type Activity = ReturnType<typeof inspectActivity>;
 
+function linkedEvent(
+  record: RecordedEvent | undefined,
+  raw: number,
+  status: Status,
+) {
+  // Queue.assertWorker checks the raw clock against the shift update.
+  // Registry.append also clamps the event to the preceding log timestamp.
+  requireValid(
+    record &&
+      raw >= record.earliest &&
+      raw < status.deadline &&
+      Date.parse(record.event.at) === Math.max(raw, record.previous),
+  );
+  return record.event;
+}
+
 function recorded(input: ProjectInput, { publications }: Activity) {
   const { status } = input;
   const checks = checksSchema.parse(input.checks);
@@ -94,17 +110,19 @@ function recorded(input: ProjectInput, { publications }: Activity) {
   );
   for (const row of checks.publications) {
     const { slot, round, changeRef, gateRef } = row;
-    const event = publications.get(slot + ".draft." + round);
+    const event = linkedEvent(
+      publications.get(slot + ".draft." + round),
+      row.updated,
+      status,
+    );
     const work = scheduledWork(status, slot);
     requireValid(
       slot <= status.slot &&
-        event &&
         row.module === work.module &&
         row.timezone === work.timezone &&
         event.inputDigest === row.key &&
         event.message === "Publication " + row.state &&
         event.resultRef === (gateRef ?? changeRef) &&
-        Date.parse(event.at) === row.updated &&
         (round !== 0 || row.parent === status.plan.target.baseSha),
     );
   }
@@ -184,16 +202,15 @@ function settled(
   const refs = new Map<number, Reference>();
   const blockers: Report["blockers"] = [];
   for (const [slot, result] of results.entries()) {
-    const event = scopes.get(slot);
+    const event = linkedEvent(scopes.get(slot), result.at, status);
     const work = scheduledWork(status, slot);
     const { reason, ref } = result;
     requireValid(
       result.slot === slot &&
-        event &&
+        result.at <= (status.ended ?? status.updated) &&
         event.jobId === slot + ".scope" &&
         event.module === work.module &&
         event.timezone === work.timezone &&
-        Date.parse(event.at) === result.at &&
         event.inputDigest === status.digest &&
         (event.resultRef ?? null) === ref &&
         (ref === null) !== (reason === null),

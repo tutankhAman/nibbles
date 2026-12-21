@@ -7,11 +7,16 @@ import type { ProjectInput, Report } from "./schema";
 
 type Runtime = Report["runtime"];
 type Pricing = Report["pricing"];
+export type RecordedEvent = {
+  event: TimelineEvent;
+  previous: number;
+  earliest: number;
+};
 type Activity = {
   runtime: Runtime;
   pricing: Pricing;
-  scopes: Map<number, TimelineEvent>;
-  publications: Map<string, TimelineEvent>;
+  scopes: Map<number, RecordedEvent>;
+  publications: Map<string, RecordedEvent>;
 };
 
 const MAX_OBSERVATION_MS = 30_000;
@@ -210,9 +215,10 @@ export function inspectActivity({
   );
   const clock = trackTime(created, upper);
   const costs = newCosts();
-  const scopes = new Map<number, TimelineEvent>();
-  const publications = new Map<string, TimelineEvent>();
+  const scopes: Activity["scopes"] = new Map();
+  const publications: Activity["publications"] = new Map();
   let previous = created;
+  let earliest = created;
   let observedEnd = false;
   let last: TimelineEvent | undefined;
   for (const raw of events) {
@@ -238,16 +244,25 @@ export function inspectActivity({
       );
     if (event.kind === "scope") {
       requireValid(
-        at <= upper && !scopes.has(event.slot),
+        (at <= upper || at === previous) && !scopes.has(event.slot),
         "invalid scope settlement",
       );
-      scopes.set(event.slot, event);
+      scopes.set(event.slot, { event, previous, earliest });
     }
     if (
       event.kind === "publication" &&
       event.jobId.startsWith(event.slot + ".draft.")
     )
-      publications.set(event.jobId, event);
+      publications.set(event.jobId, { event, previous, earliest });
+    // Only a strictly advancing control timestamp reveals its raw clock
+    // value. A timestamp tied with the preceding event can itself be clamped.
+    if (
+      at > previous &&
+      ["state", "command", "heartbeat", "recovery", "scope"].includes(
+        event.kind,
+      )
+    )
+      earliest = at;
     recordCosts(costs, event);
     clock.observe(event, at, previous);
     previous = at;

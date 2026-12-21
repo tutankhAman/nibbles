@@ -34,7 +34,7 @@ test("the reviewed restart separates elapsed time, actual silence and estimated 
     coveredRequests: 1,
     unpricedRequests: 2,
   });
-  expect(scopes.get(0)).toEqual(events[49]);
+  expect(scopes.get(0)?.event).toEqual(events[49]);
 });
 
 test("only recorded shift time counts, even when a remote operation is confirmed later", () => {
