@@ -1,5 +1,6 @@
 import type { Signals } from "../../../packages/adapters/src/signals";
 import { AccountedRejection } from "../../../packages/contracts/src/rejection";
+import { modelReserve } from "../../../packages/contracts/src/model-window";
 import { scheduledWork } from "../../../packages/storage/src/shifts/schedule";
 import { fingerprint } from "../../../packages/contracts/src";
 import {
@@ -43,7 +44,6 @@ const verifyTasks = new Set([
   "property",
   "verify",
 ]);
-const reserve = { meta: 8192, tirion: 220000 };
 function details({ step, claim, digest }: Active) {
   return {
     kind: "step" as const,
@@ -171,7 +171,7 @@ export class Work implements Tasks {
         deadline: s.deadline,
         now,
         charge: step.charge,
-        maxTokens: step.charge ? reserve[step.charge] : 0,
+        maxTokens: step.charge ? modelReserve[step.charge] : 0,
       });
       if (admission.kind === "cached") {
         queue.append(s, now, {
@@ -305,7 +305,7 @@ export class Work implements Tasks {
     const { ledger } = this.queue;
     const { shiftId } = this.lease;
     if (ledger.heldModel(shiftId)) this.reject("held");
-    if (!ledger.canReserveModel(shiftId, charge, reserve[charge]))
+    if (!ledger.canReserveModel(shiftId, charge, modelReserve[charge]))
       this.reject("limited");
     // Skip a needless fork read. The reservation transaction checks again after I/O.
     if (!this.queue.atomic(() => this.mayDispatch(charge)))

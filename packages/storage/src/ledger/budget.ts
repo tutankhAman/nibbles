@@ -78,7 +78,7 @@ export function allowed(
   );
 }
 
-function actualTokens(maxTokens: number, usage: Usage) {
+export function actualTokens(maxTokens: number, usage: Usage) {
   const parts = [
     usage.inputTokens,
     usage.outputTokens,

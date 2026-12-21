@@ -8,6 +8,11 @@ const settlementMs = 5_000;
 
 export type Charge = keyof typeof modelWindows;
 
+export const modelReserve = {
+  meta: 8192,
+  tirion: 220000,
+} as const satisfies Record<Charge, number>;
+
 interface Timing {
   wallDeadlineMs: number;
   monotonicDeadlineMs: number;
