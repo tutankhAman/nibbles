@@ -80,7 +80,10 @@ export function checkFormat(
 
 export function appendDiff(path: string, original: string, candidate: string) {
   const old = original.split("\n").length - 1;
-  const lines = candidate.slice(original.length).split("\n").slice(0, -1);
+  return unified(path, old, candidate.slice(original.length));
+}
+export function unified(path: string, old: number, block: string) {
+  const lines = block.split("\n").slice(0, -1);
   const diff = [
     `diff --git a/${path} b/${path}`,
     `--- a/${path}`,
