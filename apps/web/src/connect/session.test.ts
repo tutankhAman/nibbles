@@ -207,3 +207,22 @@ test("disposing while saving aborts the active save and drops queued writes and 
   expect(signals[0].aborted).toBeTrue();
   expect(views).toHaveLength(count);
 });
+test("settings read the active GitHub login even before setup and check it without saving a choice", async () => {
+  const logins: (string | null)[] = [];
+  const { session, view } = fixture(
+    {
+      load: async () => ({ checkout: true, draft: null, account: null }),
+      check: async (id, value) => {
+        if (id === "github") logins.push(value.login);
+        return ok;
+      },
+    },
+    "settings",
+  );
+  await session.load();
+  await Promise.resolve();
+  expect(view().account).toEqual(account);
+  expect(view().draft.login).toBeNull();
+  expect(logins.at(-1)).toBe(account.login);
+  session.dispose();
+});

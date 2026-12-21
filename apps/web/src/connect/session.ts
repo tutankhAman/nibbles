@@ -59,7 +59,10 @@ export function setupSession(
     running.get(id)?.abort();
     const controller = new AbortController();
     running.set(id, controller);
-    const draft = view.draft;
+    const draft =
+      id === "github" && mode === "settings"
+        ? { ...view.draft, login: view.account?.login ?? null }
+        : view.draft;
     update({
       help: undefined,
       checks: { ...view.checks, [id]: { key, status: "running" } },
@@ -112,6 +115,18 @@ export function setupSession(
     try {
       const { account, checkout, draft } = await api.load(controller.signal);
       if (controller.signal.aborted || version !== revision) return;
+      if (mode === "settings" && !draft && !account) {
+        update({
+          draft: initialDraft,
+          checkout,
+          account,
+          connected: true,
+          phase: "ready",
+        });
+        await refresh();
+        if (view.refreshing === "failed") apply(view.draft);
+        return;
+      }
       apply(draft ?? initialDraft, {
         account,
         checkout,
