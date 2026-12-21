@@ -16,6 +16,7 @@ export type Vault = {
 };
 
 export type VaultOptions = {
+  beforeUpgrade?: (db: Database, version: number) => void;
   boundary?: (
     name:
       | "before-artifact-flush"
@@ -28,7 +29,7 @@ export type VaultOptions = {
 export function openVault(
   path: string,
   migrations: readonly string[] = [],
-  { boundary }: VaultOptions = {},
+  { boundary, beforeUpgrade }: VaultOptions = {},
 ): Vault {
   const { root, close: release } = acquireOwner(path);
   let connection: Database | undefined;
@@ -43,9 +44,10 @@ export function openVault(
   }
 
   try {
-    const db = openDatabase(root, migrations, (current) =>
-      snapshot(root, current, boundary),
-    );
+    const db = openDatabase(root, migrations, (current, version) => {
+      beforeUpgrade?.(current, version);
+      snapshot(root, current, boundary);
+    });
     connection = db;
     const store = artifacts(root, db, boundary);
     return {
