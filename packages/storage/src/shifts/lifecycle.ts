@@ -73,8 +73,14 @@ function requested(current: Lifecycle, action: Transition): Lifecycle {
   }
 }
 
-type Totals = { accepted: number; blocked: number };
-function verdict(reason: Stop | null, { accepted, blocked }: Totals): State {
+type Totals = { accepted: number; blocked: number; cleanupFailed?: boolean };
+function verdict(
+  reason: Stop | null,
+  { accepted, blocked, cleanupFailed }: Totals,
+): State {
+  if (cleanupFailed) return "failed";
+  if (!accepted && !blocked && (reason === "user" || reason === "deadline"))
+    return "partial";
   if (!accepted) return "failed";
   if (reason === "scope" && !blocked) return "completed";
   return "partial";

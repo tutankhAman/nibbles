@@ -31,6 +31,7 @@ test("restart preserves a pending request, including before preflight finishes",
 test("drain is monotonic and only all successful work can complete", () => {
   const running = advance(initial, "prepared");
   for (const reason of [
+    "user",
     "deadline",
     "budget",
     "storage",
@@ -50,6 +51,16 @@ test("drain is monotonic and only all successful work can complete", () => {
     expect(advance(draining, "finish", { accepted: 0, blocked: 2 }).state).toBe(
       "failed",
     );
+    expect(advance(draining, "finish", { accepted: 0, blocked: 0 }).state).toBe(
+      reason === "user" || reason === "deadline" ? "partial" : "failed",
+    );
+    expect(
+      advance(draining, "finish", {
+        accepted: 2,
+        blocked: 0,
+        cleanupFailed: true,
+      }).state,
+    ).toBe("failed");
     for (const event of [
       "end",
       "pause",
