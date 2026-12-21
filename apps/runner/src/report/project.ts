@@ -297,11 +297,17 @@ function complete(
 ): Projection {
   const { plan, planned, accepted, blocked } = status;
   const { count, refs, blockers, population } = index;
-  // Queue.settle keeps its current slot on completion and when it commits
-  // the last local proof before stopping at a failed fork preflight.
+  // A failed preflight or a late draft repair can stop on the last saved
+  // scope, with later scopes still waiting in the plan.
+  const lateRepair =
+    status.reason === "deadline" &&
+    plan.output === "draft" &&
+    checks.publications.some(
+      (row) => row.slot === status.slot && row.state === "failed",
+    );
   const keptProof =
     status.desired === "end" &&
-    status.reason === "preflight" &&
+    (status.reason === "preflight" || lateRepair) &&
     status.slot === count - 1 &&
     refs.has(status.slot);
   requireValid(

@@ -10,6 +10,7 @@ import {
 } from "../../../packages/contracts/src/model-window";
 import type { Vault } from "../../../packages/storage/src/vault";
 import { Queue } from "../../../packages/storage/src/shifts/queue";
+import { Publications } from "../../../packages/storage/src/shifts/publications";
 import type { Snapshot } from "../../../packages/storage/src/shifts/registry";
 import type { Action } from "../../../packages/storage/src/shifts/lifecycle";
 import type { Study } from "../../../packages/workflows/src/bundle";
@@ -463,7 +464,14 @@ export class Engine {
       outcome: "skipped",
       message,
     });
-    this.queue.move(id, "deadline", now);
+    // Draft repairs run after the original proof has been saved. Keep that
+    // study and the failed gate together when a repair would start too late.
+    const ref =
+      s.plan.output === "draft" &&
+      new Publications(this.queue).current(s)?.state === "failed" &&
+      this.work?.ref("publish");
+    if (ref) this.queue.settle(s, now, { ref, stop: "deadline" });
+    else this.queue.move(id, "deadline", now);
     return false;
   }
   private async publish(work: Work, study: Study) {

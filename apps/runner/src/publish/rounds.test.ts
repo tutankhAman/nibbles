@@ -18,6 +18,8 @@ import { source } from "../../../../packages/workflows/src/change/fixtures";
 import { pipeline } from "../../../../packages/workflows/src/change/pipeline";
 import type { Ports } from "../../../../packages/workflows/src/investigate";
 import { repair } from "../../../../packages/workflows/src/repair";
+import { Engine, type Unit } from "../engine";
+import { createReportReader } from "../report/reader";
 import { Work } from "../work";
 import { publishStudy, type Publisher } from "./index";
 import { sandbox } from "./sandbox";
@@ -82,8 +84,11 @@ function local(ctx: Context, original: string) {
   return { prepare, verify };
 }
 
-async function rounds(outcome: "ready" | "failed" = "ready") {
-  const ctx = await sandbox(false, false);
+async function rounds(
+  outcome: "ready" | "failed" = "ready",
+  extra: readonly string[] = [],
+) {
+  const ctx = await sandbox(false, false, 300, extra);
   const { originalTest } = await example();
   const { study, change, test, work, remote } = ctx;
   await work.perform(
@@ -189,6 +194,78 @@ function decision(e: Expected, round: number, ready: boolean): Gate {
     },
   });
 }
+
+test.each([
+  { attempt: 1, extra: [] },
+  { attempt: 2, extra: ["getMonth"] },
+])(
+  "a cutoff during repair $attempt keeps the original verified study in the report",
+  async ({ attempt, extra }) => {
+    const ctx = await rounds("failed", extra);
+    const { queue, vault, shiftId, study, work, ports, generate } = ctx;
+    // The sandbox starts its shift directly through Queue, before Engine boots.
+    vault.db
+      .query("INSERT INTO worker_origins(shiftId,origin) VALUES(?,?)")
+      .run(shiftId, fingerprint(vault.root));
+    const now = work.options.now;
+    ctx.tick(work.lease.deadline - now() - 105_001);
+    ports.verifyBase = async () => {
+      if (ctx.current().round + 1 === attempt) ctx.tick(1);
+    };
+    const unit: Unit = async () => study;
+    unit.publish = async (active, _, drain) => {
+      await ctx.run(active, drain);
+    };
+    const engine = new Engine(
+      vault,
+      {
+        prepare: async () => unit,
+        checkDraft: async () => {},
+        reap: async () => 0,
+        save: async () => {},
+      },
+      { now, elapsed: now },
+    );
+    try {
+      await engine.boot();
+      await engine.idle();
+      const ref = fingerprint(study);
+      expect(ctx.current()).toMatchObject({
+        state: "failed",
+        round: attempt - 1,
+        pr: 7,
+      });
+      expect(work.lease.deadline - now()).toBe(105_000);
+      expect(generate).toHaveBeenCalledTimes(attempt - 1);
+      expect(
+        queue.ledger.intent(shiftId, "0.repair." + attempt + ".engineer"),
+      ).toBeUndefined();
+      expect(queue.ledger.ref(shiftId, "0.publish")).toBe(ref);
+      expect(
+        queue
+          .events(shiftId)
+          .slice(-4)
+          .map((e) => [e.kind, e.outcome, e.slot]),
+      ).toEqual([
+        ["state", "skipped", 0],
+        ["scope", "succeeded", 0],
+        ["state", "succeeded", 0],
+        ["state", "succeeded", 0],
+      ]);
+      const view = await createReportReader(queue, vault)(shiftId);
+      expect(view.report).toMatchObject({
+        state: "partial",
+        reason: "deadline",
+        accepted: 1,
+        remaining: extra.length,
+        totals: { requests: attempt - 1, reservedRequests: 0, prs: 1 },
+      });
+      expect(view.proof(0, study.finding!.mutation.id).studyRef).toBe(ref);
+    } finally {
+      await engine.close();
+    }
+  },
+);
 
 test.each(["ready", "failed"] as const)(
   "two verified revisions finish %s on one draft without a third attempt",
