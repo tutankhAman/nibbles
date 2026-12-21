@@ -42,6 +42,10 @@ export type Ports = {
     module: string,
   ) => Promise<{ mutations: Mutation[]; reportDigest: string }>;
   signals: (module: string) => Promise<Signals>;
+  prepareGeneration?: (
+    mutation: Mutation,
+    feedback?: string,
+  ) => Promise<() => ReturnType<typeof propose>>;
   generate: (
     mutation: Mutation,
     feedback?: string,
@@ -91,6 +95,22 @@ type Evidence = Pick<Study, "finding" | "holdout" | "property"> & {
 function check(valid: unknown): asserts valid {
   if (!valid) throw new Error("Invalid investigation evidence");
 }
+export async function prepareGeneration(
+  ports: Ports,
+  mutation: Mutation,
+  feedback?: string,
+) {
+  const selected = structuredClone(mutation);
+  if (!ports.prepareGeneration)
+    return () =>
+      feedback === undefined
+        ? ports.generate(selected)
+        : ports.generate(selected, feedback);
+  const send = await ports.prepareGeneration(selected, feedback);
+  check(typeof send === "function");
+  return send;
+}
+
 function read<T>(tasks: Tasks, ref: string) {
   const result = tasks.read<T>(hash.parse(ref));
   check(fingerprint(result) === ref);
@@ -330,6 +350,7 @@ function handlers(
       const mutation = index === null ? null : ranked[index];
       check(index === null ? !ranked.length : mutation);
       const mutationId = mutation?.id ?? null;
+      const send = mutation ? await prepareGeneration(ports, mutation) : null;
       return fingerprint(
         await tasks.perform(
           {
@@ -344,9 +365,7 @@ function handlers(
           async () => ({
             scanRef,
             mutationId,
-            proposal: mutation
-              ? responseSchema.parse(await ports.generate(mutation))
-              : null,
+            proposal: send ? responseSchema.parse(await send()) : null,
           }),
         ),
       );
