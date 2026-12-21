@@ -101,8 +101,15 @@ test.each([
   if (issue === "database") writeFileSync(join(dir, "vault.sqlite"), "private");
   if (issue === "artifact") writeFileSync(file, '{"event":"wrong"}');
   if (issue === "extra") writeFileSync(join(dir, "other"), "unknown");
-  if (issue === "case")
-    renameSync(file, join(dir, "artifacts", ref.toUpperCase() + ".json"));
+  if (issue === "case") {
+    // A case-only rename can succeed as a no-op across a macOS Docker bind mount.
+    const folder = join(dir, "artifacts");
+    const upper = ref.toUpperCase() + ".json";
+    const temporary = join(folder, "staging");
+    renameSync(file, temporary);
+    renameSync(temporary, join(folder, upper));
+    expect(readdirSync(folder)).toEqual([upper]);
+  }
   if (issue === "link") {
     rmSync(file);
     symlinkSync(join(state, "artifacts", ref + ".json"), file);
