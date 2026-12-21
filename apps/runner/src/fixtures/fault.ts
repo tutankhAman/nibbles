@@ -19,7 +19,11 @@ export function fixture(
     const lease = queue.move(id, "prepared", Date.now());
     return new Work(queue, vault, lease, { now: Date.now, boundary });
   }
-  async function run(work: Work) {
+  async function run(
+    work: Work,
+    drain?: AbortSignal,
+    verifyBase?: Ports["verifyBase"],
+  ) {
     const { study, test, patch, originalTest, testSource } = await example();
     const { reportDigest, mutations, signals, proposal } = study;
     const provider: ModelProvider = {
@@ -40,6 +44,7 @@ export function fixture(
       reportDigest,
     };
     const ports: Ports = {
+      verifyBase,
       test,
       signals: async () => signals,
       scan: async () => {
@@ -53,7 +58,7 @@ export function fixture(
       patch: async () => ({ patch, originalTest, testSource }),
       property: async () => ({ seed: 1729, original: sample, mutant: sample }),
     };
-    return runScope(work, provider, ports, { boundary });
+    return runScope(work, provider, ports, { boundary, drain });
   }
   return { queue, vault, prepare, run, calls };
 }

@@ -10,6 +10,8 @@ import { Queue } from "../../../packages/storage/src/shifts/queue";
 import { openVault } from "../../../packages/storage/src/vault";
 import { type Ports } from "../../../packages/workflows/src/investigate";
 import type { ModelProvider } from "@future-agi/omega-core";
+import { Engine } from "./engine";
+import { fixture } from "./fixtures/fault";
 import { Work } from "./work";
 import { migrations, runScope } from "./scope";
 
@@ -102,3 +104,61 @@ test("a pause at a real checkpoint resumes on the next tool and preserves both m
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test.each([
+  [1, false],
+  [2, false],
+  [3, false],
+  [3, true],
+] as const)(
+  "pause during fork check %i (read failed %s) resumes the pending step without a duplicate charge",
+  async (at, failed) => {
+    const root = mkdtempSync(join(import.meta.dir, ".scope-"));
+    const { vault, queue, run, calls } = fixture(root);
+    let checks = 0;
+    const engine = new Engine(vault, {
+      reap: async () => 0,
+      save: async () => {},
+      prepare: async () => (work, drain) =>
+        run(work, drain, async () => {
+          if (++checks !== at) return;
+          const { shiftId, revision } = queue.active()!;
+          engine.act("pause", shiftId, "pause", revision);
+          if (failed) throw Error("Read failed");
+        }),
+    });
+    try {
+      await engine.boot();
+      const { shiftId } = engine.start("start", trialPlan("isWithinInterval"));
+      await engine.idle();
+      const paused = queue.get(shiftId);
+      expect(paused.state).toBe("paused");
+      expect(queue.ledger.totals(shiftId)).toMatchObject({
+        requests: at - 1,
+        reservedRequests: 0,
+        unknown: 0,
+      });
+      expect(calls).not.toContain("engineer");
+      if (at === 3)
+        expect(
+          vault.db
+            .query("SELECT status FROM omega_journal WHERE node='engineer'")
+            .values(),
+        ).toEqual([["started"]]);
+      engine.act("resume", shiftId, "resume", paused.revision);
+      await engine.idle();
+      expect(queue.get(shiftId).state).toBe("completed");
+      expect(queue.ledger.totals(shiftId)).toMatchObject({
+        requests: 3,
+        reservedRequests: 0,
+        unknown: 0,
+      });
+      expect(calls).toEqual(["planner", "scan", "investigator", "engineer"]);
+      expect(checks).toBe(4);
+    } finally {
+      await engine.close();
+      vault.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

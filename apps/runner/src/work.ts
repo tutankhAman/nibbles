@@ -59,6 +59,7 @@ export class Work implements Tasks {
   failure?: Failure;
   private live?: Claim;
   private checking = false;
+  private interrupted = false;
   private node?: string;
   constructor(
     readonly queue: Queue,
@@ -97,7 +98,12 @@ export class Work implements Tasks {
   assertActive(finishing = true) {
     if (this.failure === "expired") throw new LeaseLostError();
     this.options.signal?.throwIfAborted();
-    return this.queue.assertWorker(this.lease, this.options.now(), finishing);
+    // A pause may finish an admitted job. Leave an interrupted tool open for resume.
+    return this.queue.assertWorker(
+      this.lease,
+      this.options.now(),
+      finishing && !this.interrupted,
+    );
   }
   renew() {
     if (this.failure === "expired") return false;
@@ -271,6 +277,7 @@ export class Work implements Tasks {
     try {
       await verifyBase();
     } catch {
+      this.interrupted = true;
       this.reject("preflight");
     }
   }
@@ -294,11 +301,8 @@ export class Work implements Tasks {
       }
       return await this.dispatch(step, run);
     } catch (error) {
-      if (
-        error instanceof TransitionError ||
-        this.options.signal?.aborted ||
-        this.failure
-      )
+      if (error instanceof TransitionError) this.interrupted = true;
+      if (this.interrupted || this.options.signal?.aborted || this.failure)
         throw error;
       return this.reject("storage");
     }
