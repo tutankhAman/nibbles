@@ -4,7 +4,11 @@ import { digest, trialPlan, target } from "../../../contracts/src";
 import { ledgerSql } from "../ledger";
 import { shiftSql } from "./registry";
 import { Queue, resultSql } from "./queue";
-import { Publications, publicationSql } from "./publications";
+import {
+  Publications,
+  publicationSql,
+  publicationRetrySql,
+} from "./publications";
 const plan = {
   ...trialPlan("isWithinInterval"),
   mode: "shift",
@@ -20,13 +24,15 @@ const change = {
   studyRef: digest("study"),
   changeRef: digest("diff"),
 };
-function fixture(local = false) {
+function fixture(local = false, prLimit = 1) {
   const db = new Database(":memory:", { strict: true });
-  db.exec(ledgerSql + shiftSql + resultSql + publicationSql);
+  db.exec(
+    ledgerSql + shiftSql + resultSql + publicationSql + publicationRetrySql,
+  );
   const q = new Queue(db);
   const { shiftId } = q.start(
     "test",
-    local ? trialPlan("isWithinInterval") : plan,
+    local ? trialPlan("isWithinInterval") : { ...plan, prLimit },
     1000,
     true,
   );
@@ -135,3 +141,112 @@ test("local-only output, unapproved registries and missing event durability bloc
   expect(f.s.entries(f.shiftId)).toHaveLength(0);
   f.db.close();
 });
+
+function later(q: Queue, shiftId: string, now = 1500) {
+  q.act("stop-" + shiftId, shiftId, "end", q.get(shiftId).revision, now);
+  q.move(shiftId, "finish", now + 1);
+  const next = q.start("next-" + shiftId, plan, now + 2, true);
+  return q.move(next.shiftId, "prepared", now + 3);
+}
+function direct(q: Queue, id: string, round = 0) {
+  q.db
+    .query(
+      `INSERT INTO publications(shiftId,slot,round,key,head,parent,changeRef,studyRef,state,updated)
+    VALUES(?,0,?,?,?,?,?,?,'prepared',2000)`,
+    )
+    .run(
+      id,
+      round,
+      change.key,
+      change.head,
+      change.parent,
+      change.changeRef,
+      change.studyRef,
+    );
+}
+
+test("an ended, blocked pre-write attempt remains immutable while a new approved shift reclaims its key once", () => {
+  const { db, s, q, lease, shiftId } = fixture(false, 2);
+  try {
+    const first = s.pin(lease, change, 1200);
+    const blocked = s.mark(lease, first, 1250, { state: "blocked" });
+    const next = q.settle(lease, 1300, { reason: "worker" });
+    expect(s.available(next, change.key)).toBeFalse();
+    expect(s.available(next, digest("different"))).toBeTrue();
+    const retry = later(q, shiftId);
+    const events = q.events(shiftId);
+    expect(s.available(retry, change.key)).toBeTrue();
+    const repinned = s.pin(retry, { ...change, head: "b".repeat(40) }, 1600);
+    expect(repinned.state).toBe("prepared");
+    expect(s.entries(shiftId)).toEqual([blocked]);
+    expect(q.events(shiftId)).toEqual(events);
+    const another = later(q, retry.shiftId, 1700);
+    expect(s.available(another, change.key)).toBeFalse();
+    expect(() => direct(q, another.shiftId)).toThrow();
+  } finally {
+    db.close();
+  }
+});
+
+test.each(["push", "pr"] as const)(
+  "every %s intent keeps a blocked key reserved, even after settlement",
+  (charge) => {
+    for (const state of ["active", "held", "done"]) {
+      const { db, s, q, lease, shiftId } = fixture();
+      try {
+        const first = s.pin(lease, change, 1200);
+        const attempt = q.ledger.begin({
+          shiftId,
+          jobId: "0.fork.0." + charge,
+          charge,
+          digest: digest("intent"),
+          deadline: lease.deadline,
+          now: 1250,
+        });
+        if (attempt.kind !== "claimed") throw Error("expected claim");
+        if (state === "held") q.ledger.fail(attempt.claim, 1251);
+        if (state === "done")
+          q.ledger.finish(attempt.claim, 1251, digest("remote"));
+        s.mark(lease, first, 1300, { state: "blocked" });
+        const next = later(q, shiftId);
+        expect(s.available(next, change.key)).toBeFalse();
+        expect(() => direct(q, next.shiftId)).toThrow(
+          "Publication key reserved",
+        );
+        expect(() => direct(q, next.shiftId, 1)).toThrow(
+          "Publication key reserved",
+        );
+      } finally {
+        db.close();
+      }
+    }
+  },
+);
+
+test.each([
+  "uncertain",
+  "pushed",
+  "conflict",
+  "closed",
+  "human",
+  "merged",
+] as const)(
+  "a prior %s observation can never be released by relabeling it blocked",
+  (state) => {
+    const { db, s, q, lease, shiftId } = fixture();
+    try {
+      const first = s.pin(lease, change, 1200);
+      const observed = s.mark(lease, first, 1250, {
+        state,
+        ...(["human", "closed", "merged"].includes(state) ? { pr: 1 } : {}),
+      });
+      if (state === "uncertain" || state === "pushed")
+        s.mark(lease, observed, 1300, { state: "blocked" });
+      const next = later(q, shiftId);
+      expect(s.available(next, change.key)).toBeFalse();
+      expect(() => direct(q, next.shiftId)).toThrow();
+    } finally {
+      db.close();
+    }
+  },
+);

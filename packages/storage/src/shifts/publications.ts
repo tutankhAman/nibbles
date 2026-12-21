@@ -13,6 +13,37 @@ CREATE TABLE publications (
 ) STRICT, WITHOUT ROWID;
 `;
 
+// A blocked row alone cannot distinguish a failed preflight from a failed PR
+// after a push. Require the original two-event history and no write intent.
+const releasable = `
+ p.round=0 AND p.state='blocked' AND p.pr IS NULL AND p.gateRef IS NULL
+ AND EXISTS (SELECT 1 FROM shifts WHERE shiftId=p.shiftId AND ended IS NOT NULL)
+ AND NOT EXISTS (
+   SELECT 1 FROM ledger_attempts WHERE shift_id=p.shiftId
+   AND (job_id GLOB p.slot||'.fork.*' OR (charge IN ('push','pr') AND job_id GLOB p.slot||'.*'))
+ )
+ AND EXISTS (
+   SELECT 1 FROM shift_events WHERE shiftId=p.shiftId
+   AND json_extract(event,'$.slot')=p.slot AND json_extract(event,'$.kind')='publication'
+   GROUP BY shiftId HAVING count(*)=2
+   AND count(*) FILTER (WHERE json_extract(event,'$.inputDigest')=p.key AND json_extract(event,'$.resultRef')=p.changeRef)=2
+   AND count(*) FILTER (WHERE json_extract(event,'$.message')='Publication prepared')=1
+   AND count(*) FILTER (WHERE json_extract(event,'$.message')='Publication blocked')=1
+ )`;
+
+export const publicationRetrySql = `
+ALTER TABLE publications RENAME TO publications_v11;
+${publicationSql.replace("UNIQUE(key,round)", "UNIQUE(shiftId,key,round)")}
+INSERT INTO publications SELECT * FROM publications_v11;
+DROP TABLE publications_v11;
+CREATE INDEX publication_history ON publications(key);
+CREATE UNIQUE INDEX publication_owner ON publications(key,round)
+ WHERE state<>'blocked' OR round<>0 OR pr IS NOT NULL OR gateRef IS NOT NULL;
+CREATE TRIGGER reserve_publication BEFORE INSERT ON publications
+ WHEN EXISTS (SELECT 1 FROM publications p WHERE p.key=NEW.key AND p.shiftId<>NEW.shiftId AND NOT (${releasable}))
+ BEGIN SELECT RAISE(ABORT,'Publication key reserved'); END;
+`;
+
 const sha = z
   .string()
   .regex(/^[a-f0-9]{40}$/)
@@ -100,7 +131,9 @@ export class Publications {
     )
       return false;
     return !this.queue.db
-      .query("SELECT 1 FROM publications WHERE key=? LIMIT 1")
+      .query(
+        `SELECT 1 FROM publications p WHERE p.key=? AND NOT (${releasable}) LIMIT 1`,
+      )
       .get(key);
   }
   private record(s: Snapshot, entry: Entry) {

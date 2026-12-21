@@ -2,7 +2,10 @@ import type { ModelProvider } from "@future-agi/omega-core";
 import { fingerprint } from "../../../packages/contracts/src";
 import { ledgerSql } from "../../../packages/storage/src/ledger";
 import { shiftSql } from "../../../packages/storage/src/shifts/registry";
-import { publicationSql } from "../../../packages/storage/src/shifts/publications";
+import {
+  publicationSql,
+  publicationRetrySql,
+} from "../../../packages/storage/src/shifts/publications";
 import { scheduleSql } from "../../../packages/storage/src/shifts/schedule";
 import { resultSql } from "../../../packages/storage/src/shifts/queue";
 import {
@@ -34,6 +37,7 @@ export const migrations = [
   "ALTER TABLE worker_origins ADD COLUMN daemon TEXT CHECK(daemon IS NULL OR length(daemon)=64);",
   scheduleSql,
   publicationSql,
+  publicationRetrySql,
 ] as const;
 export async function runScope(
   work: Work,
