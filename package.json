@@ -12,6 +12,7 @@
     "build:preview": "bun --no-env-file apps/web/preview/build.ts",
     "test": "bun test",
     "test:preview": "bun run build:preview && playwright test --config=e2e/preview.config.ts",
+    "test:dashboard": "bun run build && playwright test --config=e2e/dashboard.config.ts",
     "test:integration": "bun test ./apps/cli/src/*.integration.test.ts ./apps/runner/src/*.integration.test.ts",
     "typecheck": "tsc --noEmit",
     "format:check": "bun fmt --check apps packages",
