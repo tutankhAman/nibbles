@@ -8,6 +8,7 @@ export {
   targetSchema,
   type Target,
 } from "./identity";
+export * from "./evidence";
 
 const shift = { version: z.literal(1), shiftId: z.uuid() };
 export const shiftSchema = z
