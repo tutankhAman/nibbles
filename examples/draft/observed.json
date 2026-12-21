@@ -1,0 +1,45 @@
+{
+  "pr": 1,
+  "branch": "nibbles/be891230c81b118ab6d21a0c07d3dc6a6fff5fd9fe8c75ee2ba344161a45c246",
+  "head": "898f5ab37c7282cf3f70aa6a878aaa82981d3e54",
+  "url": "https://github.com/tutankhAman/date-fns/pull/1",
+  "status": "failed",
+  "checks": [
+    {
+      "name": "Browser tests",
+      "status": "failed",
+      "runId": 50787004701,
+      "attempt": 1
+    },
+    {
+      "name": "Code quality",
+      "status": "ready",
+      "runId": 50787004760,
+      "attempt": 1
+    },
+    {
+      "name": "Node.js tests",
+      "status": "ready",
+      "runId": 50787004728,
+      "attempt": 1
+    },
+    {
+      "name": "Smoke tests",
+      "status": "ready",
+      "runId": 50787004829,
+      "attempt": 1
+    },
+    {
+      "name": "Time zone tests",
+      "status": "ready",
+      "runId": 50787004792,
+      "attempt": 1
+    }
+  ],
+  "sonar": {
+    "status": "ready",
+    "revision": "898f5ab37c7282cf3f70aa6a878aaa82981d3e54",
+    "url": "https://sonarcloud.io/dashboard?id=tutankhAman_date-fns&pullRequest=1",
+    "findings": []
+  }
+}
