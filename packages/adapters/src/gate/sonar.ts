@@ -95,6 +95,7 @@ export async function quality(
     url: dashboard(e.pr),
     findings,
   });
+  if (check === "unavailable") return result("unavailable");
   if (!row) return result("missing");
   if (
     row.url !== `${fork}/pull/${e.pr}` ||

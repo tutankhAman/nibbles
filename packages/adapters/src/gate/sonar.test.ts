@@ -116,3 +116,20 @@ test("partial analysis data cannot masquerade as a pending draft", async () => {
     ).rejects.toThrow();
   }
 });
+
+test("unavailable GitHub checks cannot be converted into pending or missing Sonar analysis", async () => {
+  const { key, branch, base, target, url } = analysis().row;
+  for (const pullRequests of [[], [{ key, branch, base, target, url }]]) {
+    const result = await quality(
+      expected,
+      "unavailable",
+      async () => ({ pullRequests }),
+      lines,
+    );
+    expect(result).toMatchObject({
+      status: "unavailable",
+      revision: null,
+      findings: [],
+    });
+  }
+});
