@@ -9,7 +9,12 @@ import {
 const count = z.int().nonnegative();
 const percent = z.number().min(0).max(100);
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
-const missing = { complexity: null, coverage: null, issues: null, ncloc: null };
+export const missing = {
+  complexity: null,
+  coverage: null,
+  issues: null,
+  ncloc: null,
+};
 const unavailableMetrics = {
   complexity: z.null(),
   coverage: z.null(),
@@ -44,12 +49,12 @@ export type Signals = {
   issues: number | null;
   ncloc: number | null;
 };
-const analysis = z.object({
+export const analysis = z.object({
   analyses: z.tuple([
     z.object({ key: z.string().regex(/^\S+$/), revision: sha }),
   ]),
 });
-const metrics = [
+export const metrics = [
   "complexity",
   "coverage",
   "ncloc",
@@ -66,12 +71,12 @@ const measure = z.object({
     .pipe(z.number()),
 });
 
-type Transport = (url: string, init: RequestInit) => Promise<Response>;
-const maxBytes = 64 * 1024;
-async function get(
+export type Transport = (url: string, init: RequestInit) => Promise<Response>;
+export async function get(
   endpoint: string,
   parent: AbortSignal | undefined,
   transport: Transport,
+  maxBytes = 64 * 1024,
 ): Promise<unknown> {
   const timeout = AbortSignal.timeout(6000);
   const signal = parent ? AbortSignal.any([parent, timeout]) : timeout;
@@ -110,7 +115,7 @@ async function get(
   }
 }
 
-function parseMeasures(data: unknown, path: string, key: string) {
+export function parseMeasures(data: unknown, path: string, key: string) {
   const file = z.object({
     key: z.literal(key),
     path: z.literal(path),
