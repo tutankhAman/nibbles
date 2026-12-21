@@ -1,0 +1,209 @@
+import {
+  initialDraft,
+  checkKey,
+  checkIds,
+  checkStatus,
+  pendingChecks,
+  type SetupDraft,
+  type SetupState,
+  type CheckId,
+} from "../setup/model";
+import { serial } from "./queue";
+import type { ConnectApi } from "./api";
+
+type Api = Pick<ConnectApi, "load" | "account" | "check" | "save">;
+export type SessionView = SetupState & {
+  phase: "loading" | "ready" | "error";
+  saving: "idle" | "saving" | "saved" | "failed";
+  refreshing: "idle" | "running" | "failed";
+  help?: CheckId;
+};
+export function setupSession(
+  api: Api,
+  mode: "setup" | "settings" | "launch",
+  publish: (view: SessionView) => void,
+) {
+  let view: SessionView = {
+    draft: initialDraft,
+    account: null,
+    checkout: false,
+    connected: false,
+    checks: {},
+    phase: "loading",
+    saving: "idle",
+    refreshing: "idle",
+  };
+  let disposed = false,
+    revision = 0;
+  let loading: AbortController | undefined,
+    refreshing: AbortController | undefined;
+  const lifetime = new AbortController();
+  const running = new Map<CheckId, AbortController>();
+  let pending: { draft: SetupDraft; promise: Promise<boolean> } | undefined;
+
+  function update(patch: Partial<SessionView>) {
+    if (disposed) return;
+    view = { ...view, ...patch };
+    publish(view);
+  }
+
+  async function check(
+    id: CheckId,
+    key: string,
+    action: "run" | "fix" | "retry",
+  ) {
+    if (disposed || mode === "launch" || key !== checkKey(id, view.draft))
+      return;
+    if (action === "fix") return update({ help: id });
+    if (action === "run" && checkStatus(view, id) === "running") return;
+    running.get(id)?.abort();
+    const controller = new AbortController();
+    running.set(id, controller);
+    const draft = view.draft;
+    update({
+      help: undefined,
+      checks: { ...view.checks, [id]: { key, status: "running" } },
+    });
+    let passed = false;
+    try {
+      ({ passed } = await api.check(id, draft, controller.signal));
+    } catch {
+      if (controller.signal.aborted) return;
+    }
+    if (
+      disposed ||
+      running.get(id) !== controller ||
+      key !== checkKey(id, view.draft)
+    )
+      return;
+    running.delete(id);
+    update({
+      checks: {
+        ...view.checks,
+        [id]: { key, status: passed ? "passed" : "failed" },
+      },
+    });
+  }
+
+  function apply(draft: SetupDraft, patch: Partial<SessionView> = {}) {
+    const checks = { ...view.checks };
+    for (const id of checkIds) {
+      if (checks[id]?.key === checkKey(id, draft)) continue;
+      running.get(id)?.abort();
+      running.delete(id);
+      delete checks[id];
+    }
+    update({ ...patch, draft, checks, help: undefined });
+    if (disposed || mode === "launch") return;
+    for (const id of mode === "settings" ? checkIds : pendingChecks(view)) {
+      if (!view.checks[id]) void check(id, checkKey(id, draft), "run");
+    }
+  }
+
+  async function load() {
+    if (disposed) return;
+    loading?.abort();
+    refreshing?.abort();
+    const controller = new AbortController();
+    loading = controller;
+    const version = ++revision;
+    pending = undefined;
+    update({ phase: "loading", refreshing: "idle", saving: "idle" });
+    try {
+      const { account, checkout, draft } = await api.load(controller.signal);
+      if (controller.signal.aborted || version !== revision) return;
+      apply(draft ?? initialDraft, {
+        account,
+        checkout,
+        connected: true,
+        phase: "ready",
+      });
+    } catch {
+      if (!controller.signal.aborted && version === revision)
+        update({ phase: "error" });
+    }
+  }
+
+  async function refresh() {
+    if (disposed) return;
+    refreshing?.abort();
+    const controller = new AbortController();
+    refreshing = controller;
+    update({ refreshing: "running" });
+    try {
+      const { account, checkout } = await api.account(controller.signal);
+      if (!controller.signal.aborted) {
+        running.get("github")?.abort();
+        running.delete("github");
+        const { github, ...checks } = view.checks;
+        update({
+          account,
+          checkout,
+          checks,
+          connected: true,
+          refreshing: "idle",
+        });
+        apply(view.draft);
+      }
+    } catch {
+      if (!controller.signal.aborted) update({ refreshing: "failed" });
+    }
+  }
+
+  const enqueue = serial(
+    async ({
+      draft,
+      version,
+    }: {
+      draft: SetupDraft;
+      version: number;
+    }): Promise<boolean> => {
+      if (disposed) return false;
+      try {
+        await api.save(draft, lifetime.signal);
+        if (disposed || version !== revision) return false;
+        update({ saving: "saved" });
+        return true;
+      } catch {
+        if (version === revision) update({ saving: "failed" });
+        return false;
+      } finally {
+        if (version === revision) pending = undefined;
+      }
+    },
+  );
+
+  function save(draft: SetupDraft): Promise<boolean> {
+    if (disposed) return Promise.resolve(false);
+    if (pending?.draft === draft) return pending.promise;
+    const promise = enqueue({ draft, version: ++revision });
+    pending = { draft, promise };
+    update({ saving: "saving" });
+    return promise;
+  }
+
+  function change(draft: SetupDraft) {
+    if (disposed) return;
+    apply(draft);
+    void save(draft);
+  }
+
+  function dispose() {
+    disposed = true;
+    loading?.abort();
+    refreshing?.abort();
+    lifetime.abort();
+    for (const controller of running.values()) controller.abort();
+    running.clear();
+    pending = undefined;
+  }
+
+  function recheck() {
+    if (disposed || mode !== "settings") return;
+    for (const id of checkIds) {
+      if (checkStatus(view, id) !== "running")
+        void check(id, checkKey(id, view.draft), "retry");
+    }
+  }
+  return { load, refresh, change, save, check, recheck, dispose };
+}
