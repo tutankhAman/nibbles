@@ -29,6 +29,7 @@ import {
   patchSchema,
   type Mutation,
 } from "../../contracts/src";
+import { AccountedRejection } from "../../contracts/src/rejection";
 import type { TrialTest } from "./proof";
 
 type LocalAdapters = {
@@ -72,6 +73,12 @@ function readSource(
 
 function active(signal?: AbortSignal) {
   if (signal?.aborted) throw Error("Command cancelled");
+}
+
+function proposalError(error: unknown) {
+  return error instanceof AccountedRejection && error.provider === "tirion"
+    ? error
+    : Error("Invalid proposal");
 }
 
 function local(
@@ -179,19 +186,28 @@ export function livePorts(
       run(mutation?.module, "Property failed", () =>
         lab.property(mutationSchema.parse(mutation)),
       ),
-    generate: (input: Mutation, feedback?: string) =>
-      run(input?.module, "Invalid proposal", async () => {
-        const mutation = mutationSchema.parse(input);
-        const { module } = mutation;
-        const files = await checkout(async (dir) => ({
-          source: readSource(dir, module, "index.ts", 65536),
-          tests: readSource(dir, module, "test.ts", 131072),
-        }));
+    async generate(input: Mutation, feedback?: string) {
+      const evidence = await run(
+        input?.module,
+        "Invalid proposal",
+        async () => {
+          const mutation = mutationSchema.parse(input);
+          const { module } = mutation;
+          const files = await checkout(async (dir) => ({
+            source: readSource(dir, module, "index.ts", 65536),
+            tests: readSource(dir, module, "test.ts", 131072),
+          }));
+          return { ...files, module, mutation, timezone, feedback };
+        },
+      );
+      try {
+        const result = await propose(evidence, { signal, exec: adapters.exec });
         active(signal);
-        return propose(
-          { ...files, module, mutation, timezone, feedback },
-          { signal, exec: adapters.exec },
-        );
-      }),
+        return result;
+      } catch (error) {
+        active(signal);
+        throw proposalError(error);
+      }
+    },
   };
 }

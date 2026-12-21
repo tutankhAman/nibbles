@@ -13,6 +13,7 @@ import { renderTest, type Proposal } from "../../adapters/src/engineer";
 import type { Command, withWorktree } from "../../adapters/src/host";
 import { Lab } from "../../adapters/src/lab";
 import { digest, makeMutation, type Patch } from "../../contracts/src";
+import { AccountedRejection } from "../../contracts/src/rejection";
 import { livePorts, replayPorts } from "./live";
 
 const name = "isWithinInterval";
@@ -184,6 +185,66 @@ test("live sends only pinned inputs to isolated proposal and patches an independ
     testSource,
   });
   expect(new Set(dirs).size).toBe(2);
+});
+
+test("live generation preserves the receipt of a completed but invalid proposal", async () => {
+  const { live, exec, createPatch } = fixture();
+  exec.mockResolvedValueOnce({
+    code: 0,
+    stdout: JSON.stringify({
+      ...response,
+      structured_output: { ...proposal, code: "private payload" },
+      usage: {
+        turn: {
+          ...response.usage.turn,
+          estimated_usd_micros: 22,
+          subscription_covered_usd_micros: 0,
+        },
+      },
+    }),
+    stderr: "private",
+  });
+  const error: unknown = await live.generate(mutation).catch((error) => error);
+  expect(error).toBeInstanceOf(AccountedRejection);
+  expect(error).toMatchObject({
+    message: "Invalid proposal",
+    provider: "tirion",
+    usage: {
+      inputTokens: 17,
+      outputTokens: 10,
+      estimatedUsdMicros: 22,
+      coveredUsdMicros: 0,
+    },
+  });
+  expect(JSON.stringify(error)).not.toContain("private");
+  expect(exec).toHaveBeenCalledTimes(1);
+  expect(createPatch).not.toHaveBeenCalled();
+});
+
+test("live generation sanitizes preflight, provider and unconfirmed metadata failures", async () => {
+  const { live, exec } = fixture();
+  const attempt = async (feedback?: string) => {
+    const result = live.generate(mutation, feedback);
+    await expect(result).rejects.toThrow(/^Invalid proposal$/);
+    await expect(result).rejects.not.toBeInstanceOf(AccountedRejection);
+  };
+  await attempt("Authorization: Bearer private");
+  expect(exec).not.toHaveBeenCalled();
+  exec.mockRejectedValueOnce(Error("private"));
+  await attempt();
+  for (const patch of [
+    { usage: undefined },
+    { sandbox_degraded: true },
+    { outcome: { status: "failed" } },
+  ]) {
+    exec.mockResolvedValueOnce({
+      code: 0,
+      stdout: JSON.stringify({ ...response, structured_output: {}, ...patch }),
+      stderr: "private",
+    });
+    await attempt();
+  }
+  expect(exec).toHaveBeenCalledTimes(4);
 });
 
 test("replay exposes only local operations, preserves lab receivers and rejects unsafe paths and proposals", async () => {
