@@ -53,13 +53,17 @@ function handle(request: RequestData): unknown {
     }
     case "events":
       return registry.events(request.shiftId, request.after, request.limit);
-    default:
+    case "pause":
+    case "resume":
+    case "end":
       return {
         kind: request.revision === 1 ? "accepted" : "conflict",
         shiftId: request.shiftId,
         state: "pausing",
         revision: 2,
       };
+    default:
+      throw Error("Unexpected request");
   }
 }
 beforeEach(() => {

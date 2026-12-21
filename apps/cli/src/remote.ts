@@ -30,6 +30,10 @@ type Io = {
   progress: (line: string) => void;
   signal?: AbortSignal;
 };
+type CommandRequest = Exclude<
+  RequestData,
+  { op: "report" | "findings" | "proof" }
+>;
 export const remoteHelp = [
   "  health | status [id] | history",
   "  start --live [--module name | --plan path] [--key k]",
@@ -92,7 +96,7 @@ function loadPlan(path: string) {
   }
 }
 
-function start(args: string[]): RequestData {
+function start(args: string[]): CommandRequest {
   requireValid(args[0] === "--live");
   const options = flags(args.slice(1), ["--module", "--plan", "--key"]);
   const path = options.get("--plan"),
@@ -110,7 +114,7 @@ async function control(
   io: Io,
   op: "pause" | "resume" | "end",
   args: string[],
-): Promise<RequestData> {
+): Promise<CommandRequest> {
   const shiftId = args[0];
   requireValid(shiftId);
   const options = flags(args.slice(1), ["--revision", "--key"]);
@@ -131,7 +135,7 @@ async function control(
   };
 }
 
-async function parse(io: Io, argv: string[]): Promise<RequestData> {
+async function parse(io: Io, argv: string[]): Promise<CommandRequest> {
   const [op, ...args] = argv;
   const shiftId = args[0];
   switch (op) {
@@ -217,7 +221,7 @@ function publications({ shiftId, output, publications }: RefreshedChecks) {
   ]);
 }
 
-type Result = Reply<RequestData>;
+type Result = Reply<CommandRequest>;
 function lines(data: Result): string[] {
   if (!data) return ["No shifts yet"];
   if (Array.isArray(data)) {

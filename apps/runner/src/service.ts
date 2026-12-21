@@ -23,7 +23,9 @@ function dispatch(engine: Engine, req: RequestData) {
       if (req.plan.output !== "local" && !engine.publishing)
         throw new RunnerError("invalid");
       return engine.start(req.key, req.plan);
-    default:
+    case "pause":
+    case "resume":
+    case "end":
       return engine.act(
         req.key,
         req.shiftId,
@@ -31,6 +33,8 @@ function dispatch(engine: Engine, req: RequestData) {
         req.revision,
         req.observed,
       );
+    default:
+      throw new RunnerError("invalid");
   }
 }
 

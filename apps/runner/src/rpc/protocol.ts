@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { checksSchema } from "../publish/summary";
 import {
+  findingsPageSchema,
+  findingsQuerySchema,
+  proofSchema,
+  reportSchema,
+} from "../report/schema";
+import { filterRows } from "../report/filter";
+import {
   canonicalJson,
   eventSchema,
   planSchema,
@@ -46,6 +53,18 @@ const request = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("health") }),
   z.strictObject({ op: z.literal("status"), shiftId: shiftId.optional() }),
   z.strictObject({ op: z.literal("checks"), shiftId }),
+  z.strictObject({ op: z.literal("report"), shiftId }),
+  z.strictObject({
+    op: z.literal("findings"),
+    shiftId,
+    query: findingsQuerySchema,
+  }),
+  z.strictObject({
+    op: z.literal("proof"),
+    shiftId,
+    slot: count,
+    mutationId: hash,
+  }),
   z.strictObject({ op: z.literal("history"), offset: count, limit }),
   z.strictObject({ op: z.literal("events"), shiftId, after: count, limit }),
   z.strictObject({ op: z.literal("start"), plan: planSchema, key }),
@@ -161,6 +180,9 @@ const replies = {
   }),
   status: status.nullable(),
   checks: checksSchema,
+  report: reportSchema,
+  findings: findingsPageSchema,
+  proof: proofSchema,
   history: z.array(snapshot).max(300),
   events: z.array(timeline).max(300),
   start: receipt,
@@ -194,6 +216,25 @@ export function reply(req: RequestData, raw: unknown) {
     data.shiftId !== req.shiftId
   )
     throw new RunnerError("failed");
+  if (
+    req.op === "proof" &&
+    (!data ||
+      !("mutationId" in data) ||
+      data.slot !== req.slot ||
+      data.mutationId !== req.mutationId)
+  )
+    throw new RunnerError("failed");
+  if (req.op === "findings") {
+    if (!data || !("items" in data)) throw new RunnerError("failed");
+    const { offset, limit } = req.query;
+    const expected = Math.min(limit, Math.max(0, data.total - offset));
+    if (
+      data.offset !== offset ||
+      data.items.length !== expected ||
+      filterRows(data.items, { ...req.query, offset: 0 }).total !== expected
+    )
+      throw new RunnerError("failed");
+  }
   return data;
 }
 export function decodeError(raw: unknown) {
