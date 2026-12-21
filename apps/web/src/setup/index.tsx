@@ -18,6 +18,7 @@ export * from "./model";
 export type SetupProps = SetupState & {
   notice?: ReactNode;
   help?: CheckId;
+  accountBusy?: boolean;
   onChange: (draft: SetupDraft) => void;
   onSave: (draft: SetupDraft, destination: "exit" | "dashboard") => void;
   onAccount: (action: "connect" | "switch") => void;

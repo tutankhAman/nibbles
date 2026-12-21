@@ -16,6 +16,7 @@ export type LaunchProps = {
   onCheck: (settings: LaunchSettings, key: string) => void;
   onClose: () => void;
   onStart: (settings: LaunchSettings) => void | Promise<void>;
+  startIssue?: "conflict" | "unknown";
   draftEnabled?: boolean;
   now?: number;
 };

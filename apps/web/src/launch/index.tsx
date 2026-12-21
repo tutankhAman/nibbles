@@ -64,6 +64,7 @@ export function LaunchSheet({
   onCheck,
   onClose,
   onStart,
+  startIssue,
   draftEnabled = false,
   now,
 }: LaunchProps) {
@@ -107,7 +108,9 @@ export function LaunchSheet({
   const error =
     issue ??
     (startFailed
-      ? "Start unconfirmed. Check shift history before retrying."
+      ? startIssue === "conflict"
+        ? "Another shift is active. Close this window to review it before starting again."
+        : "Start unconfirmed. Check shift history before retrying."
       : failed
         ? failure(readiness?.reason)
         : null);
@@ -393,9 +396,9 @@ export function LaunchSheet({
             {starting
               ? "Starting the run"
               : checking
-                ? "Checking settings"
+                ? "Checking settings, including the Docker baseline."
                 : status === "passed"
-                  ? "Settings verified"
+                  ? "Settings verified for two minutes."
                   : status === "pending"
                     ? "Check these settings before starting."
                     : ""}

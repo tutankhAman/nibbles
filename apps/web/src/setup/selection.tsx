@@ -32,7 +32,7 @@ export function Account({ state, advance }: StepProps) {
         <button
           type="button"
           className="setup-primary"
-          disabled={!connected || !account.canList}
+          disabled={!connected || !account.canList || state.accountBusy}
           onClick={() => advance({ ...draft, login: account.login })}
         >
           Use this account
