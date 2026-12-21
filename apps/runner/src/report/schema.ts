@@ -2,6 +2,7 @@ import { z } from "zod";
 import { checksSchema, type Checks } from "../publish/summary";
 import {
   findingSchema,
+  fingerprint,
   moduleName,
   mutationSchema,
   planSchema,
@@ -316,13 +317,20 @@ export const proofSchema = z
       p.mutation.id === p.mutationId &&
       p.mutation.module === p.module &&
       (!p.finding ||
-        (p.finding.mutation.id === p.mutationId &&
-          p.finding.mutation.status === p.mutation.status)),
+        (fingerprint(p.finding.mutation) === fingerprint(p.mutation) &&
+          !!p.finding.proof.runs[0] &&
+          fingerprint(p.finding.proof.runs[0]) ===
+            fingerprint({
+              ...p.baseline,
+              mutationId: p.mutationId,
+              stage: "baseline",
+            }))),
   )
   .refine(
     (p) =>
       (!p.holdout && !p.property) ||
       (p.finding?.proof.verdict === "verified" &&
+        (!p.property || p.module === "isWithinInterval") &&
         p.holdout?.mutationId !== p.mutationId),
   )
   .refine((p) => Buffer.byteLength(JSON.stringify(p)) <= 512 * 1024);

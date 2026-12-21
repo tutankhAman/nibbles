@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { gateSchema } from "../../../../packages/adapters/src/gate";
-import { fingerprint } from "../../../../packages/contracts/src";
+import { fingerprint, makeMutation } from "../../../../packages/contracts/src";
 import { recording } from "./recordings";
 import { markdown, projectReport } from "./index";
 import type { ProjectInput } from "./schema";
@@ -250,4 +250,42 @@ test("draft readiness requires a recorded result for the exact head", () => {
     );
     expect(markdown(report)).toContain("/actions/runs/50787004701");
   }
+});
+
+test("large studies return bounded pages and never inline a sibling mutation", () => {
+  const { input, result, events, study } = recording();
+  const seed = study.mutations.find((m) => m.status === "Killed")!;
+  const extra = Array.from({ length: 1000 }, (_, i) =>
+    makeMutation({
+      ...seed,
+      reportId: String(i + 1000),
+      start: { ...seed.start, line: seed.start.line + i + 1000 },
+      end: { ...seed.end, line: seed.end.line + i + 1000 },
+    }),
+  );
+  extra.at(-1)!.reportId = "x".repeat(512 * 1024);
+  const expanded = { ...study, mutations: [...study.mutations, ...extra] };
+  const ref = fingerprint(expanded);
+  const { report, findings, proof } = projectReport({
+    ...input,
+    events: events.map((e) =>
+      e.kind === "scope" ? { ...e, resultRef: ref } : e,
+    ),
+    results: [{ ...result, ref }],
+    read: () => expanded,
+  });
+  expect(report.summary.total).toBe(1020);
+  const head = findings({ offset: 0, limit: 100 }),
+    tail = findings({ offset: 1000, limit: 100 });
+  expect(head.items).toHaveLength(100);
+  expect(tail.items).toHaveLength(20);
+  expect(tail.total).toBe(1020);
+  expect(tail.items.at(-1)!.mutationId).toBe(extra.at(-1)!.id);
+  expect(findings({ offset: 1020, limit: 100 }).items).toBeEmpty();
+  const one = proof(0, extra[0].id);
+  expect(one.mutation).toEqual(extra[0]);
+  expect(JSON.stringify(one)).not.toContain(extra[1].id);
+  for (const value of [report, head, tail, one])
+    expect(Buffer.byteLength(JSON.stringify(value))).toBeLessThan(64 * 1024);
+  expect(() => proof(0, extra.at(-1)!.id)).toThrow(invalid);
 });

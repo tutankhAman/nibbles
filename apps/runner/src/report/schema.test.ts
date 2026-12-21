@@ -76,6 +76,8 @@ test("a proof binds its finding to the requested mutation and exposes no proposa
     { module: "getDate" },
     { mutationId: study.mutations[1].id },
     { proposal: study.proposal },
+    { mutation: { ...mutation, reportId: "another-report" } },
+    { baseline: { ...baseline, reportDigest: "0".repeat(64) } },
     { mutation: study.mutations[1], mutationId: study.mutations[1].id },
   ])
     expect(proofSchema.safeParse({ ...data, ...invalid }).success).toBeFalse();
