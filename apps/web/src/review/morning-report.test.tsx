@@ -139,6 +139,27 @@ test("a missing price differs from an explicit zero", () => {
   expect(text).not.toContain("Total cost unknown");
 });
 
+test("a held PR needs reconciliation but cannot hide a known model estimate", () => {
+  const report = structuredClone(draft);
+  report.pricing = {
+    pricedRequests: 3,
+    coveredRequests: 1,
+    unpricedRequests: 0,
+  };
+  Object.assign(report.totals, { unknown: 1, prs: 0, reservedPrs: 1 });
+  const html = render(report);
+  expect(html).toContain("Reconcile held operations before retrying.");
+  expect(html).toContain("Reserved PRs");
+  expect(html).not.toContain("Total cost unknown");
+  expect(html).toContain("Token budget used");
+  Object.assign(report.totals, {
+    unknown: 0,
+    reservedPrs: 0,
+    reservedRequests: 1,
+  });
+  expect(render(report)).toContain("Total cost unknown");
+});
+
 test("an unmeasured partial shift reports blockers without offering empty metrics", () => {
   const { input, result, status, events } = recording();
   const { report } = projectReport({

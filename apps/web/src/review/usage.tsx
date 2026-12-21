@@ -16,9 +16,7 @@ export function Usage({ report }: { report: Report }) {
   const { plan, totals, pricing, checks } = report;
   const draft = checks.output === "draft";
   const incomplete =
-    pricing.unpricedRequests > 0 ||
-    totals.unknown > 0 ||
-    totals.reservedRequests > 0;
+    pricing.unpricedRequests > 0 || totals.reservedRequests > 0;
 
   return (
     <section className="ev-panel ev-usage">
@@ -31,7 +29,7 @@ export function Usage({ report }: { report: Report }) {
           </dd>
         </div>
         <div>
-          <dt>Tokens</dt>
+          <dt>Token budget used</dt>
           <dd>
             {count(totals.tokens)} / {count(plan.tokenLimit)}
           </dd>
