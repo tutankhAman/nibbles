@@ -4,15 +4,26 @@ import { openRunnerVault, vaultDiagnostic } from "./vault";
 import { Engine, type Machine } from "./engine";
 import { driver } from "./driver";
 import { recordedChecks } from "./publish/summary";
+import { createReportReader } from "./report/reader";
 import { RunnerError, serveRunner, type RequestData } from "./rpc";
 
-function dispatch(engine: Engine, req: RequestData) {
+async function dispatch(
+  engine: Engine,
+  req: RequestData,
+  read: ReturnType<typeof createReportReader>,
+) {
   const q = engine.queue;
   switch (req.op) {
     case "health":
       return { live: true, ready: engine.ready, pid: process.pid };
     case "checks":
       return recordedChecks(engine.vault, q, req.shiftId);
+    case "report":
+      return (await read(req.shiftId)).report;
+    case "findings":
+      return (await read(req.shiftId)).findings(req.query);
+    case "proof":
+      return (await read(req.shiftId)).proof(req.slot, req.mutationId);
     case "status":
       return q.status(req.shiftId);
     case "history":
@@ -33,8 +44,6 @@ function dispatch(engine: Engine, req: RequestData) {
         req.revision,
         req.observed,
       );
-    default:
-      throw new RunnerError("invalid");
   }
 }
 
@@ -57,7 +66,8 @@ export async function openRunner(home: string, machine: Machine) {
     }
   }
   try {
-    rpc = serveRunner(root, (req) => dispatch(engine, req));
+    const read = createReportReader(engine.queue, vault);
+    rpc = serveRunner(root, (req) => dispatch(engine, req, read));
     await engine.boot();
     return {
       ready: () => engine.ready,
