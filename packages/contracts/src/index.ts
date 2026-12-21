@@ -1,5 +1,12 @@
 import { z } from "zod";
-import { baseSchema, hash, moduleName, target, targetSchema } from "./identity";
+import {
+  baseSchema,
+  forkBase,
+  hash,
+  moduleName,
+  target,
+  targetSchema,
+} from "./identity";
 export {
   baseSchema,
   forkBase,
@@ -98,7 +105,7 @@ export type Plan = z.infer<typeof planSchema>;
 export function trialPlan(module: string) {
   return planSchema.parse({
     version: 1,
-    target,
+    target: { ...target, baseSha: forkBase },
     modules: [module],
     timezones: ["UTC"],
     mode: "trial",

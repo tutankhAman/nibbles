@@ -2,7 +2,7 @@ import type { Ranking } from "../../../packages/adapters/src/ranking";
 import type { Signals } from "../../../packages/adapters/src/signals";
 import { scheduledWork } from "../../../packages/storage/src/shifts/schedule";
 import { loadRanking, priorSurvivors, validateRanking } from "./schedule";
-import { fingerprint } from "../../../packages/contracts/src";
+import { fingerprint, forkBase } from "../../../packages/contracts/src";
 import type { Vault } from "../../../packages/storage/src/vault";
 import { Queue } from "../../../packages/storage/src/shifts/queue";
 import type { Snapshot } from "../../../packages/storage/src/shifts/registry";
@@ -350,6 +350,7 @@ export class Engine {
     this.abort = new AbortController();
     this.drain = this.abort;
     try {
+      if (s.plan.target.baseSha !== forkBase) throw Error("Outdated fork base");
       if (s.plan.output === "draft") {
         if (!this.runtime.checkDraft) throw Error("Fork unavailable");
         await this.runtime.checkDraft(this.abort.signal);

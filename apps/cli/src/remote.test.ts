@@ -297,6 +297,7 @@ test("checks distinguishes an empty draft shift from an unavailable recorded gat
     {
       pr: 1,
       branch: s.identity.branch,
+      base: s.change.base,
       marker: s.identity.marker,
       head: s.change.head,
       paths: [s.change.path],

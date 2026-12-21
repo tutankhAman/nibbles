@@ -5,7 +5,7 @@
     "repo": "date-fns",
     "repoId": 1505279071,
     "branch": "main",
-    "baseSha": "a9739fb3e5384a810e90d7376446f6d84ecc5029",
+    "baseSha": "bc035107682cc34165ac243c7851834c92256c8c",
     "sonarProject": "tutankhAman_date-fns"
   },
   "modules": [

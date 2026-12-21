@@ -1,6 +1,6 @@
 import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { target } from "../../../contracts/src";
+import { forkBase } from "../../../contracts/src";
 import { execute, minimalEnv, type Execute } from "../host";
 import { origin } from "../host/git";
 
@@ -46,12 +46,11 @@ async function history(cwd: string, exec: Execute, signal?: AbortSignal) {
     "--depth=100",
     "--filter=blob:none",
     origin,
-    target.baseSha,
+    forkBase,
   );
   if (
-    (
-      await git("rev-parse", "--verify", target.baseSha + "^{commit}")
-    ).trim() !== target.baseSha
+    (await git("rev-parse", "--verify", forkBase + "^{commit}")).trim() !==
+    forkBase
   )
     throw Error("Unexpected history revision");
   // The shallow boundary has no visible parent and would otherwise count every file.
@@ -66,7 +65,7 @@ async function history(cwd: string, exec: Execute, signal?: AbortSignal) {
     "--no-textconv",
     "--no-ext-diff",
     "-z",
-    target.baseSha,
+    forkBase,
     "--",
     ":(glob)pkgs/core/src/*/index.ts",
   );

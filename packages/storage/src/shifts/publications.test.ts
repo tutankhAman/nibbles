@@ -1,12 +1,6 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import {
-  digest,
-  trialPlan,
-  target,
-  forkBase,
-  type Base,
-} from "../../../contracts/src";
+import { digest, trialPlan, target, forkBase } from "../../../contracts/src";
 import { ledgerSql } from "../ledger";
 import { shiftSql } from "./registry";
 import { Queue, resultSql } from "./queue";
@@ -26,16 +20,12 @@ const plan = {
 const change = {
   key: digest("one"),
   head: "f".repeat(40),
-  parent: target.baseSha,
+  parent: plan.target.baseSha,
   round: 0,
   studyRef: digest("study"),
   changeRef: digest("diff"),
 };
-function fixture(
-  local = false,
-  prLimit = 1,
-  baseSha: Base = plan.target.baseSha,
-) {
+function fixture(local = false, prLimit = 1) {
   const db = new Database(":memory:", { strict: true });
   db.exec(
     ledgerSql +
@@ -48,9 +38,7 @@ function fixture(
   const q = new Queue(db);
   const { shiftId } = q.start(
     "test",
-    local
-      ? trialPlan("isWithinInterval")
-      : { ...plan, prLimit, target: { ...target, baseSha } },
+    local ? trialPlan("isWithinInterval") : { ...plan, prLimit },
     1000,
     true,
   );
@@ -329,7 +317,7 @@ test.each(["missing", "extra", "unrelated"])(
 );
 
 test("the journal checks the initial parent against the persisted base on both write and recovery", () => {
-  const { s, lease, shiftId, db } = fixture(false, 1, forkBase);
+  const { s, lease, shiftId, db } = fixture();
   try {
     const current = { ...change, parent: forkBase };
     expect(() =>
@@ -348,7 +336,7 @@ test("the journal checks the initial parent against the persisted base on both w
 });
 
 test("reloading a repair requires the exact previous failed head, key and PR", () => {
-  const { s, lease, shiftId, db } = fixture(false, 1, forkBase);
+  const { s, lease, shiftId, db } = fixture();
   try {
     const first = s.pin(lease, { ...change, parent: forkBase }, 1200);
     s.mark(lease, first, 1201, {

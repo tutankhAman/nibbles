@@ -13,7 +13,7 @@ test("a bounded trial needs one scope and no GitHub permissions", () => {
   expect(plan).toMatchObject({
     mode: "trial",
     output: "local",
-    target,
+    target: { ...target, baseSha: forkBase },
     timezones: ["UTC"],
     durationSec: 300,
     requestLimit: 3,
@@ -86,4 +86,19 @@ test("plans distinguish the fork workflow update from the immutable study source
       target: { ...target, baseSha: "a".repeat(40) },
     }).success,
   ).toBeFalse();
+});
+
+test("the local two-module plan pins the same base as trials and forbids writes", async () => {
+  const value = await Bun.file(
+    new URL("../../../deploy/local-plan.json", import.meta.url),
+  ).json();
+  expect(planSchema.parse(value)).toMatchObject({
+    target: trialPlan("isWithinInterval").target,
+    modules: ["isWithinInterval", "differenceInDays"],
+    output: "local",
+    mode: "shift",
+    prLimit: 0,
+    requestLimit: 6,
+  });
+  expect(value.target.baseSha).toBe(forkBase);
 });

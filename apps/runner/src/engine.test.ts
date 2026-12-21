@@ -5,6 +5,7 @@ import { orderModules } from "../../../packages/adapters/src/ranking";
 import { missing } from "../../../packages/adapters/src/signals";
 import {
   target,
+  forkBase,
   trialPlan,
   fingerprint,
 } from "../../../packages/contracts/src";
@@ -712,7 +713,7 @@ function ranked(modules: string[], history: Record<string, number> = {}) {
       signals: {
         ...missing,
         status: "available",
-        revision: target.baseSha,
+        revision: forkBase,
         complexity: index + 1,
       },
       changes: null,
@@ -1064,4 +1065,33 @@ test.each([
         .events(shiftId)
         .some((ev) => ev.kind === "publication" && ev.outcome === "failed"),
     ).toBe(true);
+});
+
+test("recovery stops an unfinished historical plan before model spend without changing its digest", async () => {
+  let prepared = false;
+  const { q, e, v } = fixture({
+    async prepare() {
+      prepared = true;
+      return recorded;
+    },
+  });
+  const { shiftId } = q.start("original", plan, 100000);
+  const original = { ...plan, target };
+  const digest = fingerprint(original);
+  v.db
+    .query("UPDATE shifts SET plan=?, digest=? WHERE shiftId=?")
+    .run(JSON.stringify(original), digest, shiftId);
+  v.db
+    .query("INSERT INTO worker_origins(shiftId,origin) VALUES(?,?)")
+    .run(shiftId, fingerprint(v.root));
+  await e.boot();
+  await e.idle();
+  expect(prepared).toBeFalse();
+  expect(q.get(shiftId)).toMatchObject({
+    state: "failed",
+    reason: "preflight",
+    plan: original,
+    digest,
+  });
+  expect(q.ledger.totals(shiftId)).toMatchObject({ requests: 0, prs: 0 });
 });

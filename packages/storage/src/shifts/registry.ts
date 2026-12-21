@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import {
   fingerprint,
+  forkBase,
   planSchema,
   target,
   workCount,
@@ -215,6 +216,8 @@ export class Registry {
       throw Error("Remote publication disabled");
     const digest = fingerprint(plan);
     return this.once(key, { start: digest }, () => {
+      // Resolve historical idempotency keys without admitting a new run on the old base.
+      if (plan.target.baseSha !== forkBase) throw Error("Outdated fork base");
       const current = this.active();
       if (current)
         return receipt(

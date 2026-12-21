@@ -27,7 +27,7 @@ const plan = {
 const available = {
   ...missing,
   status: "available",
-  revision: target.baseSha,
+  revision: forkBase,
   complexity: 3,
 } as const;
 const ranking = orderModules(
@@ -132,10 +132,7 @@ test("recover and validate the pinned ranking, including the approved and effect
 
 test("the schedule must match its plan even when both revisions are recognized", () => {
   const active = start();
-  const current = {
-    ...active,
-    plan: { ...plan, target: { ...target, baseSha: forkBase } as const },
-  };
+  const current = active;
   const legacy = { ...active, plan: { ...plan, target } };
   const rows = (revision: string) =>
     orderModules(

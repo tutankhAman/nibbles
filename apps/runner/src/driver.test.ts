@@ -18,7 +18,7 @@ import { orderModules } from "../../../packages/adapters/src/ranking";
 import type { readSignals } from "../../../packages/adapters/src/signals";
 import type { Command } from "../../../packages/adapters/src/host";
 import { Lab } from "../../../packages/adapters/src/lab";
-import { digest, target, trialPlan } from "../../../packages/contracts/src";
+import { digest, forkBase, trialPlan } from "../../../packages/contracts/src";
 import { openVault, type Vault } from "../../../packages/storage/src/vault";
 import { Queue } from "../../../packages/storage/src/shifts/queue";
 import { readStudy } from "../../../packages/workflows/src/bundle";
@@ -31,7 +31,7 @@ import { Engine } from "./engine";
 
 const fixed = {
   status: "available",
-  revision: target.baseSha,
+  revision: forkBase,
   complexity: 6,
   ncloc: 10,
   issues: 1,

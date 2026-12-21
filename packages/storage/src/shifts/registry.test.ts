@@ -122,3 +122,31 @@ test("a wall clock rollback cannot reorder the cleanup timeline", () => {
   ]);
   db.close();
 });
+
+test("old receipts still resolve, but no fresh shift can use the historical source as its live base", () => {
+  const { db, registry: r } = setup();
+  try {
+    const legacy = { ...plan, target };
+    const reply = {
+      kind: "accepted" as const,
+      shiftId: crypto.randomUUID(),
+      revision: 1,
+      state: "preparing" as const,
+    };
+    r.once("prior", { start: fingerprint(legacy) }, () => reply);
+    expect(r.start("prior", legacy, at)).toEqual(reply);
+    expect(() => r.start("local", legacy, at)).toThrow("fork base");
+    expect(() =>
+      r.start(
+        "draft",
+        { ...legacy, output: "draft", mode: "shift", prLimit: 1 },
+        at,
+        true,
+      ),
+    ).toThrow("fork base");
+    expect(r.active()).toBeNull();
+    expect(r.start("local", plan, at).kind).toBe("accepted");
+  } finally {
+    db.close();
+  }
+});

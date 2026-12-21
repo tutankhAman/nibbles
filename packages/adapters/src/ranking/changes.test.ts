@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { target } from "../../../contracts/src";
+import { forkBase } from "../../../contracts/src";
 import { execute, minimalEnv, type Command, type Execute } from "../host";
 import { origin } from "../host/git";
 import { readChanges } from "./changes";
@@ -85,13 +85,11 @@ test("count only direct source edits in the pinned 99 comparisons, excluding the
     const result = await execute({
       ...command,
       argv: command.argv.map((arg) =>
-        arg === origin
-          ? pathToFileURL(cwd).href
-          : arg.replace(target.baseSha, sha),
+        arg === origin ? pathToFileURL(cwd).href : arg.replace(forkBase, sha),
       ),
       env: { ...command.env, GIT_ALLOW_PROTOCOL: "file" },
     });
-    return { ...result, stdout: result.stdout.replace(sha, target.baseSha) };
+    return { ...result, stdout: result.stdout.replace(sha, forkBase) };
   };
   const counts = await readChanges(names, root, undefined, local);
   expect(counts).toEqual(
@@ -109,7 +107,7 @@ test("count only direct source edits in the pinned 99 comparisons, excluding the
       "--depth=100",
       "--filter=blob:none",
       origin,
-      target.baseSha,
+      forkBase,
     ]),
   );
   for (const { argv, env, cwd } of commands) {
@@ -141,7 +139,7 @@ test("bad history, failed fetches and missing credentials result in unknown coun
           return { code: 0, stdout: "0".repeat(40), stderr: "" };
         return { code: 1, stderr: "private", stdout: "" };
       }
-      return { code: 0, stdout: target.baseSha, stderr: "" };
+      return { code: 0, stdout: forkBase, stderr: "" };
     };
     expect(await readChanges(names, root, undefined, run)).toBeNull();
     expect(readdirSync(root)).toEqual([]);

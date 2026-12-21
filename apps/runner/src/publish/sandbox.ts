@@ -7,11 +7,7 @@ import {
 } from "../../../../packages/adapters/src/fork/identity";
 import type { Observation } from "../../../../packages/adapters/src/fork/observe";
 import type { Draft } from "../../../../packages/adapters/src/fork/transport";
-import {
-  trialPlan,
-  target,
-  forkBase,
-} from "../../../../packages/contracts/src";
+import { trialPlan } from "../../../../packages/contracts/src";
 import { Publications } from "../../../../packages/storage/src/shifts/publications";
 import { Queue } from "../../../../packages/storage/src/shifts/queue";
 import { openVault } from "../../../../packages/storage/src/vault";
@@ -28,10 +24,7 @@ export async function sandbox(local = false, pin = true, durationSec = 300) {
   const vault = openVault(join(home, "state"), migrations);
   cleanup.defer(vault.close);
   const queue = new Queue(vault.db);
-  const base = {
-    ...trialPlan("isWithinInterval"),
-    target: { ...target, baseSha: forkBase },
-  };
+  const base = trialPlan("isWithinInterval");
   const plan = local
     ? base
     : { ...base, mode: "shift", output: "draft", prLimit: 1, durationSec };
