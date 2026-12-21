@@ -29,6 +29,18 @@ export function eventCursor(request: Request): number | undefined {
   return last === null ? after : decimal(last);
 }
 
+export function wireEvent(
+  shiftId: string,
+  row: TimelineEvent,
+): { seq: number; json: string } | undefined {
+  const parsed = timeline.safeParse(row);
+  if (!parsed.success || parsed.data.shiftId !== shiftId) return undefined;
+
+  const json = JSON.stringify(parsed.data);
+  if (Buffer.byteLength(json) > maxBytes) return undefined;
+  return { seq: parsed.data.seq, json };
+}
+
 export function encodePage(
   shiftId: string,
   after: number,
@@ -46,22 +58,30 @@ export function encodePage(
   )
     return undefined;
 
+  const seen = new Map<number, string>();
   let cursor = after;
   let text = "";
   let bytes = 0;
   for (const row of rows) {
-    const parsed = timeline.safeParse(row);
-    if (!parsed.success || parsed.data.shiftId !== shiftId) return undefined;
+    const event = wireEvent(shiftId, row);
+    if (event === undefined) return undefined;
 
-    const event = parsed.data;
-    if (event.seq <= cursor) continue;
-    if (event.seq !== cursor + 1) return undefined;
+    const { seq, json } = event;
+    const previous = seen.get(seq);
+    if (previous !== undefined) {
+      if (previous !== json) return undefined;
+      continue;
+    }
+    seen.set(seq, json);
 
-    const frame = `id: ${event.seq}\ndata: ${JSON.stringify(event)}\n\n`;
+    if (seq <= cursor) continue;
+    if (seq !== cursor + 1) return undefined;
+
+    const frame = `id: ${seq}\ndata: ${json}\n\n`;
     bytes += Buffer.byteLength(frame);
     if (bytes > maxBytes) return undefined;
     text += frame;
-    cursor = event.seq;
+    cursor = seq;
   }
 
   if (cursor === after) return undefined;

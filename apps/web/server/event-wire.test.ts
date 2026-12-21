@@ -100,3 +100,42 @@ test("stream notices leave the last committed event ID intact", () => {
     );
   }
 });
+
+test("a conflicting duplicate invalidates the whole page, including overlap before the cursor", () => {
+  const [one, two, three] = recording;
+  const conflict = { ...one, message: "Other text" };
+  expect(
+    encodePage(shiftId, 0, 3, [one, conflict, two])?.cursor,
+  ).toBeUndefined();
+  expect(
+    encodePage(shiftId, 0, 4, [one, two, conflict, three])?.cursor,
+  ).toBeUndefined();
+  expect(
+    encodePage(shiftId, 1, 3, [one, conflict, two])?.cursor,
+  ).toBeUndefined();
+  const nested = { ...two, usage: { inputTokens: 1, totalTokens: 3 } };
+  expect(
+    encodePage(shiftId, 1, 3, [
+      nested,
+      { ...nested, usage: { inputTokens: 2, totalTokens: 3 } },
+      three,
+    ])?.cursor,
+  ).toBeUndefined();
+});
+
+test("identical overlap survives nonadjacent repeats and property reordering", () => {
+  const [one, two, three] = recording;
+  const { message, ...rest } = one;
+  const copy = { message, ...rest };
+  const nested = { ...two, usage: { inputTokens: 1, totalTokens: 3 } };
+  const rows = Object.freeze([
+    Object.freeze({ ...one }),
+    Object.freeze(nested),
+    copy,
+    { ...nested, usage: { totalTokens: 3, inputTokens: 1 } },
+    three,
+  ]);
+  const page = encodePage(shiftId, 1, 5, rows);
+  expect(page?.cursor).toBe(3);
+  expect(decode(page!.chunk).match(/^id: \d+$/gm)).toEqual(["id: 2", "id: 3"]);
+});
