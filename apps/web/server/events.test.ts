@@ -90,15 +90,25 @@ test("invalid, expired, foreign or discontinuous history requests an explicit re
     playback({
       status: async () => ({
         ...snapshot(),
-        latest: { seq: 4, shiftId: crypto.randomUUID() },
+        latest: { ...recording[3], shiftId: crypto.randomUUID() },
       }),
     }),
     playback({ status: async () => snapshot(1) }),
     playback({
       status: async () => ({ ...snapshot(), shiftId: crypto.randomUUID() }),
     }),
-    playback({ status: async () => ({ ...snapshot(), latest: { seq: 303 } }) }),
-    playback({ status: async () => ({ ...snapshot(), latest: { seq: 3.5 } }) }),
+    playback({
+      status: async () => ({
+        ...snapshot(),
+        latest: { ...recording[2], seq: 303 },
+      }),
+    }),
+    playback({
+      status: async () => ({
+        ...snapshot(),
+        latest: { ...recording[2], seq: 3.5 },
+      }),
+    }),
     playback({ events: async () => [] }),
     playback({ events: async () => [recording[2], recording[4]] }),
     playback({
@@ -368,4 +378,99 @@ test("remember a rising committed sequence before later regression", async () =>
   expect(await next(stream)).toContain("id: 33\n");
   expect(await next(stream)).toBe('event: resync\ndata: {"cursor":33}\n\n');
   expect(await next(stream)).toBeNull();
+});
+
+const resync = (cursor: number) =>
+  'event: resync\ndata: {"cursor":' + cursor + "}\n\n";
+
+test("an event that disagrees with the status snapshot cannot be sent or marked done", async () => {
+  const status = Object.freeze(snapshot(1));
+  const source = playback({
+    status: async () => status,
+    events: async () => [{ ...recording[0], message: "Other text" }],
+  });
+  const output = await new EventStreams()
+    .response(request(), shiftId, source, live)
+    .text();
+  expect(output).toBe(connected + resync(0));
+});
+
+test("the latest event cannot be replaced after delivery at the same sequence", async () => {
+  let calls = 0;
+  const source = playback({
+    status: async () =>
+      ++calls === 1
+        ? snapshot(1, null)
+        : {
+            ...snapshot(1),
+            latest: { ...recording[0], message: "Other text" },
+          },
+  });
+  const stream = reader(
+    new EventStreams().response(request(), shiftId, source, live),
+  );
+  expect(await next(stream)).toBe(connected);
+  expect(await next(stream)).toContain("id: 1\n");
+  expect(await next(stream)).toBe(resync(1));
+  expect(await next(stream)).toBeNull();
+});
+
+test("a newer snapshot cannot replace an earlier advertised row mid-replay", async () => {
+  let polls = 0;
+  const source = playback({
+    status: async () => (++polls === 1 ? snapshot(33, null) : snapshot(34)),
+    events: async (after, limit) =>
+      recording
+        .slice(after, after + limit)
+        .map((row) =>
+          row.seq === 33 ? { ...row, message: "Other text" } : row,
+        ),
+  });
+  const stream = reader(
+    new EventStreams().response(request(), shiftId, source, live),
+  );
+  expect(await next(stream)).toBe(connected);
+  expect(await next(stream)).toContain("id: 32\n");
+  expect(await next(stream)).toBe(resync(32));
+  expect(await next(stream)).toBeNull();
+});
+
+test.each([true, false])(
+  "replay across page boundaries checks overlap, conflicting %s",
+  async (conflicting) => {
+    const [one, two, three, four] = recording;
+    const overlap = conflicting
+      ? { ...two, usage: { inputTokens: 9 } }
+      : { ...two };
+    const source = playback({
+      status: async () => snapshot(4),
+      events: async (after) =>
+        after === 0 ? [one, two] : after === 2 ? [overlap, three] : [four],
+    });
+    const stream = reader(
+      new EventStreams().response(request(), shiftId, source, live),
+    );
+    expect(await next(stream)).toBe(connected);
+    expect(await next(stream)).toContain("id: 2\n");
+    if (conflicting) expect(await next(stream)).toBe(resync(2));
+    else {
+      const page = await next(stream);
+      expect(page).toStartWith("id: 3\n");
+      expect(await next(stream)).toContain("id: 4\n");
+      expect(await next(stream)).toBe(done(4));
+    }
+    expect(await next(stream)).toBeNull();
+  },
+);
+
+test("a latest row must pass timeline validation before acknowledging a resumed cursor", async () => {
+  const source = playback({
+    status: async () => ({
+      ...snapshot(2),
+      latest: { ...recording[1], message: "bad\nrow" },
+    }),
+  });
+  expect(
+    await new EventStreams().response(request(2), shiftId, source, live).text(),
+  ).toBe(connected + resync(2));
 });

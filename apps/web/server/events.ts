@@ -1,15 +1,22 @@
-import { RunnerError } from "../../runner/src/rpc/protocol";
+import { digest } from "../../../packages/contracts/src/identity";
 import {
   timeline,
   type TimelineEvent,
 } from "../../../packages/contracts/src/timeline";
-import { encodePage, eventCursor, notice, pageSize } from "./event-wire";
+import { RunnerError } from "../../runner/src/rpc/protocol";
+import {
+  encodePage,
+  eventCursor,
+  notice,
+  pageSize,
+  wireEvent,
+} from "./event-wire";
 
 export type EventReader = {
   status(signal: AbortSignal): Promise<{
-    shiftId: string;
-    latest: { seq: number; shiftId?: string } | null;
-    ended: number | null;
+    readonly shiftId: string;
+    readonly latest: Readonly<TimelineEvent> | null;
+    readonly ended: number | null;
   } | null>;
   events(
     after: number,
@@ -31,26 +38,32 @@ type Controller = ReadableStreamDefaultController<Uint8Array>;
 const encoder = new TextEncoder();
 const maxBacklog = 300;
 
-function latestSeq(status: Status, shiftId: string, cursor: number) {
+function rememberLatest(
+  status: Status,
+  shiftId: string,
+  cursor: number,
+  expectedDigests: Map<number, string>,
+) {
   if (
     !status ||
     status.shiftId !== shiftId ||
-    (status.latest?.shiftId !== undefined &&
-      status.latest.shiftId !== shiftId) ||
     (status.ended !== null &&
       (!Number.isSafeInteger(status.ended) || status.ended < 0))
   )
     return undefined;
 
-  const latest = status.latest === null ? 0 : status.latest?.seq;
-  if (
-    !Number.isSafeInteger(latest) ||
-    (status.latest !== null && latest < 1) ||
-    latest < cursor ||
-    latest - cursor > maxBacklog
-  )
-    return undefined;
-  return latest;
+  if (status.latest === null) return cursor === 0 ? 0 : undefined;
+  const event = wireEvent(shiftId, status.latest);
+  if (event === undefined) return undefined;
+
+  const { seq, json } = event;
+  if (seq < cursor || seq - cursor > maxBacklog) return undefined;
+
+  const hash = digest(json);
+  const known = expectedDigests.get(seq);
+  if (known !== undefined && known !== hash) return undefined;
+  expectedDigests.set(seq, hash);
+  return seq;
 }
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {
@@ -104,6 +117,8 @@ export class EventStreams {
     let idle: ReturnType<typeof setTimeout> | undefined;
     let cursor = after;
     let committed = after;
+    // Retain only the last delivery and status rows still ahead of the cursor.
+    const expectedDigests = new Map<number, string>();
     let connected = false;
     let nextKeepalive = 0;
 
@@ -148,7 +163,7 @@ export class EventStreams {
       armIdle();
       const status = await reader.status(signal);
       if (!live()) return true;
-      const latest = latestSeq(status, shiftId, cursor);
+      const latest = rememberLatest(status, shiftId, cursor, expectedDigests);
       if (latest === undefined || latest < committed || !status) {
         finish("resync");
         return true;
@@ -164,9 +179,13 @@ export class EventStreams {
       armIdle();
       const rows = await reader.events(cursor, limit, signal);
       if (!live()) return true;
-      const page = encodePage(shiftId, cursor, limit, rows);
+      const page = encodePage(shiftId, cursor, limit, rows, expectedDigests);
       if (page) {
         cursor = page.cursor;
+        for (const seq of expectedDigests.keys()) {
+          if (seq < cursor) expectedDigests.delete(seq);
+        }
+        expectedDigests.set(cursor, page.lastDigest);
         send(page.chunk);
       } else finish("resync");
       return true;

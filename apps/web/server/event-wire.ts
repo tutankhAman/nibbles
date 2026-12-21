@@ -1,3 +1,4 @@
+import { digest } from "../../../packages/contracts/src/identity";
 import {
   timeline,
   type TimelineEvent,
@@ -41,12 +42,27 @@ export function wireEvent(
   return { seq: parsed.data.seq, json };
 }
 
+function consistent(
+  event: { seq: number; json: string },
+  seen: Map<number, string>,
+  expectedDigests?: ReadonlyMap<number, string>,
+) {
+  const { seq, json } = event;
+  const previous = seen.get(seq);
+  if (previous !== undefined) return previous === json;
+  const known = expectedDigests?.get(seq);
+  if (known !== undefined && digest(json) !== known) return false;
+  seen.set(seq, json);
+  return true;
+}
+
 export function encodePage(
   shiftId: string,
   after: number,
   limit: number,
   rows: readonly TimelineEvent[],
-): { cursor: number; chunk: Uint8Array } | undefined {
+  expectedDigests?: ReadonlyMap<number, string>,
+): { cursor: number; chunk: Uint8Array; lastDigest: string } | undefined {
   if (
     !Number.isSafeInteger(after) ||
     after < 0 ||
@@ -64,16 +80,8 @@ export function encodePage(
   let bytes = 0;
   for (const row of rows) {
     const event = wireEvent(shiftId, row);
-    if (event === undefined) return undefined;
-
+    if (!event || !consistent(event, seen, expectedDigests)) return undefined;
     const { seq, json } = event;
-    const previous = seen.get(seq);
-    if (previous !== undefined) {
-      if (previous !== json) return undefined;
-      continue;
-    }
-    seen.set(seq, json);
-
     if (seq <= cursor) continue;
     if (seq !== cursor + 1) return undefined;
 
@@ -84,8 +92,13 @@ export function encodePage(
     cursor = seq;
   }
 
-  if (cursor === after) return undefined;
-  return { cursor, chunk: encoder.encode(text) };
+  const last = cursor > after && seen.get(cursor);
+  if (!last) return undefined;
+  return {
+    cursor,
+    chunk: encoder.encode(text),
+    lastDigest: expectedDigests?.get(cursor) ?? digest(last),
+  };
 }
 
 export function notice(
