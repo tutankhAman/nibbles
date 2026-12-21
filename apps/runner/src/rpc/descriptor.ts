@@ -17,7 +17,10 @@ const legacy = z.strictObject({
   port: runnerPort,
   token: z.string().regex(/^[a-f0-9]{64}$/),
 });
-const descriptor = legacy.extend({ version: z.literal(2) });
+// Fork-pinned plans require a newer reader even for status and history.
+const version = 3;
+const v2 = legacy.extend({ version: z.literal(2) });
+const descriptor = legacy.extend({ version: z.literal(version) });
 function read(path: string): unknown {
   return JSON.parse(readPrivate(path, 512));
 }
@@ -40,14 +43,11 @@ export function advertisement(home: string) {
   function publish(port: number) {
     if (!stillOwned()) throw Error();
     if (lstatSync(path, { throwIfNoEntry: false })) {
-      // Only the lock holder may replace a stale, unversioned descriptor.
-      z.union([descriptor, legacy]).parse(read(path));
+      // Only the lock holder may replace a recognized stale descriptor.
+      z.union([descriptor, v2, legacy]).parse(read(path));
       unlinkSync(path);
     }
-    persist(
-      path,
-      JSON.stringify(descriptor.parse({ version: 2, port, token })),
-    );
+    persist(path, JSON.stringify(descriptor.parse({ version, port, token })));
     const original = privateFile(path);
     return () => {
       if (!stillOwned() || !lstatSync(path, { throwIfNoEntry: false })) return;
