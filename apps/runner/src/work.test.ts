@@ -1,0 +1,197 @@
+import { test, expect, afterEach } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { trialPlan, fingerprint } from "../../../packages/contracts/src";
+import { openVault } from "../../../packages/storage/src/vault";
+import { ledgerSql } from "../../../packages/storage/src/ledger";
+import { shiftSql } from "../../../packages/storage/src/shifts/registry";
+import { Queue, resultSql } from "../../../packages/storage/src/shifts/queue";
+import { Work } from "./work";
+const planner = {
+  role: "planner",
+  key: "planner",
+  summary: "Choose focus",
+  input: { field: "x" },
+  charge: "meta",
+} as const;
+const scan = {
+  role: "investigator",
+  key: "scan",
+  summary: "Run scan",
+  input: {},
+} as const;
+const teardown = new Set<() => void>();
+afterEach(() => {
+  for (const f of teardown) f();
+  teardown.clear();
+});
+function setup(changes: object = {}) {
+  const dir = mkdtempSync(join(import.meta.dir, ".work-"));
+  const v = openVault(dir, [shiftSql, ledgerSql, resultSql]);
+  teardown.add(() => {
+    v.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const q = new Queue(v.db);
+  const { shiftId: id } = q.start(
+    "x",
+    { ...trialPlan("isLeapYear"), ...changes },
+    5000,
+  );
+  const s = q.move(id, "prepared", 5010);
+  let time = 5030;
+  const work = new Work(q, v, s, { now: () => time });
+  return {
+    q,
+    v,
+    s,
+    id,
+    work,
+    tick(ms: number) {
+      time += ms;
+    },
+  };
+}
+test("an intent precedes dispatch, results and charges commit once, stale checkpoints safely reuse them", async () => {
+  const { q, v, id, work, tick } = setup();
+  const output = {
+    content: "calendar",
+    usage: { inputTokens: 14, outputTokens: 2 },
+  };
+  const value = await work.perform(planner, async () => {
+    expect(v.db.inTransaction).toBeFalse();
+    expect(q.status()?.activeJob).toBe("0.planner");
+    expect(q.status()?.totals).toMatchObject({
+      reservedRequests: 1,
+      reservedTokens: 8192,
+    });
+    tick(25000);
+    expect(work.renew()).toBeTrue();
+    tick(7000);
+    return output;
+  });
+  expect(value).toEqual(output);
+  value.content = "changed";
+  const ref = fingerprint(output);
+  expect(work.ref("planner")).toBe(ref);
+  expect(work.renew()).toBeTrue();
+  expect(q.events(id).at(-1)).toMatchObject({
+    kind: "step",
+    jobId: "0.planner",
+    role: "planner",
+    durationMs: 32000,
+    outcome: "succeeded",
+    attempt: 1,
+    usage: output.usage,
+    resultRef: ref,
+  });
+  q.restart(37041);
+  const next = new Work(q, v, q.move(id, "prepared", 37042), {
+    now: () => 37043,
+  });
+  let calls = 0;
+  const fail = async () => {
+    calls++;
+    return output;
+  };
+  expect(await next.perform(planner, fail)).toEqual(output);
+  expect(q.status()?.totals).toMatchObject({
+    requests: 1,
+    reservedRequests: 0,
+    tokens: 16,
+  });
+  expect(q.events(id).at(-1)?.outcome).toBe("skipped");
+  await expect(next.perform({ ...planner, input: {} }, fail)).rejects.toThrow();
+  expect(calls).toBe(0);
+});
+test("a lost charge stays held, blocks new calls, and never leaks provider output", async () => {
+  const { q, id, work } = setup();
+  let calls = 0;
+  const faulty = async () => {
+    calls++;
+    throw Error("private data");
+  };
+  for (const step of [planner, planner, { ...planner, key: "investigator" }])
+    await expect(work.perform(step, faulty)).rejects.toThrow("held");
+  expect(calls).toBe(1);
+  expect(work.failure).toBe("held");
+  expect(q.status()?.totals).toMatchObject({
+    unknown: 1,
+    requests: 0,
+    reservedRequests: 1,
+  });
+  expect(JSON.stringify(q.events(id))).not.toContain("private");
+  expect(await work.perform(scan, async () => true)).toBeTrue();
+});
+test("new requests respect explicit token limits", async () => {
+  const { q, work } = setup({ tokenLimit: 64000 });
+  await expect(
+    work.perform({ ...planner, charge: "tirion" }, async () => true),
+  ).rejects.toThrow("limited");
+  expect(q.status()?.totals.reservedRequests).toBe(0);
+  expect(work.failure).toBe("limited");
+});
+test("two safe retries stay within quota and have separate evidence", async () => {
+  const { q, work, id } = setup();
+  let calls = 0;
+  const result = await work.perform(scan, async () => {
+    if (++calls < 3) throw Error("failed scan");
+    return { ok: true };
+  });
+  expect(result).toEqual({ ok: true });
+  expect(
+    q
+      .events(id)
+      .filter((e) => e.kind === "step")
+      .map((e) => e.attempt),
+  ).toEqual([1, 1, 2, 2, 3, 3]);
+  expect(work.failure).toBeUndefined();
+  const fail = async () => {
+    calls++;
+    throw Error();
+  };
+  await expect(
+    work.perform({ ...scan, key: "baseline" }, fail),
+  ).rejects.toThrow("exhausted");
+  expect(calls).toBe(6);
+});
+test("a lost success event cannot leave a bill or progress half-committed", async () => {
+  const { v, q, work, id } = setup();
+  v.db.run(
+    "CREATE TRIGGER reject_event BEFORE INSERT ON shift_events WHEN json_extract(new.event,'$.outcome')='succeeded' BEGIN SELECT RAISE(ABORT,'failed'); END",
+  );
+  await expect(
+    work.perform(planner, async () => ({ usage: { totalTokens: 51 } })),
+  ).rejects.toThrow();
+  expect(work.ref("planner")).toBeUndefined();
+  expect(q.status()?.totals).toMatchObject({
+    reservedRequests: 1,
+    requests: 0,
+    tokens: 0,
+  });
+  expect(
+    q.events(id).filter((e) => e.kind === "step" && e.outcome === "succeeded"),
+  ).toBeEmpty();
+  expect(work.failure).toBe("storage");
+});
+test.each(["stop", "pause", "restart", "timeout"])(
+  "late model response with %s",
+  async (mode) => {
+    const { q, work, id, tick } = setup();
+    const result = work.perform(planner, async () => {
+      if (mode === "stop" || mode === "pause")
+        q.act("command", id, mode === "pause" ? "pause" : "end", 2, 5030);
+      if (mode === "restart") q.restart(5030);
+      if (mode === "timeout") tick(30001);
+      return { content: "comparison" };
+    });
+    if (mode === "pause") {
+      expect(await result).toMatchObject({ content: "comparison" });
+      await expect(work.perform(scan, async () => true)).rejects.toThrow();
+    } else {
+      await expect(result).rejects.toThrow();
+      expect(work.ref("planner")).toBeUndefined();
+      expect(q.status()?.totals.reservedRequests).toBe(1);
+    }
+  },
+);

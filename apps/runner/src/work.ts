@@ -1,0 +1,193 @@
+import { fingerprint, workAt } from "../../../packages/contracts/src";
+import type { Claim } from "../../../packages/storage/src/ledger";
+import { TransitionError } from "../../../packages/storage/src/shifts/lifecycle";
+import type { Queue } from "../../../packages/storage/src/shifts/queue";
+import type { Snapshot } from "../../../packages/storage/src/shifts/registry";
+import type { Vault } from "../../../packages/storage/src/vault";
+import type { Step, Tasks } from "../../../packages/workflows/src/investigate";
+import { usageFor } from "../../../packages/workflows/src/usage";
+
+type Failure =
+  "limited" | "expired" | "busy" | "held" | "exhausted" | "storage";
+export type WorkOptions = {
+  now: () => number;
+  signal?: AbortSignal;
+  boundary?: (at: "before-result" | "after-result", step: string) => void;
+};
+type Active = { step: Step; claim: Claim; digest: string; start: number };
+const reserve = { meta: 8192, tirion: 220000 };
+function details({ step, claim, digest }: Active) {
+  return {
+    kind: "step" as const,
+    jobId: claim.jobId,
+    role: step.role,
+    inputDigest: digest,
+    generation: claim.generation,
+    attempt: claim.attempt,
+    message: step.summary,
+  };
+}
+
+export class Work implements Tasks {
+  readonly scope;
+  readonly sessionId: string;
+  readonly runId: string;
+  readonly inputDigest: string;
+  failure?: Failure;
+  private live?: Claim;
+  constructor(
+    readonly queue: Queue,
+    readonly vault: Vault,
+    readonly lease: Snapshot,
+    readonly options: WorkOptions,
+  ) {
+    const { shiftId, plan, slot, digest } = lease;
+    this.scope = { shiftId, ...workAt(plan, slot) };
+    this.sessionId = fingerprint(this.scope);
+    this.runId = fingerprint({ shiftId, slot });
+    this.inputDigest = fingerprint({
+      sessionId: this.sessionId,
+      version: 1,
+      digest,
+    });
+  }
+  private reject(reason: Failure): never {
+    this.failure = reason;
+    throw Error("Job " + reason);
+  }
+  ref(key: string) {
+    return this.queue.ledger.ref(
+      this.lease.shiftId,
+      this.lease.slot + "." + key,
+    );
+  }
+  read<T>(ref: string): T {
+    try {
+      return this.vault.read<T>(ref);
+    } catch {
+      return this.reject("storage");
+    }
+  }
+  assertActive(finishing = true) {
+    this.options.signal?.throwIfAborted();
+    return this.queue.assertWorker(this.lease, this.options.now(), finishing);
+  }
+  renew() {
+    return (
+      !this.live || this.queue.ledger.heartbeat(this.live, this.options.now())
+    );
+  }
+  private begin(step: Step) {
+    const { queue, lease: s } = this;
+    const digest = fingerprint({ input: this.inputDigest, step });
+    return queue.atomic(() => {
+      this.assertActive(false);
+      const now = this.options.now(),
+        jobId = s.slot + "." + step.key;
+      const { ledger } = queue;
+      if (
+        step.charge &&
+        !this.ref(step.key) &&
+        ledger.totals(s.shiftId).unknown
+      )
+        return { kind: "held" as const };
+      const admission = ledger.begin({
+        shiftId: s.shiftId,
+        jobId,
+        digest,
+        deadline: s.deadline,
+        now,
+        charge: step.charge,
+        maxTokens: step.charge ? reserve[step.charge] : 0,
+      });
+      if (admission.kind === "cached") {
+        queue.append(s, now, {
+          kind: "step",
+          jobId,
+          role: step.role,
+          inputDigest: digest,
+          message: "Reuse completed result",
+          outcome: "skipped",
+          resultRef: admission.ref,
+        });
+      }
+      if (admission.kind !== "claimed") return admission;
+      const active = { step, digest, start: now, claim: admission.claim };
+      queue.append(s, now, { ...details(active), outcome: "started" });
+      return { kind: "claimed" as const, active };
+    });
+  }
+  private release(job: Active) {
+    const { queue, lease } = this;
+    const now = this.options.now();
+    queue.atomic(() => {
+      queue.ledger.fail(job.claim, now);
+      queue.append(lease, now, {
+        ...details(job),
+        outcome: job.step.charge ? "inconclusive" : "failed",
+        durationMs: now - job.start,
+      });
+    });
+  }
+  private save<T>(job: Active, value: T): T {
+    const { queue, options, lease } = this;
+    this.assertActive();
+    const usage = usageFor(job.step.charge, value);
+    const ref = this.vault.write(value);
+    queue.atomic(() => {
+      this.assertActive();
+      const now = options.now();
+      queue.ledger.finish(job.claim, now, ref, usage);
+      queue.append(lease, now, {
+        ...details(job),
+        outcome: "succeeded",
+        resultRef: ref,
+        durationMs: now - job.start,
+        ...(usage && { usage }),
+      });
+      options.boundary?.("before-result", job.step.key);
+    });
+    options.boundary?.("after-result", job.step.key);
+    return this.read<T>(ref);
+  }
+  private async attempt<T>(job: Active, run: () => Promise<T>) {
+    this.live = job.claim;
+    try {
+      let value: T;
+      try {
+        value = await run();
+      } catch {
+        this.release(job);
+        if (job.step.charge) this.reject("held");
+        if (job.claim.attempt === 3) this.reject("exhausted");
+        return { retry: true as const };
+      }
+      return { retry: false as const, value: this.save(job, value) };
+    } finally {
+      this.live = undefined;
+    }
+  }
+  async perform<T>(step: Step, run: () => Promise<T>): Promise<T> {
+    if (this.live) this.reject("busy");
+    try {
+      for (;;) {
+        const decision = this.begin(step);
+        if (decision.kind === "cached") return this.read<T>(decision.ref);
+        if (decision.kind !== "claimed") this.reject(decision.kind);
+        const result = await this.attempt(decision.active, run);
+        if (!result.retry) return result.value;
+        await Bun.sleep(
+          50 * 2 ** (decision.active.claim.attempt - 1) + Math.random() * 30,
+        );
+      }
+    } catch (error) {
+      if (
+        error instanceof TransitionError ||
+        this.options.signal?.aborted ||
+        this.failure
+      )
+        throw error;
+      return this.reject("storage");
+    }
+  }
+}
