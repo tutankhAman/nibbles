@@ -1171,7 +1171,10 @@ test.each([
   },
 );
 
-function attemptDraft(authorize: () => Promise<void>): Publish {
+function attemptDraft(
+  authorize: () => Promise<void>,
+  state: "absent" | "conflict" = "conflict",
+): Publish {
   const never = async (): Promise<never> => {
     throw Error("Unexpected draft write");
   };
@@ -1184,7 +1187,7 @@ function attemptDraft(authorize: () => Promise<void>): Publish {
         prepare: async () => change,
         verify: async () => {},
         authorize,
-        inspect: async () => ({ state: "conflict" }),
+        inspect: async () => ({ state }),
         push: never,
         create: never,
         read: never,
@@ -1227,6 +1230,47 @@ test.each([
     expect(new Publications(q).entries(shiftId)[0].state).toBe("blocked");
   },
 );
+
+test("a successful fork check after the monotonic deadline cannot reserve a push", async () => {
+  const { q, e, ahead } = withDraft(
+    attemptDraft(async () => ahead(300000), "absent"),
+  );
+  await e.boot();
+  const { shiftId } = e.start("late-push", draftPlan);
+  await e.idle();
+  expect(q.get(shiftId)).toMatchObject({ reason: "deadline", accepted: 0 });
+  expect(q.ledger.intent(shiftId, "0.fork.0.push")).toBeUndefined();
+  expect(new Publications(q).entries(shiftId)[0].state).toBe("prepared");
+});
+
+test("a successful fork check after the monotonic deadline cannot spend a model request", async () => {
+  let calls = 0;
+  const { q, e, ahead } = fixture({
+    prepare: async () => async (work) => {
+      await work.perform(
+        {
+          key: "planner",
+          role: "planner",
+          summary: "Select scope",
+          input: {},
+          charge: "meta",
+        },
+        async () => {
+          calls++;
+          return { content: "boundary", usage: { totalTokens: 110 } };
+        },
+        async () => ahead(300000),
+      );
+      return null;
+    },
+  });
+  await e.boot();
+  const { shiftId } = e.start("late-spend", plan);
+  await e.idle();
+  expect(q.get(shiftId)).toMatchObject({ reason: "deadline", accepted: 0 });
+  expect(calls).toBe(0);
+  expect(q.ledger.intent(shiftId, "0.planner")).toBeUndefined();
+});
 
 test("a blocked fork check before any write allows a fresh approved shift to retry", async () => {
   let attempts = 0;

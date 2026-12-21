@@ -436,7 +436,7 @@ export class Engine {
         : "worker";
     this.queue.settle(lease, now, { reason });
   }
-  private mayPublish(id: string) {
+  private mayDispatch(id: string) {
     return (
       this.ready &&
       !this.lost &&
@@ -446,11 +446,11 @@ export class Engine {
   private async publish(work: Work, study: Study) {
     const { lease } = work;
     const id = lease.shiftId;
-    if (!this.mayPublish(id)) return false;
+    if (!this.mayDispatch(id)) return false;
     try {
       await this.execute!.publish!(work, study, this.drain!.signal);
     } catch (error) {
-      if (!this.mayPublish(id)) return false;
+      if (!this.mayDispatch(id)) return false;
       if (error instanceof ForkBaseError || work.failure === "preflight") {
         work.stopForFork(this.clock.now());
         return false;
@@ -470,7 +470,7 @@ export class Engine {
         }),
       );
     }
-    return this.mayPublish(id);
+    return this.mayDispatch(id);
   }
   private async complete(work: Work, study: Study | null) {
     const s = this.expire(this.queue.get(work.lease.shiftId));
@@ -507,7 +507,7 @@ export class Engine {
     this.drain = new AbortController();
     const work = new Work(this.queue, this.vault, s, {
       now: this.clock.now,
-      mayPublish: () => this.mayPublish(s.shiftId),
+      mayDispatch: () => this.mayDispatch(s.shiftId),
       signal: this.abort.signal,
       signals: this.signals?.get(scheduledWork(s, s.slot).module),
       onLeaseLost: () => {

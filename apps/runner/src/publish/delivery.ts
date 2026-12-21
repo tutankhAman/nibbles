@@ -146,6 +146,7 @@ class Delivery {
       }
       if (!allowed(entry, method, seen))
         return this.book.mark(lease, entry, now, blocked(entry, seen));
+      work.assertDispatch();
       const admission = queue.ledger.begin({
         ...request,
         now,

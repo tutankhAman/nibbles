@@ -27,7 +27,7 @@ export type WorkOptions = {
   signal?: AbortSignal;
   signals?: Signals;
   onLeaseLost?: () => void;
-  mayPublish?: () => boolean;
+  mayDispatch?: () => boolean;
   boundary?: (at: "before-result" | "after-result", step: string) => void;
 };
 type Active = { step: Step; claim: Claim; digest: string; start: number };
@@ -89,10 +89,13 @@ export class Work implements Tasks {
       this.lease.slot + "." + key,
     );
   }
+  assertDispatch() {
+    if (this.options.mayDispatch?.() === false) throw new TransitionError();
+  }
   stopForFork(now: number) {
     const { queue, lease } = this;
     queue.atomic(() => {
-      if (this.options.mayPublish?.() === false) return;
+      if (this.options.mayDispatch?.() === false) return;
       const ref = this.ref("publish");
       if (!ref) throw Error("Missing committed study");
       // Publication events are the exact proof of whether a write was attempted.
@@ -152,8 +155,10 @@ export class Work implements Tasks {
       const now = this.options.now(),
         jobId = s.slot + "." + step.key;
       const { ledger } = queue;
-      if (step.charge && !this.ref(step.key) && ledger.heldModel(s.shiftId))
-        return { kind: "held" as const };
+      if (step.charge && !this.ref(step.key)) {
+        if (ledger.heldModel(s.shiftId)) return { kind: "held" as const };
+        this.assertDispatch();
+      }
       const admission = ledger.begin({
         shiftId: s.shiftId,
         jobId,
