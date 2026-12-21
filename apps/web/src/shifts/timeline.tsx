@@ -86,6 +86,7 @@ function TimelineReader({
         event.module,
         event.timezone,
         `slot ${event.slot}`,
+        `scope ${event.slot + 1}`,
         event.role,
         agents[event.role].label,
         event.jobId,
@@ -223,7 +224,7 @@ function TimelineReader({
             {groups.map((scope) => (
               <li key={scope.jobs[0].events[0].seq}>
                 <h3>
-                  {scope.module} · Slot {scope.slot} · {scope.timezone}
+                  {scope.module} · Scope {scope.slot + 1} · {scope.timezone}
                 </h3>
 
                 <ol className="shift-jobs">

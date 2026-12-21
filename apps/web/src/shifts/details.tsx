@@ -12,7 +12,7 @@ import {
   Wallet,
   ListChecks,
   WifiOff,
-  ChartNoAxesCombined,
+  ChevronDown,
 } from "lucide-react";
 import { elapsed, utc, type ShiftDetailsProps } from "./model";
 import { ShiftState } from "./history";
@@ -312,9 +312,13 @@ export function ShiftDetails(props: ShiftDetailsProps) {
           </div>
           <p className="shift-meta">
             <GitBranch size={16} aria-hidden="true" />
-            {owner}/{repo} ·{" "}
-            {plan.output === "local" ? "Local patches" : "Draft PRs"} ·{" "}
-            {utc(status.created)}
+            <span>
+              {owner}/{repo} ·{" "}
+              {plan.output === "local" ? "Local patches" : "Draft PRs"}
+            </span>
+            <time dateTime={new Date(status.created).toISOString()}>
+              {utc(status.created)}
+            </time>
           </p>
         </div>
         <Actions {...props} />
@@ -382,8 +386,8 @@ export function ShiftDetails(props: ShiftDetailsProps) {
       </div>
       <details className="shift-identity">
         <summary>
-          <ChartNoAxesCombined size={16} aria-hidden="true" />
           Shift details
+          <ChevronDown className="shift-expand" size={17} aria-hidden="true" />
         </summary>
         <p>
           Shift <code>{shiftId}</code> · Revision {revision}
