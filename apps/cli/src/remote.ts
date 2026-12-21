@@ -114,7 +114,9 @@ async function control(
     op,
     shiftId,
     revision,
-    ...(requested === undefined ? { observed: true as const } : {}),
+    ...(requested === undefined && options.has("--key")
+      ? { observed: true as const }
+      : {}),
     key: options.get("--key") ?? crypto.randomUUID(),
   };
 }

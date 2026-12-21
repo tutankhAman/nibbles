@@ -183,6 +183,10 @@ test("a control with no revision first reads the selected shift and rejects stal
   expect(seen).toEqual([{ op: "status", shiftId }]);
   seen.length = 0;
   const id = registry.start("start", trialPlan("isAfter"), at).shiftId;
+  expect((await run("pause", id)).code).toBe(0);
+  expect(seen[1]).toMatchObject({ op: "pause", shiftId: id, revision: 1 });
+  expect(seen[1]).not.toHaveProperty("observed");
+  seen.length = 0;
   expect((await run("pause", id, "--key", "k")).code).toBe(0);
   expect(seen).toEqual([
     { op: "status", shiftId: id },
