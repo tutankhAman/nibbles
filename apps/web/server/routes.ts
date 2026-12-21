@@ -56,12 +56,12 @@ export function createApi(
 
   function execute(
     request: Request,
-    build: () => unknown,
+    build: (active: () => boolean) => unknown,
     paged = false,
   ): Promise<unknown> {
     return authenticated(request, async (active) => {
       if (!paged) noQuery(request);
-      const action = await build();
+      const action = await build(active);
       if (!active()) return failure(401, "unauthorized");
       const result = await bridge.dispatch(action, request.signal, active);
       if (!active()) return failure(401, "unauthorized");
@@ -146,10 +146,11 @@ export function createApi(
     .post(
       "/v1/setup",
       ({ request }) =>
-        execute(request, async () => {
+        execute(request, async (active) => {
           const action = await write(request, "setup");
           const type = action.body?.action;
-          if (type === "check" || type === "preflight") onProbe?.(request);
+          if ((type === "check" || type === "preflight") && active())
+            onProbe?.(request);
           return action;
         }),
       raw,

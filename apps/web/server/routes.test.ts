@@ -289,7 +289,10 @@ test("rejected requests do not create readers or reveal route or parser details"
 });
 
 test("logout during an upload stops the command before dispatch", async () => {
-  const { raw, auth, post, seen } = await app();
+  const probes: Request[] = [];
+  const { raw, auth, post, seen } = await app(undefined, (req) =>
+    probes.push(req),
+  );
   const pulling = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
   const body = new ReadableStream<Uint8Array>(
@@ -297,7 +300,7 @@ test("logout during an upload stops the command before dispatch", async () => {
       async pull(controller) {
         pulling.resolve();
         await finish.promise;
-        controller.enqueue(new TextEncoder().encode("{}"));
+        controller.enqueue(new TextEncoder().encode('{"action":"check"}'));
         controller.close();
       },
     },
@@ -316,4 +319,5 @@ test("logout during an upload stops the command before dispatch", async () => {
   const result = await upload;
   expect(result.status).toBe(401);
   expect(seen).toEqual([]);
+  expect(probes).toHaveLength(0);
 });
