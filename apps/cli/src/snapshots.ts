@@ -59,17 +59,26 @@ function backup(path: string) {
   }
 }
 
-function verifyCopy(state: string) {
+function compatibleVersion(state: string) {
   using db = new Database(join(state, databaseName), {
     readonly: true,
     strict: true,
   });
   db.exec("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON");
-  if (inspectDatabase(db, migrations) !== migrations.length) throw Error();
-  if (!restorable(db))
-    throw new SnapshotError(
-      "Restore blocked by unfinished work. Reconcile it in the original vault and create a fresh snapshot.",
-    );
+  return inspectDatabase(db, migrations);
+}
+function verifyCopy(state: string) {
+  // Version 4 first included all shift, ledger and workflow tables.
+  if (compatibleVersion(state) < 4) throw Error();
+  const copy = openVault(state, migrations);
+  try {
+    if (!restorable(copy.db))
+      throw new SnapshotError(
+        "Restore blocked by unfinished work. Reconcile it in the original vault and create a fresh snapshot.",
+      );
+  } finally {
+    copy.close();
+  }
 }
 
 function destination(source: string, input: string, current: string) {

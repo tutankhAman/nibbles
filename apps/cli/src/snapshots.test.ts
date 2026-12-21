@@ -299,3 +299,32 @@ test("a failed shift with unresolved cleanup cannot be moved away from its owner
   ).toBe(1);
   expect(existsSync(dest)).toBeFalse();
 });
+
+test.each([4, 5, 6])(
+  "a closed runner snapshot from schema %d upgrades only in the staging copy",
+  async (version) => {
+    const old = openVault(state, migrations.slice(0, version));
+    const id = stopped(old);
+    const backup = old.backup();
+    old.close();
+    const dest = join(root, "next-home");
+    expect((await run("restore", backup, dest)).code).toBe(0);
+    const restored = openVault(join(dest, "state"), migrations);
+    try {
+      expect(new Registry(restored.db).get(id).shiftId).toBe(id);
+      expect(restored.db.query("PRAGMA user_version").values()).toEqual([
+        [migrations.length],
+      ]);
+    } finally {
+      restored.close();
+    }
+    const untouched = openVault(state, migrations.slice(0, version));
+    try {
+      expect(untouched.db.query("PRAGMA user_version").values()).toEqual([
+        [version],
+      ]);
+    } finally {
+      untouched.close();
+    }
+  },
+);
