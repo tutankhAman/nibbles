@@ -108,7 +108,7 @@ test("publishes a private pinned installation after two isolated installs", asyn
     const { argv, cwd } = docker[i + 1];
     const name = argv[argv.indexOf("--name") + 1];
     names.add(name);
-    expect(dirname(cwd)).toBe(realpathSync(root));
+    expect(dirname(dirname(cwd))).toBe(realpathSync(root));
     expect(cwd).not.toBe(install.root);
     expect(argv).toEqual([
       "docker",
@@ -244,7 +244,7 @@ test("distinguishes a mutation tool install failure", async () => {
 });
 
 for (const failure of ["pull", "run", "throw", "abort"])
-  test(`stops on Docker ${failure} and refuses partial restart`, async () => {
+  test(`isolates Docker ${failure} and retries from a new directory`, async () => {
     const controller = new AbortController();
     const failing: Execute = async (c) => {
       const result = await exec(c);
@@ -282,10 +282,24 @@ for (const failure of ["pull", "run", "throw", "abort"])
       expect(cleanup.timeoutMs).toBeLessThanOrEqual(10000);
       expect(cleanup.env).toEqual(minimalEnv());
     }
-    expect(existsSync(join(root, "staging", "version.json"))).toBe(false);
+    const previous = docker[0].cwd;
+    expect(existsSync(join(previous, "version.json"))).toBe(false);
+    expect(existsSync(join(root, "installed"))).toBe(false);
     calls = [];
-    await expect(setup()).rejects.toThrow(/^Invalid cache$/);
+    await expect(setup({ offline: true })).rejects.toThrow(
+      /^Offline cache unavailable$/,
+    );
     expect(calls).toHaveLength(0);
+    const ready = await setup();
+    expect(calls[0].cwd).not.toBe(previous);
+    const saved = readdirSync(root).filter((name) =>
+      name.startsWith(".quarantine-"),
+    );
+    expect(saved).toHaveLength(1);
+    expect(
+      readFileSync(join(root, saved[0], "stage", "target", "source"), "utf8"),
+    ).toBe("trusted");
+    expect(await setup({ offline: true })).toEqual(ready);
   });
 
 test("missing modules prevent publication", async () => {
@@ -295,7 +309,7 @@ test("missing modules prevent publication", async () => {
         c.argv[1] === "run" ? { code: 0, stdout: "", stderr: "" } : exec(c),
     }),
   ).rejects.toThrow(/^Installed dependencies failed verification$/);
-  expect(existsSync(join(root, "staging", "version.json"))).toBe(false);
+  expect(existsSync(join(root, "installed"))).toBe(false);
 });
 
 for (const bad of [
@@ -374,4 +388,30 @@ test("cleanup failures never expose the underlying diagnostics", async () => {
   await expect(setup({ exec: broken })).rejects.toThrow(
     /^Docker cleanup failed$/,
   );
+});
+
+test("a competing preparation cannot touch an in-flight install", async () => {
+  const ready = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const preparing = setup({
+    exec: async (c) => {
+      if (c.argv[1] === "pull") {
+        ready.resolve();
+        await release.promise;
+      }
+      return exec(c);
+    },
+  });
+  await ready.promise;
+  try {
+    const prior = calls.length;
+    await expect(setup()).rejects.toThrow(
+      /^Cache preparation already running$/,
+    );
+    expect(calls).toHaveLength(prior);
+  } finally {
+    release.resolve();
+    await preparing;
+  }
+  expect(existsSync(join(root, "installed", "version.json"))).toBe(true);
 });

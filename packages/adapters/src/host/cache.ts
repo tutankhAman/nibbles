@@ -1,13 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  lstat,
-  mkdir,
-  readdir,
-  readFile,
-  realpath,
-  rename,
-  writeFile,
-} from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { execute, minimalEnv } from "./execute";
 import {
@@ -19,6 +11,7 @@ import {
   type Installation,
 } from "./git";
 import * as trusted from "./sources";
+import { CacheLockError, ensureInstalled } from "./ownership";
 
 export const image =
   "node@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be";
@@ -172,6 +165,34 @@ async function checkVersion(root: string) {
     invalid();
 }
 
+async function buildCache(
+  stage: Installation,
+  toolchain: string,
+  options: HostOptions,
+  sources: Sources,
+) {
+  checkAbort(options);
+  dockerUser();
+  await checked("Git checkout failed", async () => {
+    await fetchTarget(stage, options);
+    await withWorktree(
+      stage,
+      (dir) =>
+        checked("Source verification failed", () =>
+          sources.copySources(dir, toolchain, stage.targetDir, stage.toolsDir),
+        ),
+      options,
+    );
+  });
+  await dependencies(stage, options);
+  await verify(stage, options, sources);
+  await writeFile(join(stage.root, "version.json"), version, {
+    flag: "wx",
+    mode: 0o600,
+  });
+  checkAbort(options);
+}
+
 export async function prepareWithSources(
   root: string,
   toolchain: string,
@@ -190,46 +211,20 @@ export async function prepareWithSources(
     const cache = await realpath(root);
     checkMount(cache);
     const stable = installation(join(cache, "installed"));
-    const entries = await readdir(cache);
-    if (entries.length) {
-      if (entries.length !== 1 || entries[0] !== "installed") invalid();
+    const created = await ensureInstalled(
+      cache,
+      options.offline === true,
+      (dir) => buildCache(installation(dir), toolchain, options, sources),
+    );
+    if (!created) {
       await checkVersion(stable.root);
       await verify(stable, options, sources);
-      return stable;
     }
-    if (options.offline)
-      throw new PreparationError("Offline cache unavailable");
-    dockerUser();
-    const stage = installation(join(cache, "staging"));
-    await mkdir(stage.root, { mode: 0o700 });
-    await checked("Git checkout failed", async () => {
-      await fetchTarget(stage, options);
-      await withWorktree(
-        stage,
-        (dir) =>
-          checked("Source verification failed", () =>
-            sources.copySources(
-              dir,
-              toolchain,
-              stage.targetDir,
-              stage.toolsDir,
-            ),
-          ),
-        options,
-      );
-    });
-    await dependencies(stage, options);
-    await verify(stage, options, sources);
-    if ((await readdir(cache)).length !== 1) invalid();
-    await writeFile(join(stage.root, "version.json"), version, {
-      flag: "wx",
-      mode: 0o600,
-    });
-    await rename(stage.root, stable.root);
     return stable;
   } catch (error) {
     checkAbort(options);
-    if (error instanceof PreparationError) throw error;
+    if (error instanceof PreparationError || error instanceof CacheLockError)
+      throw error;
     invalid();
   }
 }
