@@ -224,6 +224,28 @@ test("rejects nonliteral, excessive or mismatched data without echoing it", () =
   );
 });
 
+test("rejects a digit after ten or more consecutive alphanumeric characters", () => {
+  const accepted = (title: string) =>
+    proposalSchema.safeParse({ ...interval, title }).success;
+  for (let length = 9; length <= 17; length++) {
+    const word = "v".repeat(length);
+    expect(accepted(word)).toBe(true);
+    expect(accepted(word + "7")).toBe(length < 10);
+  }
+});
+
+test("stops at the title length limit before checking its contents", () => {
+  const title = "Valid ".repeat(10) + "case";
+  expect(proposalSchema.safeParse({ ...interval, title }).success).toBe(true);
+  for (const size of [65, 1_000_000]) {
+    const result = proposalSchema.safeParse({
+      ...interval,
+      title: "secret ".padEnd(size, "!"),
+    });
+    expect(result.error?.issues.map(({ code }) => code)).toEqual(["too_big"]);
+  }
+});
+
 test("rejects unsafe or non-descriptive titles", () => {
   for (const title of [
     "",

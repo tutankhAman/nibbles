@@ -25,12 +25,12 @@ const forbiddenTitles = [
   /nibbles?|tirion|stryker|omega|mutant|mutation|\b(?:mut|m)-?\d+/i,
   /script|\b(?:eval|alert|process|require|console|function|import|export)\b/i,
   /password|secret|token|bearer|api[ -]?key|private key|\b(?:sk|pk|ghp|xoxb)-/i,
-  /[a-z0-9]{18}|[a-f0-9]{12}|[a-z0-9]{10,}\d/i,
+  /[a-z0-9]{18}|[a-f0-9]{12}|[a-z0-9]{10}\d/i,
 ];
 const titleSchema = z
   .string()
   .min(3)
-  .max(64)
+  .max(64, { abort: true })
   .regex(/^[A-Za-z][A-Za-z0-9 ,.'-]*[A-Za-z0-9.]$/)
   .refine((title) => !forbiddenTitles.some((rule) => rule.test(title)));
 
