@@ -1,5 +1,5 @@
 import type { ModelProvider } from "@future-agi/omega-core";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type {
   Installation,
@@ -8,6 +8,7 @@ import type {
 import { moduleName } from "../../../packages/contracts/src";
 import {
   type Study,
+  createRunDirectory,
   readStudy,
   replayStudy,
   saveStudy,
@@ -60,6 +61,7 @@ const known = new Set([
   "Non-root Linux user required",
   "Baseline failed",
   "Invalid study bundle",
+  "Invalid study destination",
   "Replay failed",
   "Trial operation failed",
   "Invalid investigation evidence",
@@ -138,10 +140,7 @@ async function trial(call: Invocation, module: string) {
   call.signal = signal;
   call.runId = runId;
   call.step = "create run";
-  const runs = join(io.dataRoot, "runs");
-  const dir = join(runs, runId);
-  await mkdir(runs, { recursive: true, mode: 0o700 });
-  await mkdir(dir, { mode: 0o700 });
+  const dir = await createRunDirectory(io.dataRoot, runId);
   const log = new TrialLog(runId, (event) => {
     if (event.outcome !== "started") return;
     call.step = event.jobId;

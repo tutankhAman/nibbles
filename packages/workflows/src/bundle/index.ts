@@ -5,5 +5,5 @@ export {
   type Sample,
   type Study,
 } from "./study";
-export { saveStudy, readStudy } from "./files";
+export { createRunDirectory, saveStudy, readStudy } from "./files";
 export { replayStudy } from "./replay";

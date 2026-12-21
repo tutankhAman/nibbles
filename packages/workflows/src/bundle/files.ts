@@ -1,5 +1,6 @@
 import { constants, type Stats } from "node:fs";
 import {
+  access,
   lstat,
   mkdir,
   mkdtemp,
@@ -11,7 +12,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { image } from "../../../adapters/src/host";
 import { pins } from "../../../adapters/src/host/sources";
-import { fingerprint, target } from "../../../contracts/src";
+import { fingerprint, shiftSchema, target } from "../../../contracts/src";
 import { parseStudy, type Study } from "./study";
 
 const profile = {
@@ -66,21 +67,42 @@ function absolute(path: string) {
     : full;
 }
 
+async function directory(path: string, create: boolean) {
+  let info = await lstat(path, { throwIfNoEntry: false });
+  if (!info && create) {
+    await mkdir(path, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+    info = await lstat(path);
+  }
+  check(!!info?.isDirectory());
+  return info;
+}
+
 async function directories(path: string, create: boolean) {
   let current = "/";
   for (const part of path.split("/").filter(Boolean)) {
     current = join(current, part);
-    let info = await lstat(current, { throwIfNoEntry: false });
-    if (!info && create) {
-      await mkdir(current, { mode: 0o700 }).catch(
-        (error: NodeJS.ErrnoException) => {
-          if (error.code !== "EEXIST") throw error;
-        },
-      );
-      info = await lstat(current);
-    }
-    check(!!info?.isDirectory());
+    const info = await directory(current, create);
     if (create && current === path) privateMode(info, 0o700);
+  }
+}
+
+export async function createRunDirectory(home: string, runId: string) {
+  try {
+    const root = absolute(home);
+    check(!!home.trim() && root !== "/");
+    const runs = join(root, "runs");
+    const dir = join(runs, shiftSchema.shape.shiftId.parse(runId));
+    await directories(root, true);
+    privateMode(await directory(runs, true), 0o700);
+    // Only the parent directories can be shared with another invocation.
+    await mkdir(dir, { mode: 0o700 });
+    privateMode(await directory(dir, false), 0o700);
+    await access(dir, constants.W_OK | constants.X_OK);
+    return dir;
+  } catch {
+    throw new Error("Invalid study destination");
   }
 }
 

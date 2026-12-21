@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import {
+  chmodSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -166,6 +169,60 @@ test("cancelled offline setup cannot start replay even if prepare returns succes
   });
   expect(io.replayPorts).not.toHaveBeenCalled();
 });
+
+async function rejectDestination(home: string) {
+  const { io, json, generate, ports, progress } = await fixture();
+  io.dataRoot = home;
+  const before = readdirSync(root, { recursive: true });
+  const { code, result } = await json("trial", "--live");
+  expect(io.prepare).not.toHaveBeenCalled();
+  expect(io.provider).not.toHaveBeenCalled();
+  expect(io.livePorts).not.toHaveBeenCalled();
+  expect(generate).not.toHaveBeenCalled();
+  expect(ports.generate).not.toHaveBeenCalled();
+  expect(readdirSync(root, { recursive: true })).toEqual(before);
+  expect(code).toBe(1);
+  expect(result).toMatchObject({
+    step: "create run",
+    error: "Invalid study destination",
+  });
+  expect(JSON.stringify([result, progress])).not.toContain(root);
+}
+
+test("a linked home or ancestor cannot redirect a live trial", async () => {
+  const target = join(root, "target");
+  mkdirSync(target, { mode: 0o700 });
+  const alias = join(root, "alias");
+  symlinkSync(target, alias);
+  await rejectDestination(alias);
+  await rejectDestination(join(alias, "nested"));
+  expect(readdirSync(target)).toEqual([]);
+});
+
+test("a linked runs directory cannot receive any live trial data", async () => {
+  const target = join(root, "target");
+  mkdirSync(target, { mode: 0o700 });
+  symlinkSync(target, join(root, "runs"));
+  await rejectDestination(root);
+  expect(readdirSync(target)).toEqual([]);
+});
+
+test.each([0o755, 0o500])(
+  "trial requires private writable home and runs directories (mode %i)",
+  async (mode) => {
+    const home = join(root, "home");
+    const runs = join(home, "runs");
+    for (const path of [home, runs]) {
+      mkdirSync(path);
+      chmodSync(path, mode);
+      try {
+        await rejectDestination(home);
+      } finally {
+        chmodSync(path, 0o700);
+      }
+    }
+  },
+);
 
 test("real SDK trial saves fresh private evidence and started-only progress", async () => {
   const { json, io, study, generate, progress, install } = await fixture();

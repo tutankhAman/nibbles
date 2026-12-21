@@ -21,7 +21,7 @@ import { image } from "../../../adapters/src/host";
 import { pins } from "../../../adapters/src/host/sources";
 import { verifyTest } from "../proof";
 import { example } from "./example";
-import { readStudy, saveStudy } from "./files";
+import { createRunDirectory, readStudy, saveStudy } from "./files";
 
 let home: string, root: string;
 beforeEach(() => {
@@ -34,6 +34,25 @@ async function zero() {
   const { study } = await example();
   return { ...study, proposal: null, finding: null };
 }
+
+test("a new run reserves private directories and never reopens an existing run", async () => {
+  const id = crypto.randomUUID();
+  const invalidDestination = /^Invalid study destination$/;
+  await expect(createRunDirectory(root, "../escape")).rejects.toThrow(
+    invalidDestination,
+  );
+  expect(readdirSync(home)).toEqual([]);
+  const dir = await createRunDirectory(root, id);
+  const runs = join(root, "runs");
+  expect(dir).toBe(join(runs, id));
+  for (const path of [root, runs, dir])
+    expect(statSync(path).mode & 0o777).toBe(0o700);
+  writeFileSync(join(dir, "events.jsonl"), "existing", { mode: 0o600 });
+  await expect(createRunDirectory(root, id)).rejects.toThrow(
+    invalidDestination,
+  );
+  expect(readFileSync(join(dir, "events.jsonl"), "utf8")).toBe("existing");
+});
 
 test("zero findings produce only a portable private checksummed study", async () => {
   const study = await zero();
@@ -220,7 +239,8 @@ test("supports OS temporary paths and a read-only copy on a new machine", async 
   const directory = mkdtempSync(join(tmpdir(), "nibbles-transfer-"));
   try {
     const { study } = await example();
-    const file = await saveStudy(directory, study);
+    const dir = await createRunDirectory(directory, study.shiftId);
+    const file = await saveStudy(dir, study);
     expect(await readStudy(file)).toEqual(study);
     const copied = join(home, "transferred.json");
     copyFileSync(file, copied);
