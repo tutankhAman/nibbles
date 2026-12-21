@@ -12,14 +12,24 @@ type Evidence = {
 };
 type Dashboard = Evidence & { origin: string; issue(): Promise<string> };
 
-const test = base.extend<{ requests: string[] }, { dashboard: Dashboard }>({
+type Flow = "recorded" | "save" | "conflict";
+const test = base.extend<{
+  flow: Flow;
+  requests: string[];
+  dashboard: Dashboard;
+}>({
+  flow: ["recorded", { option: true }],
   dashboard: [
-    async ({}, use) => {
-      const child = spawn("bun", ["--no-env-file", "e2e/dashboard-server.ts"], {
-        env: { PATH: process.env.PATH, LANG: "C.UTF-8" },
-        stdio: ["ignore", "ignore", "ignore", "ipc"],
-        serialization: "json",
-      });
+    async ({ flow }, use) => {
+      const child = spawn(
+        "bun",
+        ["--no-env-file", "e2e/dashboard-server.ts", flow],
+        {
+          env: { PATH: process.env.PATH, LANG: "C.UTF-8" },
+          stdio: ["ignore", "ignore", "ignore", "ipc"],
+          serialization: "json",
+        },
+      );
       const closed = new AbortController();
       const exited = new Promise<number | null>((resolve) => {
         child.once("exit", (code) => {
@@ -65,10 +75,10 @@ const test = base.extend<{ requests: string[] }, { dashboard: Dashboard }>({
         expect(result).toBe(0);
       }
     },
-    { scope: "worker" },
+    { scope: "test" },
   ],
   requests: [
-    async ({ context, page, dashboard }, use) => {
+    async ({ context, page, dashboard, flow }, use) => {
       const calls: string[] = [];
       let unexpected = 0;
       page.on("pageerror", () => unexpected++);
@@ -110,8 +120,11 @@ const test = base.extend<{ requests: string[] }, { dashboard: Dashboard }>({
       await page.goto(dashboard.origin);
       await use(calls);
       expect(unexpected).toBe(0);
-      expect(calls.some((entry) => /^POST \/v1\/shifts/.test(entry))).toBe(
-        false,
+      const writes = calls.filter((entry) =>
+        entry.startsWith("POST /v1/shifts"),
+      );
+      expect(writes).toEqual(
+        flow === "conflict" ? ["POST /v1/shifts", "POST /v1/shifts"] : [],
       );
     },
     { auto: true },
@@ -260,3 +273,128 @@ for (const width of [1440, 375]) {
     });
   });
 }
+
+async function step(page: Page, n: number) {
+  await expect(
+    page.getByRole("progressbar", { name: "Setup progress" }),
+  ).toHaveAttribute("aria-valuenow", String(n));
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+}
+
+async function startSetup(page: Page, dashboard: Dashboard) {
+  await enter(page, dashboard);
+  await button(page, "Connect repository").click();
+  await step(page, 1);
+  await expect(page.getByText("@nibbles-test", { exact: true })).toBeVisible();
+  await button(page, "Use this account").click();
+  await step(page, 2);
+}
+
+async function reviewTrial(page: Page, module: string) {
+  await button(page, "Continue").click();
+  await step(page, 3);
+  await expect(button(page, "Continue")).toBeEnabled();
+  await button(page, "Continue").click();
+  await step(page, 4);
+  await expect(page.getByRole("region", { name: "Run summary" })).toContainText(
+    module,
+  );
+}
+
+test.describe("Guided setup with simulated checks", () => {
+  test.use({ flow: "save", viewport: { width: 375, height: 830 } });
+  test("keyboard return, Back, save, re-pair and resume preserve confirmed settings", async ({
+    page,
+    dashboard,
+  }) => {
+    await startSetup(page, dashboard);
+    const account = button(page, "Return to GitHub");
+    await account.focus();
+    await page.keyboard.press("Enter");
+    await step(page, 1);
+    await page.getByText("What can Nibbles access?").click();
+    await expect(page.getByText(/never opens pull requests/)).toBeVisible();
+    await button(page, "Use this account").click();
+    await step(page, 2);
+    await page.getByText("Test command").click();
+    await expect(page.getByText(/vitest run --reporter=json/)).toBeVisible();
+    await page.getByRole("radio", { name: /Night shift/ }).click();
+    await expect(page.getByText("512,000 tokens")).toBeVisible();
+    await page.getByRole("radio", { name: /Trial/ }).click();
+    await expect(page.getByText("256,000 tokens")).toBeVisible();
+    const module = page.getByRole("combobox", { name: "Trial module" });
+    await module.selectOption("differenceInDays");
+    await button(page, "Continue").click();
+    await step(page, 3);
+    await expect(button(page, "Continue")).toBeDisabled();
+    await button(page, "Fix Baseline tests").click();
+    await expect(page.getByText(/Check Docker/)).toBeVisible();
+    await button(page, "Retry Baseline tests").click();
+    await expect(button(page, "Continue")).toBeEnabled();
+    await button(page, "Back").click();
+    await step(page, 2);
+    await button(page, "Save and exit").click();
+    await expect(button(page, "Resume setup")).toBeVisible();
+    await page.reload();
+    await enter(page, dashboard);
+    await button(page, "Resume setup").click();
+    await step(page, 2);
+    await expect(module).toHaveValue("differenceInDays");
+    await reviewTrial(page, "differenceInDays");
+    await button(page, "Save and go to dashboard").click();
+    await expect(button(page, "Configure night shift")).toBeVisible();
+    expect(
+      await page.evaluate(() => localStorage.length + sessionStorage.length),
+    ).toBe(0);
+  });
+});
+
+test.describe("Fixture launch with simulated receipts", () => {
+  test.use({ flow: "conflict" });
+  test("only explicit confirmation submits, conflict requires a fresh check and retry opens recorded evidence", async ({
+    page,
+    dashboard,
+    requests,
+  }) => {
+    await startSetup(page, dashboard);
+    await reviewTrial(page, "isWithinInterval");
+    const label = "Run 5-minute trial";
+    await button(page, label).click();
+    const dialog = page.getByRole("dialog");
+    const run = dialog.getByRole("button", { name: label, exact: true });
+    await expect(run).toBeEnabled();
+    expect(requests).not.toContain("POST /v1/shifts");
+    const confirm = async () => {
+      const response = page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === "/v1/shifts" &&
+          r.request().method() === "POST",
+      );
+      await run.click();
+      return await response;
+    };
+    expect((await confirm()).status()).toBe(409);
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Another shift is active",
+    );
+    await expect(run).toBeDisabled();
+    const checked = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/v1/setup",
+    );
+    await dialog.getByRole("button", { name: "Check settings" }).click();
+    const preflight = await checked;
+    expect((await preflight.json()).status).toBe("passed");
+    await expect(run).toBeEnabled();
+    const accepted = await confirm();
+    expect(accepted.status()).toBe(200);
+    expect((await accepted.json()).kind).toBe("accepted");
+    await expect(page).toHaveURL(
+      dashboard.origin + "/shifts/" + dashboard.shiftId,
+    );
+    await expect(button(page, "View report")).toBeVisible();
+  });
+});
