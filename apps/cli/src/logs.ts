@@ -48,6 +48,27 @@ function identical(a: TimelineEvent, b: TimelineEvent): boolean {
   return canonicalJson(a) === canonicalJson(b);
 }
 
+function checkStatus(
+  request: Extract<LogRequest, { op: "status" }>,
+  raw: unknown,
+  cursor: number,
+  previous: TimelineEvent | null,
+) {
+  const status = reply(request, raw);
+  if (!status || !("latest" in status)) throw new RunnerError("failed");
+  const latest = status.latest;
+  // A restore can leave a saved cursor beyond the new end of the log.
+  if (cursor > (latest?.seq ?? 0)) throw new RunnerError("failed");
+  if (
+    previous &&
+    latest &&
+    previous.seq === latest.seq &&
+    !identical(previous, latest)
+  )
+    throw new RunnerError("failed");
+  return status;
+}
+
 function parsePage(
   req: EventsRequest,
   raw: unknown,
@@ -118,31 +139,13 @@ export async function logs(
     let delay = POLL_MS;
     let previous: TimelineEvent | null = null;
 
-    for (;;) {
-      const status = reply(
-        statusRequest,
-        await abortable(signal, () => read(statusRequest, signal)),
-      );
-      if (!status || !("latest" in status)) throw new RunnerError("failed");
-
-      const latest = status.latest;
-      const upper = latest?.seq ?? 0;
-      if (
-        previous &&
-        (upper < previous.seq ||
-          (latest && upper === previous.seq && !identical(previous, latest)))
-      )
-        throw new RunnerError("failed");
-      previous = latest;
-
-      const before = cursor;
-
-      while (latest && cursor < upper) {
+    async function drain(latest: TimelineEvent) {
+      while (cursor < latest.seq) {
         const req: EventsRequest = {
           op: "events",
           shiftId,
           after: cursor,
-          limit: Math.min(PAGE_SIZE, upper - cursor),
+          limit: Math.min(PAGE_SIZE, latest.seq - cursor),
         };
         const raw = await abortable(signal, () => read(req, signal));
         const page = parsePage(req, raw, recent, latest);
@@ -153,6 +156,13 @@ export async function logs(
           cursor = event.seq;
         }
       }
+    }
+    for (;;) {
+      const raw = await abortable(signal, () => read(statusRequest, signal));
+      const status = checkStatus(statusRequest, raw, cursor, previous);
+      previous = status.latest;
+      const before = cursor;
+      if (status.latest) await drain(status.latest);
 
       if (
         !follow ||
