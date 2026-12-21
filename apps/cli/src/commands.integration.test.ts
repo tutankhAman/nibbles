@@ -1,0 +1,262 @@
+import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { makeMutation } from "../../../packages/contracts/src";
+import { readStudy, saveStudy } from "../../../packages/workflows/src/bundle";
+import { example } from "../../../packages/workflows/src/bundle/example";
+import type { Ports } from "../../../packages/workflows/src/investigate";
+import { commands, type Io } from "./commands";
+
+let root: string;
+beforeEach(() => {
+  root = mkdtempSync(join(realpathSync(tmpdir()), "commands-"));
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+async function fixture(choice = "1") {
+  const files = await example();
+  const { study } = files;
+  const sample = {
+    failed: false,
+    numRuns: 100,
+    counterexample: null,
+    reportDigest: study.reportDigest,
+  };
+  const ports: Ports = {
+    scan: async () => ({
+      mutations: study.mutations,
+      reportDigest: study.reportDigest,
+    }),
+    test: mock(files.test),
+    patch: async () => files,
+    signals: async () => study.signals,
+    generate: mock(async () => study.proposal!),
+    property: async () => ({ seed: 1729, original: sample, mutant: sample }),
+  };
+  const generate = mock(async () => ({
+    content: choice,
+    raw: "fixture-secret",
+  })).mockResolvedValueOnce({ content: "boundary", raw: "fixture-secret" });
+  const install = { root, targetDir: root, gitDir: root, toolsDir: root };
+  const out: string[] = [],
+    progress: string[] = [];
+  const io: Io = {
+    dataRoot: root,
+    toolchain: "tools",
+    apiKey: "fixture-secret",
+    out: (line) => out.push(line),
+    progress: (line) => progress.push(line),
+    prepare: mock(async () => install),
+    livePorts: mock(() => ports),
+    replayPorts: mock(() => ports),
+    provider: mock(() => ({
+      id: "fixture",
+      supports: ["text"] as ["text"],
+      generate,
+    })),
+  };
+  async function json(...args: string[]) {
+    const code = await commands([...args, "--json"], io);
+    expect(out).toHaveLength(1);
+    return { code, result: JSON.parse(out.pop()!) };
+  }
+  return { io, install, study, ports, generate, out, progress, json };
+}
+
+function trace(id: string) {
+  return readFileSync(join(root, "runs", id, "events.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+}
+
+test("help and invalid invocations never prepare or dispatch", async () => {
+  const { io, out, json } = await fixture();
+  expect(await commands([], io)).toBe(0);
+  expect(out.join(" ")).toContain("trial --live");
+  out.length = 0;
+  expect((await json("--help")).code).toBe(0);
+  for (const args of [
+    ["trial"],
+    ["trial", "--live", "--module", "../private"],
+    ["trial", "--live", "--live"],
+    ["trial", "--live", "--module"],
+    ["prepare", "--json"],
+    ["prepare", "--live"],
+    ["replay"],
+    ["replay", "--private"],
+    ["replay", "file", "extra"],
+    ["sample"],
+  ]) {
+    const { code, result } = await json(...args);
+    expect(code).not.toBe(0);
+    expect(result.error).toBeTruthy();
+    expect(JSON.stringify(result)).not.toContain("private");
+  }
+  io.apiKey = " ";
+  expect((await json("trial", "--live")).code).not.toBe(0);
+  expect(io.prepare).not.toHaveBeenCalled();
+  expect(io.provider).not.toHaveBeenCalled();
+  expect(readdirSync(root)).toEqual([]);
+});
+
+test("prepare warms only the configured cache and reports known failures", async () => {
+  const { io, json } = await fixture();
+  io.signal = new AbortController().signal;
+  expect((await json("prepare")).code).toBe(0);
+  expect(io.prepare).toHaveBeenCalledWith(join(root, "cache"), "tools", {
+    signal: io.signal,
+  });
+  expect(io.provider).not.toHaveBeenCalled();
+  io.prepare = async () => {
+    throw Error("Invalid cache");
+  };
+  expect((await json("prepare")).result).toMatchObject({
+    step: "prepare",
+    error: "Invalid cache",
+  });
+});
+
+test("real SDK trial saves fresh private evidence and started-only progress", async () => {
+  const { json, io, study, generate, progress, install } = await fixture();
+  study.mutations.push(
+    makeMutation({
+      ...study.mutations[0],
+      replacement: "0",
+      status: "Timeout",
+      reportId: "3",
+    }),
+  );
+  const { code, result } = await json("trial", "--live");
+  expect(code).toBe(0);
+  expect(result.verdict).toBe("verified");
+  expect(result.summary).toMatchObject({
+    killed: 1,
+    detected: 1,
+    timeout: 1,
+    testsAdded: 1,
+  });
+  expect(result.runId).not.toBe(study.shiftId);
+  const dir = join(root, "runs", result.runId);
+  expect(statSync(dir).mode & 0o777).toBe(0o700);
+  expect(result.studyPath.startsWith(dir + "/")).toBe(true);
+  expect((await readStudy(result.studyPath)).shiftId).toBe(result.runId);
+  expect(io.livePorts).toHaveBeenCalledWith(
+    install,
+    "UTC",
+    expect.any(AbortSignal),
+  );
+  expect(generate).toHaveBeenCalledTimes(2);
+  const events = trace(result.runId);
+  expect(progress).toHaveLength(
+    events.filter((e) => e.outcome === "started").length,
+  );
+  expect(progress[0]).toMatch(/^\d{4}-.*Z .*verifier.*Run original tests/);
+  expect(progress.filter((line) => line.includes("Tirion"))).toHaveLength(1);
+  expect(JSON.stringify([events, result, progress])).not.toContain(
+    "fixture-secret",
+  );
+});
+
+test("offline replay checks six fresh stages without a model or new evidence", async () => {
+  const { io, study, out, ports, install, json } = await fixture();
+  const path = await saveStudy(root, study);
+  const before = readdirSync(root, { recursive: true });
+  delete io.apiKey;
+  expect(await commands(["replay", path], io)).toBe(0);
+  expect(io.prepare).toHaveBeenCalledWith(join(root, "cache"), "tools", {
+    offline: true,
+    signal: undefined,
+  });
+  expect(io.replayPorts).toHaveBeenCalledWith(install, "UTC", undefined);
+  expect(ports.test).toHaveBeenCalledTimes(6);
+  const text = out.splice(0).join("\n");
+  for (const part of [
+    "Nibbles",
+    "Verified locally",
+    "UTC",
+    "1/2",
+    "2/2",
+    study.finding!.patch.title,
+    study.mutations[0].id.slice(0, 8),
+    "intended failure",
+    "study.json",
+  ])
+    expect(text).toContain(part);
+  expect(text.split("\n").length).toBeLessThanOrEqual(19);
+  expect(text.split("\n").every((line) => line.length <= 100)).toBe(true);
+  ports.scan = async () => {
+    throw Error(root);
+  };
+  const { code, result } = await json("replay", path);
+  expect(code).not.toBe(0);
+  expect(result.error).toBe("Replay failed");
+  expect(JSON.stringify(result)).not.toContain(root);
+  expect(result.verdict).not.toBe("verified");
+  expect(io.provider).not.toHaveBeenCalled();
+  expect(io.livePorts).not.toHaveBeenCalled();
+  expect(readdirSync(root, { recursive: true })).toEqual(before);
+});
+
+test("zero survivors and rejected proofs save different truthful outcomes", async () => {
+  const zero = await fixture("NONE");
+  zero.study.mutations = [];
+  const first = await zero.json("trial", "--live", "--module", "isAfter");
+  expect(first.code).toBe(0);
+  expect(first.result.summary.detected).toBe(0);
+  expect((await readStudy(first.result.studyPath)).module).toBe("isAfter");
+  expect(zero.ports.generate).not.toHaveBeenCalled();
+  expect(zero.progress.join(" ")).not.toContain("Tirion");
+  const rejected = await fixture();
+  rejected.ports.test = async (_, opts) => ({
+    ...rejected.study.baseline,
+    passed: opts?.testSource ? 2 : 1,
+  });
+  const second = await rejected.json("trial", "--live");
+  expect(second.code).not.toBe(0);
+  expect(second.result.verdict).toBe("rejected");
+  expect(second.result.summary.detected).toBe(0);
+  expect((await readStudy(second.result.studyPath)).shiftId).not.toBe(
+    first.result.runId,
+  );
+});
+
+test("invalid investigator response leaves a failed log, no retries or leaked output", async () => {
+  const { json, ports, generate, progress } = await fixture("private");
+  const { code, result } = await json("trial", "--live");
+  expect(code).not.toBe(0);
+  expect(result.step).toBe("investigator");
+  expect(generate).toHaveBeenCalledTimes(2);
+  expect(ports.generate).not.toHaveBeenCalled();
+  const events = trace(result.runId);
+  expect(events.at(-1).outcome).toBe("failed");
+  expect(readdirSync(join(root, "runs", result.runId))).toEqual([
+    "events.jsonl",
+  ]);
+  expect(JSON.stringify([events, result, progress])).not.toMatch(
+    /private|fixture-secret/,
+  );
+});
+
+test("cancel during baseline stops before model dispatch and reports safely on stderr", async () => {
+  const { io, ports, progress, out, generate, study } = await fixture();
+  const control = new AbortController();
+  io.signal = control.signal;
+  ports.test = async () => {
+    control.abort(Error(root));
+    return study.baseline;
+  };
+  expect(await commands(["trial", "--live"], io)).not.toBe(0);
+  expect(out).toEqual([]);
+  expect(progress.at(-1)).toMatch(/baseline.*abort/i);
+  expect(progress.join(" ")).not.toContain(root);
+  expect(generate).not.toHaveBeenCalled();
+});
