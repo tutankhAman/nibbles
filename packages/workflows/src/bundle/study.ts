@@ -94,6 +94,23 @@ const localScan = z.strictObject({
   survivor: rerun.nullable(),
 });
 
+export function confirmsScan(
+  kind: keyof z.infer<typeof localScan>,
+  baseline: Observation,
+  run: Observation,
+) {
+  if (run.skipped !== baseline.skipped) return false;
+  if (kind === "survivor")
+    return (
+      run.outcome === "passed" && !run.failed && run.passed === baseline.passed
+    );
+  return (
+    run.outcome === "failed" &&
+    run.failed > 0 &&
+    run.passed + run.failed === baseline.passed
+  );
+}
+
 export function localCandidates(mutations: Mutation[]) {
   let control: Mutation | undefined;
   for (const m of mutations)

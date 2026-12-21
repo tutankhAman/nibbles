@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { digest, forkBase, makeMutation, target } from "../../../contracts/src";
 import { example } from "./example";
-import { parseStudy } from "./study";
+import { confirmsScan, parseStudy } from "./study";
 
 const { study } = await example();
 const { baseline, signals, mutations } = study;
@@ -157,6 +157,28 @@ const local = {
   focus: "calendar" as const,
   localScan: { control, survivor },
 };
+
+test("a local rerun confirms only the original outcome with the same test population", () => {
+  const base = absent.baseline;
+  const failed = { ...base, outcome: "failed" as const, passed: 7, failed: 2 };
+  expect(confirmsScan("control", base, failed)).toBeTrue();
+  expect(confirmsScan("survivor", base, base)).toBeTrue();
+  expect(confirmsScan("survivor", base, failed)).toBeFalse();
+  expect(confirmsScan("control", base, base)).toBeFalse();
+  for (const change of [
+    { passed: 8 },
+    { skipped: 1 },
+    { outcome: "timeout" as const },
+    { failed: 1 },
+    { outcome: "invalid" as const },
+  ]) {
+    expect(confirmsScan("survivor", base, { ...base, ...change })).toBeFalse();
+    expect(confirmsScan("control", base, { ...failed, ...change })).toBeFalse();
+  }
+  expect(
+    confirmsScan("control", base, { ...base, outcome: "failed" }),
+  ).toBeFalse();
+});
 
 test("local scans preserve contradictory reruns without claiming a test or proof", () => {
   expect(parseStudy(local)).toEqual(local);
