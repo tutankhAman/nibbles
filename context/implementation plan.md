@@ -182,7 +182,7 @@ Race two clients starting the same repository. Expect one shift and one cost res
 
 ### Acceptance tests
 
-Test revision changes during CI, expired credentials, missing analysis, rate limits and exhausted retry budgets. Simulate a successful remote write with a dropped response. Confirm the next attempt adopts the existing PR. Test closed PRs and unexpected human commits. On the fork, verify a real PR through the live services and rerun checks after an edit.
+Test revision changes during CI, expired credentials, missing analysis, rate limits and exhausted retry budgets. Verify dependency failures block review without invoking Tirion or consuming a repair attempt. Simulate a successful remote write with a dropped response. Confirm the next attempt adopts the existing PR. Test closed PRs and unexpected human commits. On the fork, verify a real PR through the live services and rerun checks after an edit.
 
 ### Deliverables and PR handoff
 

@@ -118,7 +118,7 @@ Lead with **what changed, what passed and what needs a decision**. List reviewab
 | Verification | The new test passes on the original and fails on the temporary change. |
 | Review | Show the test-only diff, GitHub CI and SonarQube status for the same commit. Link to the PR when one exists. |
 
-The temporary mutation stays in an isolated copy. A failed gate sends the finding back to Tirion within the retry limit. Label a local-only result **Verified locally**. Only show **Ready for review** on a PR once verification, CI and SonarQube pass. If checks are pending, offer **View checks**. If there are no new tests, summarize the scope actually tested and any exclusions.
+The temporary mutation stays in an isolated copy. Send only findings the proposed test can fix to Tirion within the retry limit. For expired credentials or provider outages, keep the draft blocked, name the affected service and offer **Reconnect** or **Retry check**. Leave the repair budget unchanged. Label a local-only result **Verified locally**. Only show **Ready for review** on a PR once verification, CI and SonarQube pass. If checks are pending, offer **View checks**. If there are no new tests, summarize the scope actually tested and any exclusions.
 
 Back returns to the same filtered list, scroll position and selected row. A direct link to a finding includes its shift context. The report remains available after the next shift starts.
 
