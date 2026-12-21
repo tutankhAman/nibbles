@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.nibbles.runner</string>
+  <key>WorkingDirectory</key>
+  <string>/absolute/path/to/nibbles</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/env</string>
+    <string>-i</string>
+    <string>HOME=/absolute/user/home</string>
+    <string>PATH=/ABS/PATH:/absolute/docker/bin:/absolute/git/bin:/absolute/tirion/bin:/usr/bin:/bin</string>
+    <string>NIBBLES_HOME=/absolute/private/nibbles</string>
+    <string>/ABS/PATH/bun</string>
+    <string>--no-install</string>
+    <string>--no-env-file</string>
+    <string>--env-file=/absolute/private/runner.env</string>
+    <string>apps/cli/src/nibbles.ts</string>
+    <string>runner</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <key>ExitTimeOut</key>
+  <integer>45</integer>
+  <key>Umask</key>
+  <integer>63</integer>
+  <key>StandardInPath</key>
+  <string>/dev/null</string>
+  <key>StandardOutPath</key>
+  <string>/dev/null</string>
+  <key>StandardErrorPath</key>
+  <string>/dev/null</string>
+</dict>
+</plist>
