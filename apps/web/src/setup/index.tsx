@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { ArrowLeft, Check, CircleAlert } from "lucide-react";
 import { Brand } from "../shell";
 import { Account, Repository } from "./selection";
@@ -16,6 +16,8 @@ import {
 export * from "./model";
 
 export type SetupProps = SetupState & {
+  notice?: ReactNode;
+  help?: CheckId;
   onChange: (draft: SetupDraft) => void;
   onSave: (draft: SetupDraft, destination: "exit" | "dashboard") => void;
   onAccount: (action: "connect" | "switch") => void;
@@ -168,6 +170,7 @@ export function Setup(props: SetupProps) {
             </h1>
             <p>{stepDetails[step][3]}</p>
           </div>
+          {props.notice}
           {step === "github" && <Account state={props} advance={advance} />}
           {step === "repository" && (
             <Repository state={props} advance={advance} />

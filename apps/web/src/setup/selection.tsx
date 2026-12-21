@@ -51,12 +51,11 @@ export function Account({ state, advance }: StepProps) {
 }
 
 export function Repository({ state, advance }: StepProps) {
-  const { draft, connected, checkout, onChange } = state;
+  const { draft, connected, checkout } = state;
   const [search, setSearch] = useState("");
   const matches = repository
     .toLowerCase()
     .includes(search.trim().toLowerCase());
-  const trial = draft.preset === "trial";
   return (
     <section className="setup-repository" aria-label="Repository and scope">
       <label className="setup-field">
@@ -94,6 +93,26 @@ export function Repository({ state, advance }: StepProps) {
         </code>
         <p>The isolated runner supports only this command.</p>
       </div>
+      <PresetFields state={state} />
+      <p className="setup-note">UTC · Local results only · No pull requests</p>
+      <button
+        type="button"
+        className="setup-primary"
+        disabled={!connected || !checkout || !matches}
+        onClick={() => advance(draft)}
+      >
+        Continue
+      </button>
+    </section>
+  );
+}
+
+export function PresetFields({ state }: Pick<StepProps, "state">) {
+  const { draft, onChange } = state;
+  const trial = draft.preset === "trial";
+  return (
+    <>
+      {" "}
       <fieldset className="setup-presets">
         <legend>Run preset</legend>
         <label className="setup-preset">
@@ -139,15 +158,6 @@ export function Repository({ state, advance }: StepProps) {
       ) : (
         <p>Modules · {modules.join(" and ")}</p>
       )}
-      <p className="setup-note">UTC · Local results only · No pull requests</p>
-      <button
-        type="button"
-        className="setup-primary"
-        disabled={!connected || !checkout || !matches}
-        onClick={() => advance(draft)}
-      >
-        Continue
-      </button>
-    </section>
+    </>
   );
 }

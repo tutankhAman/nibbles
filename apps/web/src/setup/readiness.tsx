@@ -22,6 +22,21 @@ const checkNames: Record<CheckId, string> = {
   sonar: "SonarQube project",
 };
 
+const guidance: Record<CheckId, string> = {
+  runner:
+    "Start the local runner with bun run nibbles runner in your configured terminal.",
+  omega:
+    "Check the runner’s Omega configuration and restart it when idle. This check sends no model prompt.",
+  tirion:
+    "Run tirion auth status chatgpt in your terminal and check the configured build model.",
+  baseline:
+    "Check Docker, the prepared checkout and the pinned main revision. Retry the full Vitest baseline in UTC.",
+  github:
+    "Use gh auth switch in your terminal. Confirm push access to the personal fork, then retry.",
+  sonar:
+    "Check that SonarQube analyzed the current main revision for both functions.",
+};
+
 const statusIcons = {
   pending: Circle,
   running: LoaderCircle,
@@ -44,6 +59,11 @@ function CheckRow({ state, id }: { state: SetupProps; id: CheckId }) {
           <span className="setup-optional">Optional</span>
         )}
         <span className="setup-check-status">{status}</span>
+        {state.help === id && status === "failed" && (
+          <p className="setup-note" role="status">
+            {guidance[id]}
+          </p>
+        )}
       </div>
       {status === "pending" && (
         <button
@@ -79,17 +99,30 @@ function CheckRow({ state, id }: { state: SetupProps; id: CheckId }) {
   );
 }
 
+export function CheckList({ state }: Pick<StepProps, "state">) {
+  return (
+    <>
+      <p className="setup-note">
+        The runner checks Omega configuration without sending a model prompt.
+        Tirion checks sign-in and the build model. The full Vitest baseline runs
+        in Docker in UTC.
+      </p>
+      <ul className="setup-check-list">
+        {checkIds.map((id) => (
+          <CheckRow key={id} id={id} state={state} />
+        ))}
+      </ul>
+    </>
+  );
+}
+
 export function Checks({ state, advance }: StepProps) {
   const ready = checksReady(state);
   const needed = checkIds.filter((id) => required(id, state.draft));
   const remaining = needed.filter((id) => checkStatus(state, id) !== "passed");
   return (
     <section className="setup-checks" aria-label="Setup checks">
-      <ul className="setup-check-list">
-        {checkIds.map((id) => (
-          <CheckRow key={id} id={id} state={state} />
-        ))}
-      </ul>
+      <CheckList state={state} />
       <div className="setup-progress" aria-live="polite">
         <p>
           {needed.length - remaining.length} of {needed.length} required checks
