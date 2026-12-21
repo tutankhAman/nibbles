@@ -1,0 +1,362 @@
+import { expect, test } from "bun:test";
+import { Sessions } from "./session";
+import { EventStreams } from "./events";
+import { recording, shiftId } from "./fixtures/recording";
+import { sessionSeconds } from "./loopback";
+
+const host = "127.0.0.1:3757";
+const origin = "http://" + host;
+function get(path = "/v1/session", cookie = "") {
+  return new Request(origin + path, { headers: { host, cookie } });
+}
+function post(
+  path: string,
+  body: BodyInit | null,
+  headers: Record<string, string> = {},
+  signal?: AbortSignal,
+) {
+  return new Request(origin + path, {
+    method: "POST",
+    headers: { host, origin, "content-type": "application/json", ...headers },
+    body,
+    signal,
+  });
+}
+function pair(code: string) {
+  return post("/v1/pair", JSON.stringify({ code }));
+}
+async function auth(sessions: Sessions, request: Request) {
+  const response = await sessions.route(request);
+  if (!response) throw Error("unhandled authentication path");
+  return response;
+}
+async function login(sessions: Sessions, code = sessions.issue()) {
+  const response = await auth(sessions, pair(code));
+  expect(response.status).toBe(200);
+  const header = response.headers.get("set-cookie")!;
+  const cookie = header.split(";")[0];
+  const { csrf } = (await response.json()) as { csrf: string };
+  return {
+    response,
+    header,
+    cookie,
+    csrf,
+    writes: { cookie, "x-nibbles-csrf": csrf },
+  };
+}
+function lease(sessions: Sessions, request: Request) {
+  const result = sessions.authorize(request);
+  if (result instanceof Response) throw Error("Expected a session lease");
+  return result;
+}
+async function denied(response: unknown, status = 403) {
+  expect(response).toBeInstanceOf(Response);
+  if (!(response instanceof Response)) throw Error();
+  expect(response.status).toBe(status);
+  expect(response.headers.has("set-cookie")).toBeFalse();
+  expect(response.headers.get("cache-control")).toContain("no-store");
+  expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(await response.json()).toEqual({
+    error: status === 401 ? "unauthorized" : "forbidden",
+  });
+}
+
+test("pairing uses an independent terminal code, session cookie and in-memory CSRF token", async () => {
+  const sessions = new Sessions(3757);
+  expect(sessions.local(get("/"))).toBeTrue();
+  expect(await sessions.route(get("/v1/shifts"))).toBeUndefined();
+  await denied(await auth(sessions, get()), 401);
+  const code = sessions.issue();
+  expect(code).toMatch(/^[0-9a-f]{32}$/);
+  const { response, header, cookie, csrf } = await login(sessions, code);
+  expect(header).toContain("SameSite=Strict");
+  expect(header).toContain("HttpOnly");
+  expect(header).toContain("Max-Age=" + sessionSeconds);
+  expect(response.headers.get("cache-control")).toContain("no-store");
+  expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(cookie).toMatch(/^nibbles_3757=[0-9a-f]{64}$/);
+  expect(csrf).toMatch(/^[0-9a-f]{64}$/);
+  expect(header).not.toContain(csrf);
+  expect(header).not.toContain(code);
+  expect(JSON.stringify(sessions)).not.toContain(csrf);
+  expect(JSON.stringify(sessions)).not.toContain(cookie.split("=")[1]);
+  const refresh = await auth(sessions, get("/v1/session", cookie));
+  expect(refresh.headers.has("set-cookie")).toBeFalse();
+  expect(await refresh.json()).toEqual({ csrf });
+  await denied(await auth(sessions, pair(code)));
+  const authorized = lease(sessions, get("/v1/shifts", cookie));
+  expect(authorized.active()).toBeTrue();
+  expect(JSON.stringify(authorized)).toBe("{}");
+});
+
+test("one code accepts exactly one simultaneous redemption and invalidates previous codes", async () => {
+  const sessions = new Sessions(3757);
+  const initial = sessions.issue();
+  const code = sessions.issue();
+  expect(code).not.toBe(initial);
+  await denied(await auth(sessions, pair(initial)));
+  const results = await Promise.all(
+    Array.from({ length: 4 }, () => auth(sessions, pair(code))),
+  );
+  expect(results.map((r) => r.status).sort((a, b) => a - b)).toEqual([
+    200, 403, 403, 403,
+  ]);
+  expect(results.filter((r) => r.headers.has("set-cookie"))).toHaveLength(1);
+});
+
+test("one pending code expires after two minutes or five failed guesses", async () => {
+  let now = 10000;
+  const sessions = new Sessions(3757, () => now);
+  const stale = sessions.issue();
+  now += 120000;
+  await denied(await auth(sessions, pair(stale)));
+  const code = sessions.issue();
+  const wrong = (code[0] === "f" ? "0" : "f") + code.slice(1);
+  for (let index = 0; index < 5; index++)
+    await denied(await auth(sessions, pair(wrong)));
+  await denied(await auth(sessions, pair(code)));
+  const next = sessions.issue();
+  now += 119999;
+  await login(sessions, next);
+});
+
+test("session lifetime is absolute and a clock rollback cannot revive access", async () => {
+  let now = 300000;
+  const sessions = new Sessions(3757, () => now);
+  const invalid = sessions.issue();
+  now -= 1;
+  await denied(await auth(sessions, pair(invalid)));
+  now += 1;
+  await denied(await auth(sessions, pair(invalid)));
+  const first = await login(sessions);
+  const view = lease(sessions, get("/v1/shifts", first.cookie));
+  now += sessionSeconds * 1000 - 1;
+  expect(view.active()).toBeTrue();
+  now += 1;
+  expect(view.active()).toBeFalse();
+  await denied(await auth(sessions, get("/v1/session", first.cookie)), 401);
+  const second = await login(sessions);
+  const active = lease(sessions, get("/v1/shifts", second.cookie));
+  now -= 1;
+  expect(active.active()).toBeFalse();
+  now += 1;
+  expect(active.active()).toBeFalse();
+});
+
+test("same-origin writes require both the cookie and matching CSRF token", async () => {
+  const sessions = new Sessions(3757);
+  const { cookie, csrf, writes } = await login(sessions);
+  const send = (headers: Record<string, string>) =>
+    post("/v1/shifts", "{}", headers);
+  expect(lease(sessions, send(writes)).active()).toBeTrue();
+  await denied(sessions.authorize(send({ "x-nibbles-csrf": csrf })), 401);
+  await denied(sessions.authorize(send({ cookie })));
+  await denied(sessions.authorize(send({ ...writes, origin: "null" })));
+  await denied(sessions.authorize(send({ ...writes, host: "localhost:3757" })));
+  await denied(
+    sessions.authorize(send({ ...writes, "x-nibbles-csrf": "invalid" })),
+  );
+  const duplicate = send(writes);
+  duplicate.headers.append("X-Nibbles-CSRF", csrf);
+  await denied(sessions.authorize(duplicate));
+  await denied(
+    sessions.authorize(send({ ...writes, cookie: cookie + "; " + cookie })),
+    401,
+  );
+  const old = lease(sessions, get("/v1/shifts", cookie));
+  const replacement = await login(sessions);
+  expect(old.active()).toBeFalse();
+  await denied(sessions.authorize(send(writes)), 401);
+  await denied(
+    sessions.authorize(
+      send({ cookie: replacement.cookie, "x-nibbles-csrf": csrf }),
+    ),
+  );
+});
+
+test("logout requires a protected, empty JSON object and invalidates outstanding leases", async () => {
+  const sessions = new Sessions(3757);
+  const { cookie, writes } = await login(sessions);
+  const view = lease(sessions, get("/v1/shifts", cookie));
+  await denied(await auth(sessions, post("/v1/logout", "{}", { cookie })));
+  await denied(await auth(sessions, post("/v1/logout", '{"x":true}', writes)));
+  expect(view.active()).toBeTrue();
+  const response = await auth(sessions, post("/v1/logout", "{}", writes));
+  expect(response.status).toBe(204);
+  expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+  expect(await response.text()).toBe("");
+  expect(view.active()).toBeFalse();
+  await denied(await auth(sessions, get("/v1/session", cookie)), 401);
+  const next = await login(sessions);
+  const code = sessions.issue();
+  sessions.revoke();
+  await denied(await auth(sessions, pair(code)));
+  await denied(await auth(sessions, get("/v1/session", next.cookie)), 401);
+});
+
+test("pairing accepts only a short unambiguous payload on its dedicated endpoint", async () => {
+  const sessions = new Sessions(3757);
+  const code = sessions.issue();
+  const body = JSON.stringify({ code });
+  for (const request of [
+    get("/v1/pair"),
+    get("/v1/logout"),
+    post("/v1/session", "{}"),
+    post("/v1/pair?code=" + code, body),
+    post("/v1/pair", body, { origin: "http://127.0.0.1:1234" }),
+    post("/v1/pair", body, { host: "localhost:3757" }),
+    post("/v1/pair", body, { "content-length": "1" }),
+    post("/v1/pair", body, { "content-length": "254" }),
+    post("/v1/pair", body, { "content-length": "257" }),
+    post("/v1/pair", null),
+    post("/v1/pair", body + " ".repeat(257)),
+    post("/v1/pair", new Uint8Array([255])),
+    post("/v1/pair", '{"code":"' + code + '","code":"' + code + '"}'),
+    post("/v1/pair", '{"other":true,"code":"' + code + '"}'),
+    post("/v1/pair", JSON.stringify([code])),
+    post("/v1/pair", body.slice(0, -1)),
+    post("/v1/pair", body, {}, AbortSignal.abort()),
+  ])
+    await denied(await auth(sessions, request));
+  const good = post("/v1/pair", ' { "code" : "' + code + '" } ');
+  expect((await auth(sessions, good)).status).toBe(200);
+});
+
+function pendingBody() {
+  const ready = Promise.withResolvers<void>();
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  let cancelled = false;
+  return {
+    body: new ReadableStream<Uint8Array>(
+      {
+        start(stream) {
+          controller = stream;
+        },
+        pull() {
+          ready.resolve();
+        },
+        cancel() {
+          cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    ),
+    waiting: ready.promise,
+    cancelled: () => cancelled,
+    finish(value: string) {
+      controller.enqueue(new TextEncoder().encode(value));
+      controller.close();
+    },
+  };
+}
+
+test("an interrupted body is discarded without consuming a valid pairing code", async () => {
+  const sessions = new Sessions(3757);
+  const code = sessions.issue();
+  const source = pendingBody();
+  const abort = new AbortController();
+  const pending = auth(
+    sessions,
+    post("/v1/pair", source.body, {}, abort.signal),
+  );
+  await source.waiting;
+  abort.abort("private");
+  await denied(await pending);
+  expect(source.cancelled()).toBeTrue();
+  await login(sessions, code);
+});
+
+test("a delayed request cannot redeem a superseded pairing code", async () => {
+  const sessions = new Sessions(3757);
+  const old = sessions.issue();
+  const source = pendingBody();
+  const pending = auth(sessions, post("/v1/pair", source.body));
+  await source.waiting;
+  const code = sessions.issue();
+  source.finish(JSON.stringify({ code: old }));
+  await denied(await pending);
+  await login(sessions, code);
+});
+
+test("a delayed logout cannot invalidate a replacement session", async () => {
+  const sessions = new Sessions(3757);
+  const previous = await login(sessions);
+  const source = pendingBody();
+  const pending = auth(
+    sessions,
+    post("/v1/logout", source.body, previous.writes),
+  );
+  await source.waiting;
+  const replacement = await login(sessions);
+  source.finish("{}");
+  await denied(await pending, 401);
+  expect(
+    lease(sessions, get("/v1/shifts", replacement.cookie)).active(),
+  ).toBeTrue();
+});
+
+test("a session lease expires on request cancellation or invalid time", async () => {
+  let now = 0;
+  const sessions = new Sessions(3757, () => now);
+  const { cookie } = await login(sessions);
+  const abort = new AbortController();
+  const current = lease(
+    sessions,
+    new Request(origin + "/v1/shifts", {
+      headers: { host, cookie },
+      signal: abort.signal,
+    }),
+  );
+  abort.abort();
+  expect(current.active()).toBeFalse();
+  const second = lease(sessions, get("/v1/shifts", cookie));
+  now = Number.NaN;
+  expect(second.active()).toBeFalse();
+  expect(() => sessions.issue()).toThrow();
+});
+
+test("logout fences a pending page of real recorded events", async () => {
+  const sessions = new Sessions(3757);
+  const { cookie, writes } = await login(sessions);
+  const request = get("/v1/shifts/" + shiftId + "/events?after=61", cookie);
+  const access = lease(sessions, request);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const stream = new EventStreams().response(
+    request,
+    shiftId,
+    {
+      status: async () => ({ shiftId, latest: recording.at(-1)!, ended: 1 }),
+      async events(after, limit) {
+        started.resolve();
+        await release.promise;
+        return recording.slice(after, after + limit);
+      },
+    },
+    access.active,
+  );
+  const received = stream.text();
+  await started.promise;
+  expect((await auth(sessions, post("/v1/logout", "{}", writes))).status).toBe(
+    204,
+  );
+  release.resolve();
+  expect(await received).toBe(
+    ': connected\n\nevent: expired\ndata: {"cursor":61}\n\n',
+  );
+});
+
+test("a body reader failure cannot leak its diagnostic or revoke the pending code", async () => {
+  const sessions = new Sessions(3757);
+  const code = sessions.issue();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.error(Error("private"));
+    },
+  });
+  await denied(await auth(sessions, post("/v1/pair", stream)));
+  const consumed = pair(code);
+  await consumed.text();
+  await denied(await auth(sessions, consumed));
+  await login(sessions, code);
+});
