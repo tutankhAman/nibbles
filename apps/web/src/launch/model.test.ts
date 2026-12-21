@@ -65,6 +65,7 @@ test("only enabled night shifts can request a positive draft allowance", () => {
 
 test("invalid settings cannot pass even with a matching readiness key", () => {
   const invalid: LaunchSettings[] = [
+    { ...night, onUncertainModel: "scan" },
     { ...night, modules: [] },
     { ...night, modules: [...night.modules, night.modules[0]!] },
     { ...night, regionalModules: ["isMonday"] },

@@ -68,6 +68,8 @@ export function problem(
 ): string | null {
   if (s.mode !== "trial" && s.mode !== "shift")
     return "Choose a trial or shift";
+  if (s.onUncertainModel !== undefined)
+    return "Use a CLI plan to enable local scans after an unconfirmed request";
   if (s.output !== "local" && s.output !== "draft")
     return "Choose local or draft output";
   if (s.output === "draft" && draftEnabled !== true)
