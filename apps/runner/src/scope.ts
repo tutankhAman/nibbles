@@ -1,0 +1,57 @@
+import type { ModelProvider } from "@future-agi/omega-core";
+import { fingerprint } from "../../../packages/contracts/src";
+import { ledgerSql } from "../../../packages/storage/src/ledger";
+import { shiftSql } from "../../../packages/storage/src/shifts/registry";
+import { resultSql } from "../../../packages/storage/src/shifts/queue";
+import {
+  durableOmega,
+  omegaSql,
+  type DurableConfig,
+} from "../../../packages/workflows/src/durable";
+import {
+  investigate,
+  type Ports,
+} from "../../../packages/workflows/src/investigate";
+import { parseStudy } from "../../../packages/workflows/src/bundle";
+import type { Work } from "./work";
+
+export const migrations = [ledgerSql, shiftSql, resultSql, omegaSql] as const;
+export async function runScope(
+  work: Work,
+  provider: ModelProvider,
+  ports: Ports,
+  options: { drain?: AbortSignal; boundary?: DurableConfig["boundary"] } = {},
+) {
+  const { queue, lease, inputDigest, runId, sessionId } = work;
+  const durable = durableOmega(queue.db, {
+    runId,
+    sessionId,
+    inputDigest,
+    generation: lease.epoch,
+    assertActive: () => {
+      work.assertActive();
+    },
+    refFor: (node) => work.ref(node),
+    boundary: options.boundary,
+    checkpointed(checkpoint, step, phase) {
+      queue.append(lease, work.options.now(), {
+        kind: "checkpoint",
+        checkpoint,
+        jobId: lease.slot + ".omega",
+        inputDigest,
+        outcome: phase === "failed" ? "failed" : "succeeded",
+        message:
+          phase === "after_superstep" ? "Omega step " + step : "Omega " + phase,
+      });
+    },
+  });
+  const output = await investigate(work.scope, provider, ports, work, {
+    ...durable,
+    signal: work.options.signal,
+    drain: options.drain,
+  });
+  if (!output) return null;
+  if (work.ref("publish") !== fingerprint(output))
+    throw Error("Study mismatch");
+  return parseStudy(output);
+}
