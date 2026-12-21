@@ -348,3 +348,50 @@ test("cleanup remains mandatory for a failed terminal shift after supervisor res
   );
   expect(q.get(shiftId).state).toBe("failed");
 });
+
+test.each(["paused", "failed"])(
+  "a moved home cannot claim or clear the original %s workers",
+  async (state) => {
+    const { q, v, e, runtime } = fixture({
+      async reap() {
+        throw Error("Docker unavailable");
+      },
+    });
+    await e.boot();
+    const { shiftId } = e.start("one", plan);
+    if (state === "paused") e.act("pause", shiftId, "pause", 1);
+    await e.idle();
+    await e.close();
+    expect(q.get(shiftId).state).toBe(state);
+    let attempts = 0;
+    const moved = new Engine(
+      { ...v, root: v.root + "-moved" },
+      {
+        ...runtime,
+        async reap() {
+          attempts++;
+          return 0;
+        },
+      },
+    );
+    try {
+      await expect(moved.boot()).rejects.toThrow(
+        "Original runner directory required",
+      );
+      expect(attempts).toBe(0);
+      expect(moved.ready).toBeFalse();
+    } finally {
+      await moved.close();
+    }
+    const matching = new Engine(v, {
+      ...runtime,
+      async reap() {
+        attempts++;
+        return 0;
+      },
+    });
+    await matching.boot();
+    expect(attempts).toBe(1);
+    await matching.close();
+  },
+);

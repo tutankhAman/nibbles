@@ -52,11 +52,21 @@ export class Engine {
     clearTimeout(this.alarm);
     this.alarm = setTimeout(() => this.safePulse(), remaining);
   }
+  private verifyOrigin(shiftId: string) {
+    const row = this.vault.db
+      .query<{ origin: string }, [string]>(
+        "SELECT origin FROM worker_origins WHERE shiftId=?",
+      )
+      .get(shiftId);
+    if (row?.origin !== fingerprint(this.vault.root))
+      throw Error("Original runner directory required");
+  }
   private async retryCleanup() {
     const pending = this.vault.db
       .query<{ shiftId: string }, []>("SELECT shiftId FROM shift_cleanup")
       .all();
     for (const { shiftId } of pending) {
+      this.verifyOrigin(shiftId);
       const shift = this.queue.get(shiftId);
       await this.reap(shift);
       this.queue.atomic(() => {
@@ -73,6 +83,8 @@ export class Engine {
   }
   async boot() {
     if (this.started || this.closed) throw Error("Runner already booted");
+    const active = this.queue.active();
+    if (active) this.verifyOrigin(active.shiftId);
     await this.retryCleanup();
     const s = this.queue.restart(this.clock.now());
     if (s) {
@@ -85,7 +97,17 @@ export class Engine {
   }
   start(key: string, plan: unknown) {
     this.check();
-    const reply = this.queue.start(key, plan, this.clock.now());
+    const reply = this.queue.atomic(() => {
+      const result = this.queue.start(key, plan, this.clock.now());
+      if (result.kind === "accepted") {
+        this.vault.db
+          .query(
+            "INSERT INTO worker_origins(shiftId,origin) VALUES(?,?) ON CONFLICT DO NOTHING",
+          )
+          .run(result.shiftId, fingerprint(this.vault.root));
+      }
+      return result;
+    });
     if (reply.kind === "accepted" && reply.state === "preparing") {
       const s = this.queue.active();
       if (

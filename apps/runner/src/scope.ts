@@ -25,6 +25,7 @@ export const migrations = [
   resultSql,
   omegaSql,
   cleanupSql,
+  "CREATE TABLE worker_origins(shiftId TEXT PRIMARY KEY REFERENCES shifts, origin TEXT NOT NULL) STRICT;",
 ] as const;
 export async function runScope(
   work: Work,
