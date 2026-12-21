@@ -186,7 +186,7 @@ test("a control with no revision first reads the selected shift and rejects stal
   expect((await run("pause", id, "--key", "k")).code).toBe(0);
   expect(seen).toEqual([
     { op: "status", shiftId: id },
-    { op: "pause", shiftId: id, key: "k", revision: 1 },
+    { op: "pause", shiftId: id, key: "k", revision: 1, observed: true },
   ]);
   expect(
     (await run("end", id, "--revision", "2", "--key", "ending")).code,

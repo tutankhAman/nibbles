@@ -43,7 +43,13 @@ const request = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("history"), offset: count, limit }),
   z.strictObject({ op: z.literal("events"), shiftId, after: count, limit }),
   z.strictObject({ op: z.literal("start"), plan: planSchema, key }),
-  z.strictObject({ op: commands, shiftId, revision: count, key }),
+  z.strictObject({
+    op: commands,
+    shiftId,
+    revision: count,
+    key,
+    observed: z.literal(true).optional(),
+  }),
 ]);
 export type RequestData = z.infer<typeof request>;
 

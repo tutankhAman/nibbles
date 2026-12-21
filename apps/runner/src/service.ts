@@ -21,7 +21,13 @@ function dispatch(engine: Engine, req: RequestData) {
       if (req.plan.output !== "local") throw new RunnerError("invalid");
       return engine.start(req.key, req.plan);
     default:
-      return engine.act(req.key, req.shiftId, req.op, req.revision);
+      return engine.act(
+        req.key,
+        req.shiftId,
+        req.op,
+        req.revision,
+        req.observed,
+      );
   }
 }
 

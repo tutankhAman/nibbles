@@ -134,9 +134,22 @@ export class Engine {
     this.kick();
     return reply;
   }
-  act(key: string, id: string, action: Action, revision: number) {
+  act(
+    key: string,
+    id: string,
+    action: Action,
+    revision: number,
+    observed = false,
+  ) {
     this.check();
-    const reply = this.queue.act(key, id, action, revision, this.clock.now());
+    const reply = this.queue.act(
+      key,
+      id,
+      action,
+      revision,
+      this.clock.now(),
+      observed,
+    );
     this.sync(this.queue.active());
     this.kick();
     return reply;

@@ -93,8 +93,15 @@ export class Control extends Registry {
     action: Action,
     revision: number,
     now: number,
+    observed = false,
   ) {
-    return this.once(key, { shiftId, action, revision }, () => {
+    // A CLI read is a precondition on the initial action, not part of the user's command.
+    const request = {
+      shiftId,
+      action,
+      revision: observed ? "observed" : revision,
+    };
+    return this.once(key, request, () => {
       const s = this.timed(this.get(shiftId), now);
       if (s.revision !== revision) return receipt(s, "conflict");
       try {
