@@ -22,11 +22,13 @@ export const sonarSchema = z.strictObject({
 });
 export const dashboard = (pr: number) =>
   `https://sonarcloud.io/dashboard?id=${project}&pullRequest=${pr}`;
-const analysis = z.object({
+const metadata = z.object({
   branch: z.string(),
   target: z.string(),
   base: z.string(),
   url: z.string(),
+});
+const analysis = metadata.extend({
   commit: z.object({ sha }),
   status: z.object({ qualityGateStatus: z.string() }),
   analysisDate: z.string().min(1),
@@ -39,7 +41,11 @@ async function lookup(e: Expected, get: Get) {
     .parse(raw)
     .pullRequests.filter((row) => row.key === String(e.pr));
   if (rows.length > 1) throw Error();
-  if (rows.length) return analysis.parse(rows[0]);
+  const row = rows[0];
+  if (!row) return;
+  if (!("commit" in row || "analysisDate" in row || "status" in row))
+    return { ...metadata.parse(row), commit: null };
+  return analysis.parse(row);
 }
 
 type Lines = { first: number; last: number };
@@ -85,7 +91,7 @@ export async function quality(
   const row = await lookup(e, get);
   const result = (status: State, findings: z.infer<typeof finding>[] = []) => ({
     status,
-    revision: row?.commit.sha ?? null,
+    revision: row?.commit?.sha ?? null,
     url: dashboard(e.pr),
     findings,
   });
@@ -94,10 +100,11 @@ export async function quality(
     row.url !== `${fork}/pull/${e.pr}` ||
     row.target !== target.branch ||
     row.base !== target.branch ||
-    row.branch !== e.branch ||
-    row.commit.sha !== e.head
+    row.branch !== e.branch
   )
     return result("stale");
+  if (!row.commit) return result("pending");
+  if (row.commit.sha !== e.head) return result("stale");
   if (check !== "ready" && check !== "failed") return result(check);
   const gate = row.status.qualityGateStatus;
   if (check === "ready" && gate === "OK") return result("ready");

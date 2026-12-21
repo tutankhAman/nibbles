@@ -83,3 +83,36 @@ test("a new analysis appearing during issue lookup discards the findings", async
   expect(result.status).toBe("stale");
   expect(result.findings).toEqual([]);
 });
+
+test("a new draft listed before its first analysis waits for a matching commit", async () => {
+  const { row } = analysis();
+  const request = {
+    key: row.key,
+    branch: row.branch,
+    base: row.base,
+    target: row.target,
+    url: row.url,
+    contributors: [],
+  };
+  const incoming = async () => ({ pullRequests: [request] });
+  for (const status of ["ready", "failed", "pending", "missing"] as const)
+    expect(await quality(expected, status, incoming, lines)).toEqual({
+      status: "pending",
+      revision: null,
+      url: "https://sonarcloud.io/dashboard?id=tutankhAman_date-fns&pullRequest=1",
+      findings: [],
+    });
+  request.branch = "other";
+  expect((await quality(expected, "ready", incoming, lines)).status).toBe(
+    "stale",
+  );
+});
+test("partial analysis data cannot masquerade as a pending draft", async () => {
+  const { row } = analysis();
+  for (const key of ["analysisDate", "commit", "status"]) {
+    const partial = { ...row, [key]: undefined };
+    await expect(
+      quality(expected, "pending", async () => ({ pullRequests: [partial] })),
+    ).rejects.toThrow();
+  }
+});
