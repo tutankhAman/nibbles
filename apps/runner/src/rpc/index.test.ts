@@ -20,6 +20,8 @@ import {
   Registry,
   shiftSql,
 } from "../../../../packages/storage/src/shifts/registry";
+import { challenges, channel } from "./channel";
+import { endpoint } from "./endpoint";
 import {
   RunnerError,
   sendRunner,
@@ -93,6 +95,100 @@ test("client does not follow redirects or leak an aborted request to another ser
     await target.stop(true);
   }
 });
+
+test("a stale port receives no capability or command and cannot spoof success", async () => {
+  const requests: string[] = [];
+  const token = "a".repeat(64),
+    shiftId = crypto.randomUUID(),
+    key = "private.control";
+  const stale = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      requests.push(
+        JSON.stringify(Object.fromEntries(request.headers)) +
+          (await request.text()),
+      );
+      return Response.json({
+        kind: "accepted",
+        state: "pausing",
+        shiftId,
+        revision: 2,
+      });
+    },
+  });
+  try {
+    writeFileSync(file, JSON.stringify({ port: stale.port, token }), {
+      mode: 0o600,
+    });
+    const outcome = await sendRunner(root, {
+      op: "pause",
+      shiftId,
+      key,
+      revision: 1,
+    }).catch((error) => error);
+    expect(requests).toHaveLength(1);
+    for (const privateText of [token, shiftId, key, '"op"', '"revision"'])
+      expect(requests[0].includes(privateText)).toBe(false);
+    expect(outcome).toBeInstanceOf(RunnerError);
+  } finally {
+    await stale.stop(true);
+  }
+});
+
+test("concurrent clients authenticate independent requests", async () => {
+  const handle = mock(() => health);
+  server = serveRunner(root, handle);
+  const responses = await Promise.all(
+    Array.from({ length: 20 }, () => sendRunner(root, { op: "health" })),
+  );
+  expect(responses.every((r) => r.pid === health.pid)).toBe(true);
+  expect(handle).toHaveBeenCalledTimes(20);
+});
+
+test("the client verifies the command reply even after a successful probe", async () => {
+  const token = "b".repeat(64);
+  let commands = 0;
+  const peer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const link = channel(token, new URL(request.url));
+      const { packet } = link.receive(await request.json());
+      if (!packet.ticket)
+        return Response.json(link.respond(packet, 200, "c".repeat(64)));
+      commands++;
+      return Response.json(health);
+    },
+  });
+  try {
+    writeFileSync(file, JSON.stringify({ port: peer.port, token }), {
+      mode: 0o600,
+    });
+    await expect(sendRunner(root, { op: "health" })).rejects.toThrow(
+      "Runner unavailable",
+    );
+    expect(commands).toBe(1);
+  } finally {
+    await peer.stop(true);
+  }
+});
+
+test("challenges are short-lived, single-use and bounded", () => {
+  const tickets = challenges(8000);
+  const id = tickets.issue();
+  for (let i = 1; i < 256; i++) tickets.issue();
+  expect(() => tickets.issue()).toThrow();
+  expect(tickets.consume(id)).toBeTrue();
+  expect(tickets.consume(id)).toBeFalse();
+  expect(tickets.issue()).toHaveLength(64);
+  const expired = challenges(0);
+  const stale = expired.issue();
+  expired.issue();
+  expect(expired.consume(stale)).toBeFalse();
+  expect(expired.consume(expired.issue())).toBeFalse();
+});
+
 beforeEach(() => {
   root = mkdtempSync(join(realpathSync(tmpdir()), "rpc-"));
   file = join(root, "runner.json");
@@ -105,6 +201,98 @@ afterEach(async () => {
 function descriptor(): { port: number; token: string } {
   return JSON.parse(readFileSync(file, "utf8"));
 }
+
+function client() {
+  const { port, token } = descriptor();
+  const url = endpoint(port);
+  const link = channel(token, url);
+  const post = (packet: unknown) =>
+    fetch(url, {
+      method: "POST",
+      proxy: false,
+      redirect: "error",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(packet),
+    });
+  async function issue() {
+    const packet = link.request();
+    const response = await post(packet);
+    expect(response.status).toBe(200);
+    return link.verify(packet, response.status, await response.json());
+  }
+  return { link, post, issue, url };
+}
+
+test("only one authenticated request can use a challenge and open its reply", async () => {
+  const handle = mock(() => health);
+  server = serveRunner(root, handle);
+  const { link, post, issue, url } = client();
+  const body = JSON.stringify({ op: "health" });
+  const id = await issue();
+  const packet = link.request(body, id);
+  const other = link.request(body, id);
+  const invalid = [
+    link.request(body),
+    { ...packet, ticket: await issue() },
+    { ...packet, payload: packet.payload + "=" },
+    channel("d".repeat(64), url).request(body, id),
+  ];
+  for (const request of invalid) {
+    const response = await post(request);
+    expect(response.status).toBe(403);
+    expect(await response.text()).toBe("");
+  }
+  const response = await post(packet);
+  expect(response.status).toBe(200);
+  const raw = await response.json();
+  expect(JSON.stringify(raw)).not.toContain('"ready"');
+  expect(JSON.stringify(raw)).not.toContain(descriptor().token);
+  expect(JSON.parse(link.verify(packet, 200, raw))).toEqual(health);
+  expect(() => link.verify(other, 200, raw)).toThrow();
+  expect(() => link.verify(packet, 500, raw)).toThrow();
+  expect(() => link.receive({ ticket: id, payload: raw })).toThrow();
+  expect((await post(packet)).status).toBe(403);
+  expect((await post(other)).status).toBe(403);
+  expect(handle).toHaveBeenCalledTimes(1);
+});
+
+test("authenticated malformed commands fail before dispatch", async () => {
+  const handle = mock(() => health);
+  server = serveRunner(root, handle);
+  const { link, post, issue } = client();
+  for (const body of [
+    "not json",
+    '{"op":"health","__proto__":{}}',
+    '{"op":"start","plan":{"constructor":{}}}',
+    '{"op":"ignored"}',
+  ]) {
+    const packet = link.request(body, await issue());
+    const response = await post(packet);
+    expect(response.status).toBe(400);
+    const raw = await response.json();
+    expect(JSON.parse(link.verify(packet, 400, raw))).toEqual({
+      error: "invalid",
+    });
+  }
+  expect(handle).not.toHaveBeenCalled();
+});
+
+test("the command limit applies to decrypted UTF-8 bytes", async () => {
+  const handle = mock(() => health);
+  server = serveRunner(root, handle);
+  const { link, post, issue } = client();
+  const json = '{"op":"health"}';
+  const atLimit = json.padEnd(128 * 1024);
+  const packet = link.request(atLimit, await issue());
+  const response = await post(packet);
+  expect(response.status).toBe(200);
+  expect(JSON.parse(link.verify(packet, 200, await response.json()))).toEqual(
+    health,
+  );
+  const oversized = await post(link.request(atLimit + " ", await issue()));
+  expect(oversized.ok).toBeFalse();
+  expect(handle).toHaveBeenCalledTimes(1);
+});
 
 test("the loopback server uses a private rotating capability and cleans up only its descriptor", async () => {
   const handle = mock(() => health);
@@ -149,28 +337,28 @@ test("requests must be local authenticated POST JSON without an Origin", async (
   const handle = mock(() => health);
   server = serveRunner(root, handle);
   const { port, token } = descriptor();
-  const url = `http://127.0.0.1:${port}/rpc`;
+  const url = endpoint(port);
   const request = (
     body: string | undefined,
     headers: Record<string, string> = {},
     path = "",
   ) =>
-    fetch(url + path, {
+    fetch(url.href + path, {
       method: body === undefined ? "GET" : "POST",
       proxy: false,
       headers: {
         "content-type": "application/json",
-        authorization: "Bearer " + token,
         ...headers,
       },
       body,
     });
-  const ok = JSON.stringify({ op: "health" });
+  const ok = JSON.stringify(channel(token, url).request());
   const replies = [
     request(undefined),
     request(ok, { origin: "null" }),
     request(ok, { host: "localhost:" + port }),
     request(ok, { authorization: "Bearer incorrect" }),
+    request('{"op":"health"}', { authorization: "Bearer " + token }),
     request(ok, { "content-type": "text/plain" }),
     request(ok, {}, "?unsafe"),
     request("not json"),

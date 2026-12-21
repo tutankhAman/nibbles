@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { challenges, channel, payloadLimit, ticket } from "./channel";
 import { endpoint, listenAddress } from "./endpoint";
 import { advertisement, discover } from "./descriptor";
 import {
@@ -15,6 +15,11 @@ export { RunnerError, type RequestData } from "./protocol";
 
 const maxBody = 128 * 1024;
 const maxReply = 2 * 1024 * 1024;
+const maxProbe = 256;
+const maxEnvelope =
+  payloadLimit(maxBody) +
+  JSON.stringify({ ticket: "0".repeat(64), payload: "" }).length;
+const maxResponse = payloadLimit(maxReply) + 2; // JSON string quotes
 const deadline = 8000;
 const headers = {
   "cache-control": "no-store",
@@ -32,7 +37,7 @@ async function read(body: ReadableStream<Uint8Array> | null, maximum: number) {
   try {
     while (true) {
       const { value, done } = await reader.read();
-      if (done) return parseJson(text + decoder.decode());
+      if (done) return text + decoder.decode();
       size += value.byteLength;
       if (size > maximum) throw new RunnerError("invalid");
       text += decoder.decode(value, { stream: true });
@@ -42,38 +47,58 @@ async function read(body: ReadableStream<Uint8Array> | null, maximum: number) {
   }
 }
 
-function authorize(request: Request, port: number, auth: Buffer) {
-  const expected = endpoint(port);
+function allowed(request: Request, expected: URL) {
   const h = request.headers;
-  if (
-    request.method !== "POST" ||
-    request.url !== expected.href ||
-    h.get("host") !== expected.host ||
-    h.has("origin") ||
-    h.get("content-type") !== "application/json" ||
-    h.has("content-encoding")
-  )
-    return false;
-  const supplied = Buffer.from(h.get("authorization") ?? "");
-  return supplied.length === auth.length && timingSafeEqual(supplied, auth);
+  return (
+    request.method === "POST" &&
+    request.url === expected.href &&
+    h.get("host") === expected.host &&
+    !h.has("origin") &&
+    !h.has("authorization") &&
+    h.get("content-type") === "application/json" &&
+    !h.has("content-encoding")
+  );
 }
 
-function reject(error: unknown) {
-  const { code } = publicError(error);
-  const status = code === "invalid" ? 400 : 500;
-  return Response.json({ error: code }, { status, headers });
+function reject() {
+  return new Response(null, { status: 403, headers });
 }
 
-async function dispatch(request: Request, handle: Handle, signal: AbortSignal) {
-  const data = parseRequest(await read(request.body, maxBody));
-  signal.throwIfAborted();
-  const output = reply(data, await handle(data));
-  const bytes = JSON.stringify(output);
-  if (Buffer.byteLength(bytes) > maxReply) throw new RunnerError("failed");
-  return new Response(bytes, { headers });
+function receiver(token: string, handle: Handle) {
+  const tickets = challenges(deadline);
+  return async (request: Request, url: URL, signal: AbortSignal) => {
+    const link = channel(token, url);
+    const raw = await read(request.body, maxEnvelope);
+    const { packet, body } = link.receive(parseJson(raw));
+    signal.throwIfAborted();
+    const respond = (text: string, status = 200) =>
+      Response.json(link.respond(packet, status, text), { status, headers });
+    if (!packet.ticket) {
+      if (body || raw.length > maxProbe) return reject();
+      return respond(tickets.issue());
+    }
+    if (!tickets.consume(packet.ticket) || Buffer.byteLength(body) > maxBody)
+      return reject();
+    try {
+      const data = parseRequest(parseJson(body));
+      const output = JSON.stringify(reply(data, await handle(data)));
+      if (Buffer.byteLength(output) > maxReply) throw new RunnerError("failed");
+      return respond(output);
+    } catch (error) {
+      const { code } = publicError(error);
+      return respond(
+        JSON.stringify({ error: code }),
+        code === "invalid" ? 400 : 500,
+      );
+    }
+  };
 }
 
-async function timed(request: Request, handle: Handle) {
+async function timed(
+  request: Request,
+  url: URL,
+  dispatch: ReturnType<typeof receiver>,
+) {
   const controller = new AbortController();
   const timeout = setTimeout(controller.abort.bind(controller), deadline);
   const signal = AbortSignal.any([controller.signal, request.signal]);
@@ -81,9 +106,9 @@ async function timed(request: Request, handle: Handle) {
     const expired = new Promise<never>((_, reject) =>
       signal.addEventListener("abort", reject, { once: true }),
     );
-    return await Promise.race([dispatch(request, handle, signal), expired]);
-  } catch (error) {
-    return reject(error);
+    return await Promise.race([dispatch(request, url, signal), expired]);
+  } catch {
+    return reject();
   } finally {
     clearTimeout(timeout);
   }
@@ -92,18 +117,18 @@ async function timed(request: Request, handle: Handle) {
 export function serveRunner(home: string, handle: Handle) {
   try {
     const ad = advertisement(home);
-    const auth = Buffer.from("Bearer " + ad.token);
+    const dispatch = receiver(ad.token, handle);
     const server = Bun.serve({
       hostname: listenAddress,
       port: 0,
       development: false,
       reusePort: false,
-      maxRequestBodySize: maxBody,
+      maxRequestBodySize: maxEnvelope,
       idleTimeout: 10,
       fetch(request, server) {
-        if (!server.port || !authorize(request, server.port, auth))
-          return new Response(null, { status: 403, headers });
-        return timed(request, handle);
+        if (!server.port) return reject();
+        const url = endpoint(server.port);
+        return allowed(request, url) ? timed(request, url, dispatch) : reject();
       },
       error: reject,
     });
@@ -129,6 +154,32 @@ export function serveRunner(home: string, handle: Handle) {
   }
 }
 
+async function exchange(home: string, body: string, parent?: AbortSignal) {
+  const { token, port } = discover(home);
+  const url = endpoint(port);
+  const link = channel(token, url);
+  const timeout = AbortSignal.timeout(deadline);
+  const signal = parent ? AbortSignal.any([parent, timeout]) : timeout;
+  async function post(packet: ReturnType<typeof link.request>, limit: number) {
+    signal.throwIfAborted();
+    const response = await fetch(url, {
+      method: "POST",
+      redirect: "error",
+      proxy: false,
+      credentials: "omit",
+      signal,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(packet),
+    });
+    const raw = parseJson(await read(response.body, limit));
+    return { ok: response.ok, text: link.verify(packet, response.status, raw) };
+  }
+  const probe = await post(link.request(), maxProbe);
+  if (!probe.ok) throw new RunnerError("unavailable");
+  const challenge = ticket.parse(probe.text);
+  return post(link.request(body, challenge), maxResponse);
+}
+
 export function sendRunner<T extends RequestData>(
   home: string,
   request: T,
@@ -142,25 +193,10 @@ export async function sendRunner(
   const data = parseRequest(request);
   const body = JSON.stringify(data);
   if (Buffer.byteLength(body) > maxBody) throw new RunnerError("invalid");
-  try {
-    const { token, port } = discover(home);
-    const timeout = AbortSignal.timeout(deadline);
-    const response = await fetch(endpoint(port), {
-      method: "POST",
-      redirect: "error",
-      proxy: false,
-      credentials: "omit",
-      headers: {
-        "content-type": "application/json",
-        authorization: "Bearer " + token,
-      },
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      body,
-    });
-    const raw = await read(response.body, maxReply);
-    if (!response.ok) throw decodeError(raw);
-    return reply(data, raw);
-  } catch (error) {
-    throw publicError(error, "unavailable");
-  }
+  const response = await exchange(home, body, signal).catch(() => {
+    throw new RunnerError("unavailable");
+  });
+  const raw = parseJson(response.text);
+  if (!response.ok) throw decodeError(raw);
+  return reply(data, raw);
 }
