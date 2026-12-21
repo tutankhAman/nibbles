@@ -109,8 +109,12 @@ test("timeout kills an orphan holding inherited output pipes", async () => {
   expect(await Bun.file(join(cwd, "survived")).exists()).toBe(false);
 });
 
-for (const file of ["missing-private", "invalid\0private", ""]) {
-  test("sanitizes launch errors", async () => {
+for (const [label, file] of [
+  ["missing binary", "missing-private"],
+  ["embedded NUL", "invalid\0private"],
+  ["empty argv", ""],
+]) {
+  test(`sanitizes launch errors for ${label}`, async () => {
     await expect(
       execute({
         argv: file ? [join(cwd, file)] : [],
@@ -121,3 +125,21 @@ for (const file of ["missing-private", "invalid\0private", ""]) {
     ).rejects.toThrow(/^Command failed$/);
   });
 }
+
+test("invalid resource limits fail without launching a child", async () => {
+  const marker = "unsafe";
+  const badLimits = [
+    { maxBytes: Number.NaN },
+    { maxBytes: Infinity },
+    { maxBytes: -1 },
+    { timeoutMs: 0 },
+    { timeoutMs: Infinity },
+    { timeoutMs: 2 ** 31 },
+  ];
+  for (const limits of badLimits) {
+    await expect(
+      run(`require('node:fs').writeFileSync('${marker}', '')`, limits),
+    ).rejects.toThrow(/^Invalid command limits$/);
+  }
+  expect(await Bun.file(join(cwd, marker)).exists()).toBe(false);
+});

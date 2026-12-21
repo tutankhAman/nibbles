@@ -27,6 +27,14 @@ export const execute: Execute = async ({
   maxBytes = 2 * 1024 * 1024,
 }) => {
   if (signal?.aborted) throw new Error("Command aborted");
+  if (
+    !Number.isSafeInteger(maxBytes) ||
+    maxBytes < 0 ||
+    !Number.isFinite(timeoutMs) ||
+    timeoutMs <= 0 ||
+    timeoutMs > 2_147_483_647
+  )
+    throw new Error("Invalid command limits");
   let child: ChildProcessWithoutNullStreams;
   try {
     child = spawn(argv[0], argv.slice(1), { cwd, env, detached: true });
