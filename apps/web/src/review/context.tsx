@@ -50,6 +50,13 @@ type ChecksProps = {
 export function RecordedChecks({ report, sample, publication }: ChecksProps) {
   const { module, timezone, gate, head, state, round } = publication;
   const link = sample === false ? reviewLink(publication, report) : null;
+  const stopped = report.checks.publications.find(
+    (row) =>
+      row.preWrite &&
+      row.slot === publication.slot &&
+      row.key === publication.key &&
+      row.parent === head,
+  );
   const counts = new Map<string, number>();
   for (const { status } of gate?.checks ?? []) {
     counts.set(status, (counts.get(status) ?? 0) + 1);
@@ -97,6 +104,16 @@ export function RecordedChecks({ report, sample, publication }: ChecksProps) {
           View PR #{publication.pr}
           <ArrowUpRight size={16} aria-hidden="true" />
         </a>
+      )}
+      {stopped && (
+        <section className="ev-blockers">
+          <h3>Unpushed repair</h3>
+          <p>
+            Repair {stopped.round} ·{" "}
+            <code className="ev-mono">{stopped.head.slice(0, 8)}</code> ·{" "}
+            {stopped.state === "blocked" ? "Blocked" : "Stopped"} before push
+          </p>
+        </section>
       )}
     </div>
   );

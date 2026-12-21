@@ -62,3 +62,22 @@ test("a newer repair supersedes the original link even when its URL is absent", 
   expect(reviewLink(later, repaired)).toBe(row.url);
   expect(reviewLink(row, replaced(row, { ...later, url: null }))).toBeNull();
 });
+
+test("only an explicit stop before push lets the previous revision keep its PR", () => {
+  const next = {
+    ...row,
+    round: 1,
+    head: "e".repeat(40),
+    state: "prepared" as const,
+    gate: null,
+    gateRef: null,
+  };
+  const stopped = { ...next, preWrite: true as const };
+  const beforePush = replaced(row, stopped);
+  expect(reviewLink(row, beforePush)).toBe(row.url);
+  expect(reviewLink(stopped, beforePush)).toBeNull();
+  expect(reviewLink(row, replaced(row, next))).toBeNull();
+  expect(
+    reviewLink(row, replaced(row, { ...next, state: "uncertain" })),
+  ).toBeNull();
+});

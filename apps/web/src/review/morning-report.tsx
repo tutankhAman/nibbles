@@ -1,5 +1,6 @@
 import { ArrowRight, Download, History, MoveRight } from "lucide-react";
 import { count, label, RecordedChecks, ShiftMeta } from "./context";
+import { latestPublished } from "./link";
 import type { MorningReportProps } from "./types";
 import { Usage } from "./usage";
 
@@ -77,9 +78,7 @@ export function MorningReport(props: MorningReportProps) {
     ["Recoveries", count(runtime.recoveries)],
   ] as const;
 
-  const latest = new Map(
-    checks.publications.map((entry) => [entry.key, entry]),
-  );
+  const latest = latestPublished(checks.publications);
   const { highlights } = report;
   const incomplete = report.state === "partial" || report.state === "failed";
 

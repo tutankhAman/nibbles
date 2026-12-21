@@ -2,10 +2,21 @@ import type { Report } from "../../../runner/src/report";
 
 export type Publication = Report["checks"]["publications"][number];
 
+export function latestPublished(
+  publications: readonly Publication[],
+): Map<number, Publication> {
+  const latest = new Map<number, Publication>();
+  for (const row of publications) {
+    if (row.preWrite !== true) latest.set(row.slot, row);
+  }
+  return latest;
+}
+
 export function latestPublication(publication: Publication, report: Report) {
-  return report.checks.publications.findLast(
-    (row) => row.slot === publication.slot && row.key === publication.key,
+  const latest = latestPublished(report.checks.publications).get(
+    publication.slot,
   );
+  return latest?.key === publication.key ? latest : undefined;
 }
 
 export function reviewLink(
@@ -15,6 +26,7 @@ export function reviewLink(
   const { plan, checks } = report;
   const { pr, state, head, branch, gate } = publication;
   if (
+    publication.preWrite === true ||
     plan.output !== "draft" ||
     checks.output !== "draft" ||
     checks.shiftId !== report.shiftId ||
