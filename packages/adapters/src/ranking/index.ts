@@ -87,7 +87,7 @@ function assess({ module, signals, changes, survivors }: Input, index: number) {
 }
 
 function order(entries: Input[]) {
-  const weighted = entries.map(assess);
+  const weighted = entries.map((entry, index) => assess(entry, index));
   for (const factor of factors) {
     weighted.sort(
       (a, b) =>
@@ -128,11 +128,13 @@ export function orderModules(
   return { version: 1, rows: order(z.array(input).parse(entries)) };
 }
 
+const rankingReaders = { tree: readTree, changes: readChanges };
+
 export async function rankModules(
   modules: string[],
   history: Record<string, number>,
   { root, signal }: { root: string; signal?: AbortSignal },
-  readers = { tree: readTree, changes: readChanges },
+  readers = rankingReaders,
 ): Promise<Ranking> {
   signal?.throwIfAborted();
   const names = planSchema.shape.modules.parse(modules);
