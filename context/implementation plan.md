@@ -252,7 +252,11 @@ Exercise every setup step, back and refresh, sample isolation, failure repair an
 
 **Size the workload from the rehearsal.** Measure throughput in unique eligible modules or batches, peak memory, model usage and retries. Multiply the fastest sustained rate by the [required uninterrupted duration](problem.md) in matching units and add a 25% workload margin. Estimate spend from the observed high-cost interval. Fit both inside the chosen limits. Generate a fresh queue from authorized, unprocessed modules and keep a reserve of additional eligible modules.
 
-If the forecast is short, broaden the real scope in advance to more date-fns modules, boundary families and documented invariants. Exclude generated wrappers and vendor files unless they supply distinct behavior. A fast early finish is a short run. Keep the log and reassess the workload. Never pad it with idle waits, repeated identical tasks or simulated timestamps.
+**Target decision** · Keep the date-fns fork if the pinned baseline passes, an independent replay proves a gap and the full workflow meets the workload and cost checks above. The [interval test suite](https://github.com/date-fns/date-fns/blob/a9739fb3e5384a810e90d7376446f6d84ecc5029/pkgs/core/src/isWithinInterval/test.ts) is a useful rehearsal case. Reserve fresh modules for the qualifying run. Count timeouts separately from surviving mutations.
+
+If the forecast is short, broaden the real scope in advance to calendar arithmetic, month boundaries and time zone transitions in date-fns. Exclude generated wrappers and vendor files unless they supply distinct behavior. If that scope still falls short, evaluate a personal fork of [Remeda](https://github.com/remeda/remeda/blob/main/packages/remeda/package.json) as a separate candidate. Repeat setup, baseline, independent proof, applicable CI and SonarQube checks, and the measured rehearsal before switching. Freeze one target per run and keep evidence separate.
+
+A fast early finish is a short run. Keep the log and reassess the workload. Never pad it with idle waits, repeated identical tasks or simulated timestamps.
 
 **Measure the interface.** Check p95 time to usable Home under 1 s, p95 commit-to-screen latency under 250 ms and p95 local queue restoration under 10 s on healthy storage. Target an initial JS bundle under 200 KiB gzip. Profile long logs and chart scrolling. Record sample counts and conditions. Separate provider delays from local recovery.
 
