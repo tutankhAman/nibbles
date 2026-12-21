@@ -126,3 +126,61 @@ test.each([
     }
   },
 );
+
+test.each(["after-artifact-flush", "before-result"])(
+  "a planner killed at %s stays reserved without redispatch",
+  async (point) => {
+    const { queue, vault, prepare, run, calls } = interrupt(point, "planner");
+    try {
+      const cost = {
+        requests: 0,
+        tokens: 0,
+        reservedRequests: 1,
+        reservedTokens: 8192,
+      };
+      expect(queue.ledger.totals(id)).toMatchObject({ ...cost, unknown: 0 });
+      queue.restart(Date.now());
+      const held = { ...cost, unknown: 1 };
+      expect(queue.ledger.totals(id)).toMatchObject(held);
+      const work = prepare();
+      await expect(run(work)).rejects.toThrow();
+      expect(work.failure).toBe("held");
+      expect(work.ref("planner")).toBeUndefined();
+      expect(work.ref("scan")).toBeUndefined();
+      expect(calls).toEqual([]);
+      expect(queue.ledger.totals(id)).toMatchObject(held);
+    } finally {
+      vault.close();
+    }
+  },
+);
+
+test("a committed planner response survives a missing Omega checkpoint", async () => {
+  const { queue, vault, prepare, run, calls } = interrupt(
+    "after-result",
+    "planner",
+  );
+  try {
+    const ref = queue.ledger.ref(id, "0.planner");
+    expect(ref).toBeDefined();
+    expect(queue.ledger.totals(id)).toMatchObject({
+      requests: 1,
+      tokens: 7,
+      unknown: 0,
+    });
+    queue.restart(Date.now());
+    const study = await run(prepare());
+    expect(fingerprint(study)).toBe(reference);
+    expect(calls).toEqual(full.slice(1));
+    expect(queue.ledger.totals(id)).toMatchObject(charges);
+    expect(queue.events(id)).toContainEqual(
+      expect.objectContaining({
+        jobId: "0.planner",
+        outcome: "skipped",
+        resultRef: ref,
+      }),
+    );
+  } finally {
+    vault.close();
+  }
+});
