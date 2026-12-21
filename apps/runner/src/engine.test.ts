@@ -1195,6 +1195,39 @@ function attemptDraft(authorize: () => Promise<void>): Publish {
   };
 }
 
+test.each([
+  [19, "preflight", 1],
+  [20, "deadline", 0],
+  [30, "deadline", 0],
+] as const)(
+  "blocked fork authorization respects the monotonic deadline without a pulse (+%i ms)",
+  async (offset, reason, accepted) => {
+    const { q, e, saved, tick, ahead } = withDraft(
+      attemptDraft(() => {
+        tick(299980);
+        ahead(offset);
+        return checkBase(async () => ({
+          name: "main",
+          protected: true,
+          commit: { sha: target.baseSha },
+        }));
+      }),
+    );
+    await e.boot();
+    const { shiftId } = e.start("fork", draftPlan);
+    await e.idle();
+    expect(q.get(shiftId)).toMatchObject({
+      state: "partial",
+      reason,
+      accepted,
+    });
+    expect(saved).toHaveLength(1);
+    expect(q.results(shiftId).map((r) => r.ref)).toEqual(accepted ? saved : []);
+    expect(q.ledger.intent(shiftId, "0.fork.0.push")).toBeUndefined();
+    expect(new Publications(q).entries(shiftId)[0].state).toBe("blocked");
+  },
+);
+
 test("a blocked fork check before any write allows a fresh approved shift to retry", async () => {
   let attempts = 0;
   const { q, e } = withDraft(

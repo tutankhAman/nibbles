@@ -27,6 +27,7 @@ export type WorkOptions = {
   signal?: AbortSignal;
   signals?: Signals;
   onLeaseLost?: () => void;
+  mayPublish?: () => boolean;
   boundary?: (at: "before-result" | "after-result", step: string) => void;
 };
 type Active = { step: Step; claim: Claim; digest: string; start: number };
@@ -91,6 +92,7 @@ export class Work implements Tasks {
   stopForFork(now: number) {
     const { queue, lease } = this;
     queue.atomic(() => {
+      if (this.options.mayPublish?.() === false) return;
       const ref = this.ref("publish");
       if (!ref) throw Error("Missing committed study");
       // Publication events are the exact proof of whether a write was attempted.

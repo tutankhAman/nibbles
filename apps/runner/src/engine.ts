@@ -507,6 +507,7 @@ export class Engine {
     this.drain = new AbortController();
     const work = new Work(this.queue, this.vault, s, {
       now: this.clock.now,
+      mayPublish: () => this.mayPublish(s.shiftId),
       signal: this.abort.signal,
       signals: this.signals?.get(scheduledWork(s, s.slot).module),
       onLeaseLost: () => {
