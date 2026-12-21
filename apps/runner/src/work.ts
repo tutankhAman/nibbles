@@ -103,6 +103,23 @@ export class Work implements Tasks {
       !this.live || this.queue.ledger.heartbeat(this.live, this.options.now())
     );
   }
+  async external<T>(claim: Claim, action: () => Promise<T>): Promise<T> {
+    if (this.live || claim.shiftId !== this.lease.shiftId) this.reject("busy");
+    this.live = claim;
+    try {
+      return await action();
+    } catch (error) {
+      if (error instanceof LeaseLostError) this.lost(error);
+      throw error;
+    } finally {
+      this.live = undefined;
+    }
+  }
+  private lost(error: LeaseLostError): never {
+    this.failure = "expired";
+    this.options.onLeaseLost?.();
+    throw error;
+  }
   private begin(step: Step) {
     const { queue, lease: s } = this;
     const digest = fingerprint({ input: this.inputDigest, step });
@@ -113,11 +130,7 @@ export class Work implements Tasks {
       const now = this.options.now(),
         jobId = s.slot + "." + step.key;
       const { ledger } = queue;
-      if (
-        step.charge &&
-        !this.ref(step.key) &&
-        ledger.totals(s.shiftId).unknown
-      )
+      if (step.charge && !this.ref(step.key) && ledger.heldModel(s.shiftId))
         return { kind: "held" as const };
       const admission = ledger.begin({
         shiftId: s.shiftId,
@@ -179,11 +192,7 @@ export class Work implements Tasks {
       });
       if (result) options.boundary?.("before-result", job.step.key);
     });
-    if (lost) {
-      this.failure = "expired";
-      this.options.onLeaseLost?.();
-      throw lost;
-    }
+    if (lost) this.lost(lost);
   }
   private save<T>(job: Active, value: T): T {
     this.assertActive();
