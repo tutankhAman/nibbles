@@ -8,6 +8,7 @@ test("findings are bounded and paged by validated query fields", () => {
     offset: 0,
     limit: 100,
     module: "isWithinInterval",
+    metric: "verified",
     outcome: "Survived",
     review: "local",
   } as const;
@@ -17,6 +18,7 @@ test("findings are bounded and paged by validated query fields", () => {
     { limit: 101 },
     { limit: 0 },
     { limit: 1.5 },
+    { metric: "untrusted" },
     { module: "*" },
     { outcome: "verified" },
     { review: "unknown" },
@@ -54,10 +56,23 @@ test("a proof binds its finding to the requested mutation and exposes no proposa
     property,
     holdout,
     finding,
+    observations: [
+      {
+        slot: 0,
+        timezone,
+        outcome: mutation.status,
+        verdict: finding!.proof.verdict,
+        testId: finding!.patch.testId,
+      },
+    ],
   };
   expect(fingerprint(proofSchema.parse(data))).toBe(fingerprint(data));
   for (const invalid of [
     { version: 2 },
+    { observations: [] },
+    { observations: [...data.observations, ...data.observations] },
+    { observations: [{ ...data.observations[0], slot: 1 }] },
+    { observations: [{ ...data.observations[0], outcome: "Mixed" }] },
     { module: "getDate" },
     { mutationId: study.mutations[1].id },
     { proposal: study.proposal },

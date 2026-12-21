@@ -227,6 +227,7 @@ export const findingsQuerySchema = z.strictObject({
   offset: count,
   limit: z.int().min(1).max(100),
   module: moduleName.optional(),
+  metric: z.enum(["tested", "gaps", "verified", "review"]).optional(),
   outcome: outcomeSchema.optional(),
   review: reviewSchema.optional(),
 });
@@ -262,6 +263,19 @@ const holdoutSchema = z.strictObject({
     "inconclusive",
   ]),
 });
+const observation = z
+  .strictObject({
+    slot: count,
+    timezone: timeZone,
+    outcome: mutationSchema.shape.status,
+    verdict: findingRowSchema.shape.verdict,
+    testId: hash.nullable(),
+  })
+  .refine(
+    (s) =>
+      (s.testId === null) === (s.verdict === null) &&
+      (!s.verdict || s.outcome === "Survived"),
+  );
 export const proofSchema = z
   .strictObject({
     ...envelopeSchema.shape,
@@ -276,7 +290,22 @@ export const proofSchema = z
     finding: findingSchema.nullable(),
     property: propertySchema.nullable(),
     holdout: holdoutSchema.nullable(),
+    observations: z.array(observation).min(1).max(64),
   })
+  .refine(
+    ({ observations, slot, timezone, mutation, finding }) =>
+      new Set(observations.map((o) => o.slot)).size === observations.length &&
+      new Set(observations.map((o) => o.timezone)).size ===
+        observations.length &&
+      observations.some(
+        (o) =>
+          o.slot === slot &&
+          o.timezone === timezone &&
+          o.outcome === mutation.status &&
+          o.verdict === (finding?.proof.verdict ?? null) &&
+          o.testId === (finding?.patch.testId ?? null),
+      ),
+  )
   .refine(
     (p) =>
       p.mutation.id === p.mutationId &&
