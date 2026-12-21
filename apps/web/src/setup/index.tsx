@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { ArrowLeft, CircleAlert } from "lucide-react";
 import { SetupProgress, steps } from "./progress";
+import { Horizon } from "./horizon";
 import { Brand } from "../shell";
 import { Account, Repository } from "./selection";
 import { Checks, Review } from "./readiness";
@@ -104,6 +105,7 @@ export function Setup(props: SetupProps) {
             navigate({ ...draft, step: target, editing: false })
           }
         />
+        <Horizon />
       </aside>
       <main className="setup-main">
         <header className="setup-topbar">
@@ -115,7 +117,7 @@ export function Setup(props: SetupProps) {
             Save and exit
           </button>
         </header>
-        <div className="setup-form">
+        <div className="setup-form" key={step}>
           {!connected && (
             <div className="setup-offline" role="status">
               <CircleAlert size={18} aria-hidden="true" />
