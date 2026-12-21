@@ -29,6 +29,15 @@ function priority(row: FindingRow) {
   return row.review === "attention" ? 5 : 6;
 }
 
+// A mutation can have one draft and several local proofs across zones.
+// Keep its draft as the linked proof without changing the display order.
+function evidencePriority(row: FindingRow) {
+  if (row.verdict !== "verified") return priority(row);
+  if (row.review === "ready") return 0;
+  if (row.review === "pending") return 1;
+  return row.review === "attention" ? 2 : 3;
+}
+
 function unverifiedReview(outcome: FindingRow["outcome"]): Review {
   return outcome === "Killed" || outcome === "Ignored" ? "none" : "attention";
 }
@@ -89,7 +98,7 @@ export class Population {
       entry.mixed ||= entry.row.outcome !== status;
 
       // Keep the original evidence rank independent of aggregate status.
-      if (priority(row) < priority(entry.row)) {
+      if (evidencePriority(row) < evidencePriority(entry.row)) {
         entry.row = row;
         entry.position = position;
       }

@@ -74,6 +74,34 @@ test("one survivor can have several verified tests across zones, even with ident
   ).toEqual({ offset: 2, total: 19, items: rows.slice(3, 6) });
 });
 
+test.each(["attention", "pending"] as const)(
+  "draft marked %s remains visible alongside a verified local proof in either zone order",
+  (review) => {
+    for (const draftSlot of [0, 1]) {
+      const population = new Population();
+      for (const slot of [0, 1]) {
+        if (slot === draftSlot) population.add(slot, from("draft"), review);
+        else
+          population.add(
+            slot,
+            { ...sample, timezone: "Europe/Paris" },
+            "local",
+          );
+      }
+
+      const { summary, rows, highlights } = population.finish();
+      expect(highlights).toMatchObject([
+        { slot: draftSlot, review, zones: 2, verdict: "verified" },
+      ]);
+      expect(summary.needsReview).toBe(review === "attention" ? 1 : 0);
+      expect(page(rows, { ...limit, review }).items).toEqual(highlights);
+      expect(page(rows, { ...limit, metric: "review" }).total).toBe(
+        summary.needsReview,
+      );
+    }
+  },
+);
+
 test("contradictory zone outcomes leave both denominators and keep local proof", () => {
   const p = new Population();
   const other = noTest(
