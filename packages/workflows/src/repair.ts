@@ -11,7 +11,12 @@ import {
 import { parseStudy, responseSchema, type Study } from "./bundle/study";
 import { group, type Entry } from "./change/candidate";
 import { changeSchema, type Change } from "./change/schema";
-import { verifySelection, type Ports, type Tasks } from "./investigate";
+import {
+  prepareGeneration,
+  verifySelection,
+  type Ports,
+  type Tasks,
+} from "./investigate";
 
 function published(entry: Entry, change: Change) {
   const { patch, mutation, study } = entry;
@@ -163,6 +168,7 @@ export async function repair(
     ),
     entry.study,
   );
+  const send = await prepareGeneration(ports, entry.mutation, feedback);
   const generated = await scoped.perform(
     {
       key: "engineer",
@@ -172,9 +178,7 @@ export async function repair(
       input: { ...input, baselineRef: fingerprint(baseline) },
     },
     async () => ({
-      proposal: responseSchema.parse(
-        await ports.generate(structuredClone(entry.mutation), feedback),
-      ),
+      proposal: responseSchema.parse(await send()),
     }),
   );
   const proposal = responseSchema.parse(generated.proposal);

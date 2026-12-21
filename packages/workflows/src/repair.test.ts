@@ -1,5 +1,5 @@
 import { expect, mock, test } from "bun:test";
-import { renderTest } from "../../adapters/src/engineer";
+import { prepareProposal, renderTest } from "../../adapters/src/engineer";
 import { publication } from "../../adapters/src/fork/identity";
 import { gateSchema, type Gate } from "../../adapters/src/gate";
 import { workflows } from "../../adapters/src/gate/actions";
@@ -219,8 +219,10 @@ async function worker() {
     },
   };
   const jobs = new Map<string, { step: Step; result: unknown }>();
+  const admissions: Step[] = [];
   const tasks: Tasks = {
     async perform(step, run) {
+      admissions.push(step);
       const saved = jobs.get(step.key);
       if (saved) {
         if (fingerprint(step) !== fingerprint(saved.step))
@@ -237,7 +239,18 @@ async function worker() {
   };
   const run = (attempt = 1, current = gate) =>
     repair(study, change, current, attempt, ports, tasks);
-  return { ...env, next, jobs, generate, test, patch, property, ports, run };
+  return {
+    ...env,
+    next,
+    jobs,
+    generate,
+    test,
+    patch,
+    property,
+    ports,
+    run,
+    admissions,
+  };
 }
 
 test("a repair reruns baseline, proof, holdout and properties for the same survivor", async () => {
@@ -277,9 +290,11 @@ test("a repair reruns baseline, proof, holdout and properties for the same survi
   });
   expect(feedback).not.toContain(gate.url);
   const job = jobs.get("repair.1.engineer")!;
-  expect(job.step).toMatchObject({
+  expect(job.step).toEqual({
+    key: "repair.1.engineer",
     charge: "tirion",
     role: "engineer",
+    summary: "Revise the reported test",
     input: {
       feedbackDigest: digest(feedback!),
       head: gate.head,
@@ -287,6 +302,9 @@ test("a repair reruns baseline, proof, holdout and properties for the same survi
       pr: gate.pr,
       attempt: 1,
       mutationId: mutation.id,
+      studyDigest: fingerprint(study),
+      changeDigest: fingerprint(change),
+      baselineRef: fingerprint(result.baseline),
     },
   });
   expect(usageFor(job.step.charge, job.result)).toEqual(next.usage);
@@ -351,4 +369,61 @@ test("a test that still passes the mutation cannot replace the verified study", 
   });
   await expect(run()).rejects.toThrow();
   expect(property).not.toHaveBeenCalled();
+});
+
+test("a rejected local input cannot admit a paid repair", async () => {
+  const { run, ports, admissions, originalTest } = await worker();
+  const exec = mock(async () => {
+    throw Error("unexpected dispatch");
+  });
+  const prepare: NonNullable<Ports["prepareGeneration"]> = async (
+    mutation,
+    feedback,
+  ) =>
+    prepareProposal(
+      {
+        module: mutation.module,
+        mutation,
+        source,
+        timezone: "UTC",
+        feedback,
+        tests: originalTest + "// api_key: private\n",
+      },
+      { exec },
+    );
+  ports.prepareGeneration = prepare;
+  ports.generate = async (m, f) => (await prepare(m, f))();
+  await expect(run()).rejects.toThrow(/^Invalid proposal$/);
+  expect(admissions.map((step) => step.key)).toEqual(["repair.1.baseline"]);
+  expect(exec).not.toHaveBeenCalled();
+});
+
+test("repair preparation preserves task identity and a completed receipt across recovery", async () => {
+  const { run, ports, jobs, next, generate, study } = await worker();
+  const send = mock(async () => next);
+  const prepare = mock<NonNullable<Ports["prepareGeneration"]>>(
+    async () => send,
+  );
+  ports.prepareGeneration = prepare;
+  const first = await run();
+  const original = await worker();
+  await original.run();
+  expect(jobs.get("repair.1.engineer")?.step).toEqual(
+    original.jobs.get("repair.1.engineer")?.step,
+  );
+  expect(prepare.mock.calls[0][0]).toEqual(study.finding!.mutation);
+  expect(prepare.mock.calls[0][1]).toEqual(original.generate.mock.calls[0][1]);
+  expect(await run()).toEqual(first);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(generate).not.toHaveBeenCalled();
+});
+
+test("a provider rejection after admission retains its accounted receipt", async () => {
+  const { run, ports, next, admissions } = await worker();
+  const receipt = new AccountedRejection("tirion", next.usage);
+  ports.prepareGeneration = async () => async () => {
+    throw receipt;
+  };
+  await expect(run()).rejects.toBe(receipt);
+  expect(admissions.filter((s) => s.charge === "tirion")).toHaveLength(1);
 });
