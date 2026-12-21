@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { endpoint, listenAddress } from "./endpoint";
 import { advertisement, discover } from "./descriptor";
 import {
   decodeError,
@@ -12,7 +13,6 @@ import {
 } from "./protocol";
 export { RunnerError, type RequestData } from "./protocol";
 
-const hostname = "127.0.0.1";
 const maxBody = 128 * 1024;
 const maxReply = 2 * 1024 * 1024;
 const deadline = 8000;
@@ -43,12 +43,12 @@ async function read(body: ReadableStream<Uint8Array> | null, maximum: number) {
 }
 
 function authorize(request: Request, port: number, auth: Buffer) {
-  const host = hostname + ":" + port;
+  const expected = endpoint(port);
   const h = request.headers;
   if (
     request.method !== "POST" ||
-    request.url !== "http://" + host + "/rpc" ||
-    h.get("host") !== host ||
+    request.url !== expected.href ||
+    h.get("host") !== expected.host ||
     h.has("origin") ||
     h.get("content-type") !== "application/json" ||
     h.has("content-encoding")
@@ -94,7 +94,7 @@ export function serveRunner(home: string, handle: Handle) {
     const ad = advertisement(home);
     const auth = Buffer.from("Bearer " + ad.token);
     const server = Bun.serve({
-      hostname,
+      hostname: listenAddress,
       port: 0,
       development: false,
       reusePort: false,
@@ -145,7 +145,7 @@ export async function sendRunner(
   try {
     const { token, port } = discover(home);
     const timeout = AbortSignal.timeout(deadline);
-    const response = await fetch(`http://${hostname}:${port}/rpc`, {
+    const response = await fetch(endpoint(port), {
       method: "POST",
       redirect: "error",
       proxy: false,

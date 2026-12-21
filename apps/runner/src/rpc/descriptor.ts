@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { runnerPort } from "./endpoint";
 import {
   ensureDirectory,
   location,
@@ -13,7 +14,7 @@ import {
 } from "../../../../packages/storage/src/owner";
 
 const descriptor = z.strictObject({
-  port: z.int().min(1).max(65535),
+  port: runnerPort,
   token: z.string().regex(/^[a-f0-9]{64}$/),
 });
 function read(path: string) {
