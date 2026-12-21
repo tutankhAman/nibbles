@@ -67,7 +67,8 @@ const exec: Execute = async (c) => {
   }
   let stdout: string = targetSha;
   if (argv.includes("--is-bare-repository")) stdout = "true";
-  if (argv.includes("FETCH_HEAD^{commit}")) stdout = forkBase;
+  if (argv.includes(`${forkBase}^{commit}`)) stdout = forkBase;
+  if (argv.includes("ls-remote")) stdout = forkBase + "\trefs/heads/main\n";
   if (argv.includes("diff-tree"))
     stdout =
       ":100644 100644 1ef705723ca7dc455b1be128cade941e70428c63 0dd562dae2e8e8a835a6c4eadb0d907e260b353e M\0.github/workflows/browser_tests.yaml\0";
@@ -167,10 +168,11 @@ function expectReuse(commands: Command[], offline: boolean) {
             "--no-tags",
             "--no-recurse-submodules",
             "--depth=2",
+            "--no-write-fetch-head",
             origin,
-            "refs/heads/main",
+            `${forkBase}:refs/nibbles/bases/${forkBase}`,
           ],
-          ["rev-parse", "--verify", "FETCH_HEAD^{commit}"],
+          ["rev-parse", "--verify", `${forkBase}^{commit}`],
           ["rev-parse", "--verify", `${forkBase}^1`],
           [
             "diff-tree",
@@ -184,6 +186,7 @@ function expectReuse(commands: Command[], offline: boolean) {
             forkBase,
             "--",
           ],
+          ["ls-remote", "--exit-code", "--refs", origin, "refs/heads/main"],
         ],
   );
 }
@@ -661,8 +664,8 @@ test("an old source-only cache remains replayable but a moved fork blocks live p
   calls = [];
   const drift: Execute = async (command) => {
     const result = await exec(command);
-    if (command.argv.includes("fetch"))
-      return { ...result, code: 1, stderr: "private" };
+    if (command.argv.includes("ls-remote"))
+      return { ...result, stdout: targetSha + "\trefs/heads/main\n" };
     return result;
   };
   await expect(setup({ exec: drift })).rejects.toThrow(
@@ -670,7 +673,7 @@ test("an old source-only cache remains replayable but a moved fork blocks live p
   );
   expect(
     calls.some(
-      (c) => c.argv.includes("refs/heads/main") && c.argv.includes("fetch"),
+      (c) => c.argv.includes("refs/heads/main") && c.argv.includes("ls-remote"),
     ),
   ).toBeTrue();
   calls = [];

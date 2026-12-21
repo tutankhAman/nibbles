@@ -154,13 +154,14 @@ export async function verifyForkBase(
         "--no-tags",
         "--no-recurse-submodules",
         "--depth=2",
+        "--no-write-fetch-head",
         origin,
-        "refs/heads/main",
+        `${forkBase}:refs/nibbles/bases/${forkBase}`,
       );
     }
-    const ref = options.offline ? forkBase : "FETCH_HEAD";
     if (
-      (await git("rev-parse", "--verify", `${ref}^{commit}`)) !== forkBase ||
+      (await git("rev-parse", "--verify", `${forkBase}^{commit}`)) !==
+        forkBase ||
       (await git("rev-parse", "--verify", `${forkBase}^1`)) !== targetSha ||
       (await git(
         "diff-tree",
@@ -176,6 +177,18 @@ export async function verifyForkBase(
       )) !== forkDelta
     )
       invalid();
+    // FETCH_HEAD is shared by all callers. Check main using this process's response.
+    if (!options.offline) {
+      const branch = "refs/heads/main";
+      const tip = await git(
+        "ls-remote",
+        "--exit-code",
+        "--refs",
+        origin,
+        branch,
+      );
+      if (tip !== `${forkBase}\t${branch}`) invalid();
+    }
   } catch {
     if (options.signal?.aborted) throw new Error("Command aborted");
     throw new Error("Fork base verification failed");

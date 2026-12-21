@@ -77,7 +77,7 @@ function forkFixture(overrides: Record<string, string> = {}) {
   const responses: Record<string, string> = {
     "--is-bare-repository": "true",
     [`${git.targetSha}^{commit}`]: git.targetSha,
-    "FETCH_HEAD^{commit}": forkBase,
+    "refs/heads/main": forkBase + "\trefs/heads/main\n",
     [`${forkBase}^{commit}`]: forkBase,
     [`${forkBase}^1`]: git.targetSha,
     "--": delta,
@@ -104,7 +104,14 @@ test("offline fork publication rechecks cached B without fetching or trusting FE
 });
 
 test.each([
-  ["drift", "FETCH_HEAD^{commit}", git.targetSha],
+  ["drift", "refs/heads/main", git.targetSha + "\trefs/heads/main"],
+  ["missing branch", "refs/heads/main", ""],
+  ["other branch", "refs/heads/main", forkBase + "\trefs/heads/other"],
+  [
+    "ambiguous refs",
+    "refs/heads/main",
+    forkBase + "\trefs/heads/main\n" + forkBase + "\trefs/heads/other",
+  ],
   ["wrong parent", `${forkBase}^1`, forkBase],
   ["wrong path", "--", delta.replace("browser_tests", "other")],
   ["old mode", "--", delta.replace(":100644", ":100755")],
@@ -487,4 +494,36 @@ test("SIGKILL leaves a private checkout that a new owner never executes, reuses 
   expect(existsSync(fresh)).toBe(false);
   expect(await Bun.file(join(stale, "tracked")).text()).toBe("abandoned");
   expect(await Bun.file(join(directory, "note")).text()).toBe("keep");
+});
+
+test("overlapping preparations cannot borrow another fetch's verified revision", async () => {
+  const { exec, calls } = forkFixture();
+  const waiting = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const verify = (tip: string) =>
+    git.verifyForkBase(install, {
+      exec: async (command) => {
+        const result = await exec(command);
+        if (command.argv.includes("fetch") && tip === git.targetSha) {
+          waiting.resolve();
+          await resume.promise;
+        }
+        // A shared FETCH_HEAD points at the good fetch for both readers.
+        if (command.argv.includes("FETCH_HEAD^{commit}")) return ok(forkBase);
+        return command.argv.includes("ls-remote")
+          ? ok(tip + "\trefs/heads/main\n")
+          : result;
+      },
+    });
+  const drifted = verify(git.targetSha);
+  await waiting.promise;
+  try {
+    await verify(forkBase);
+  } finally {
+    resume.resolve();
+  }
+  await expect(drifted).rejects.toThrow("Fork base verification failed");
+  expect(
+    calls.some((argv) => argv.includes("FETCH_HEAD^{commit}")),
+  ).toBeFalse();
 });
