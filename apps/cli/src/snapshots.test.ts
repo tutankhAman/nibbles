@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -300,6 +301,15 @@ test("a failed shift with unresolved cleanup cannot be moved away from its owner
   expect(existsSync(dest)).toBeFalse();
 });
 
+function schemaVersion(directory: string) {
+  const db = new Database(join(directory, databaseName), { readonly: true });
+  try {
+    return db.query("PRAGMA user_version").values()[0][0];
+  } finally {
+    db.close();
+  }
+}
+
 test.each([4, 5, 6])(
   "a closed runner snapshot from schema %d upgrades only in the staging copy",
   async (version) => {
@@ -309,22 +319,15 @@ test.each([4, 5, 6])(
     old.close();
     const dest = join(root, "next-home");
     expect((await run("restore", backup, dest)).code).toBe(0);
-    const restored = openVault(join(dest, "state"), migrations);
+    const restoredPath = join(dest, "state");
+    expect(schemaVersion(restoredPath)).toBe(migrations.length);
+    expect(schemaVersion(backup)).toBe(version);
+    expect(schemaVersion(state)).toBe(version);
+    const restored = openVault(restoredPath, migrations);
     try {
       expect(new Registry(restored.db).get(id).shiftId).toBe(id);
-      expect(restored.db.query("PRAGMA user_version").values()).toEqual([
-        [migrations.length],
-      ]);
     } finally {
       restored.close();
-    }
-    const untouched = openVault(state, migrations.slice(0, version));
-    try {
-      expect(untouched.db.query("PRAGMA user_version").values()).toEqual([
-        [version],
-      ]);
-    } finally {
-      untouched.close();
     }
   },
 );
