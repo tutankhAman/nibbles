@@ -130,6 +130,7 @@ test("prepare warms only the configured cache and reports known failures", async
 
 test.each([
   "Offline image unavailable",
+  "Fork base verification failed",
   "Installed dependencies failed verification",
   "Invalid sandbox mount",
 ])("prepare reports %s verbatim only on an exact match", async (message) => {

@@ -62,6 +62,7 @@ const known = new Set([
   "Target dependency installation failed",
   "Mutation tool installation failed",
   "Git verification failed",
+  "Fork base verification failed",
   "Source verification failed",
   "Git checkout failed",
   "Non-root Linux user required",
