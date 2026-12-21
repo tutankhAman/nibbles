@@ -89,7 +89,9 @@ export function Repository({ state, advance }: StepProps) {
       </div>
       <div className="setup-command">
         <strong>Test command</strong>
-        <code>vitest run --reporter=json --outputFile=report.json</code>
+        <code>
+          vitest run --reporter=json <span>--outputFile=report.json</span>
+        </code>
         <p>The isolated runner supports only this command.</p>
       </div>
       <fieldset className="setup-presets">
