@@ -1,0 +1,104 @@
+import type { ModelProvider } from "@future-agi/omega-core";
+import { chatCompletionsModel } from "@future-agi/omega-core/framework";
+
+const baseUrl = "https://api.meta.ai/v1";
+export const model = "muse-ember-1.1";
+export type Transport = (url: string, init: RequestInit) => Promise<Response>;
+
+async function boundedReply(response: Response) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("Missing response");
+  const bytes = new Uint8Array(65536);
+  let size = 0;
+  try {
+    if (!response.ok || response.redirected)
+      throw new Error("Request rejected");
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value.byteLength > bytes.length - size)
+        throw new Error("Response too large");
+      bytes.set(value, size);
+      size += value.byteLength;
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+  const body = bytes.slice(0, size);
+  const { choices } = JSON.parse(
+    new TextDecoder("utf-8", { fatal: true }).decode(body),
+  );
+  if (
+    !Array.isArray(choices) ||
+    choices.length !== 1 ||
+    choices[0]?.finish_reason !== "stop" ||
+    typeof choices[0].message?.content !== "string" ||
+    choices[0].message.tool_calls?.length
+  )
+    throw new Error("Incomplete response");
+  return new Response(body, {
+    headers: { "content-type": "application/json" },
+  });
+}
+
+export function createMetaProvider(
+  apiKey: string,
+  transport: Transport = fetch,
+  timeoutMs = 15000,
+): ModelProvider {
+  const key = apiKey.trim();
+  if (!key) throw new Error("Missing model credential");
+  let remaining = 2;
+  const send = async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (
+      String(input) !== `${baseUrl}/chat/completions` ||
+      init?.method !== "POST" ||
+      remaining-- <= 0
+    )
+      throw new Error("Request denied");
+    const deadline = AbortSignal.timeout(Math.min(timeoutMs, 15000));
+    const signal = init.signal
+      ? AbortSignal.any([init.signal, deadline])
+      : deadline;
+    signal.throwIfAborted();
+    const aborted = new Promise<never>((_, reject) =>
+      signal.addEventListener(
+        "abort",
+        () => reject(new Error("Request cancelled")),
+        { once: true },
+      ),
+    );
+    return Promise.race([
+      transport(String(input), { ...init, redirect: "error", signal }).then(
+        boundedReply,
+      ),
+      aborted,
+    ]);
+  };
+  const provider = chatCompletionsModel({
+    id: "meta",
+    baseUrl,
+    model,
+    apiKey: key,
+    reasoningEffort: "minimal",
+    retry: false,
+    fetch: Object.assign(send, { preconnect: fetch.preconnect }),
+  });
+  return {
+    id: provider.id,
+    supports: ["text"],
+    async generate(request) {
+      try {
+        const { content, usage } = await provider.generate({
+          ...request,
+          maxOutputTokens: Math.min(request.maxOutputTokens ?? 256, 256),
+        });
+        if (typeof content !== "string" || content.includes(key))
+          throw new Error("Unsafe content");
+        return { content, usage };
+      } catch {
+        throw new Error("Meta request failed");
+      }
+    },
+  };
+}

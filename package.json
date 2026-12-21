@@ -5,10 +5,17 @@
   "packageManager": "bun@1.5.0",
   "workspaces": ["apps/*", "packages/*"],
   "scripts": {
+    "handoff": "bun apps/cli/src/handoff.ts",
+    "build": "bun build apps/cli/src/handoff.ts --target=bun --packages external --outdir dist",
     "test": "bun test",
+    "test:integration": "bun test ./apps/cli/src/handoff.integration.test.ts",
     "typecheck": "tsc --noEmit",
     "format:check": "bun fmt --check apps packages",
     "lint": "bun lint '{apps,packages}/**/*.{ts,tsx,js,jsx}'"
+  },
+  "dependencies": {
+    "@future-agi/omega-core": "1.9.0",
+    "@future-agi/omega-sdk": "1.9.0"
   },
   "devDependencies": {
     "@types/bun": "1.5.0",
