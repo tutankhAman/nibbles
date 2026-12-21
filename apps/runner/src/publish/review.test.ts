@@ -166,3 +166,25 @@ test("a failed gate cannot wait past the deadline or treat unavailable data as p
   expect((await other.run()).state).toBe("unavailable");
   expect(other.wait).not.toHaveBeenCalled();
 });
+
+test("an unbound parent or a drain stops review before the next request", async () => {
+  const { work, entry, change, read, pending, signal } = await scenario();
+  await expect(
+    review(
+      work,
+      entry,
+      { ...change, parent: "e".repeat(40) },
+      { read },
+      signal.signal,
+    ),
+  ).rejects.toThrow("Mismatched publication");
+  expect(read).not.toHaveBeenCalled();
+  read.mockImplementationOnce(async () => {
+    signal.abort();
+    return pending;
+  });
+  await expect(
+    review(work, entry, change, { read }, signal.signal),
+  ).rejects.toThrow();
+  expect(read).toHaveBeenCalledTimes(1);
+});

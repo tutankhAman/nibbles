@@ -143,6 +143,7 @@ async function rounds(outcome: "ready" | "failed" = "ready") {
     return decision(expected, round, outcome === "ready" && round === 2);
   });
   const repo = local(ctx, originalTest);
+  const wait = mock<NonNullable<Publisher["wait"]>>(never);
   const run = (active = work, signal = new AbortController().signal) =>
     publishStudy(
       active,
@@ -151,12 +152,12 @@ async function rounds(outcome: "ready" | "failed" = "ready") {
         ...remote,
         ...repo,
         read,
-        wait: never,
+        wait,
         revise: (...args) => repair(...args, ports, active),
       },
       signal,
     );
-  return { ...ctx, generate, read, run };
+  return { ...ctx, generate, read, wait, run };
 }
 
 function decision(e: Expected, round: number, ready: boolean): Gate {
@@ -363,5 +364,95 @@ test.each([true, false])(
       prs: 1,
       unknown: 0,
     });
+  },
+);
+
+function delayed(e: Expected, previous: string | null): Gate {
+  const gate = decision(e, 1, true);
+  return {
+    ...gate,
+    status: "stale",
+    checks: gate.checks.map((c) => ({
+      ...c,
+      status: "stale",
+      runId: null,
+      attempt: null,
+    })),
+    sonar: { ...gate.sonar, status: "stale", revision: previous },
+  };
+}
+
+test("a repair waits for GitHub and Sonar to catch up before spending the next attempt", async () => {
+  const { run, read, wait, change, current, tick, generate, remote } =
+    await rounds();
+  read.mockImplementationOnce(async (e) => decision(e, 0, false));
+  read.mockImplementationOnce(async (e) => {
+    const old = delayed(e, null);
+    return { ...old, sonar: { ...old.sonar, status: "missing" } };
+  });
+  read.mockImplementationOnce(async (e) => delayed(e, change.head));
+  read.mockImplementationOnce(async (e) => ({
+    ...delayed(e, change.head),
+    checks: decision(e, 1, true).checks,
+  }));
+  read.mockImplementationOnce(async (e) => {
+    const failed = decision(e, 1, false);
+    failed.checks[0].status = "pending";
+    failed.sonar.findings = [];
+    return failed;
+  });
+  const states: string[] = [];
+  wait.mockImplementation(async (ms) => {
+    states.push(current().state);
+    expect(generate).toHaveBeenCalledTimes(1);
+    tick(ms);
+  });
+  expect(await run()).toMatchObject({ round: 2, state: "ready" });
+  expect(states).toEqual(["stale", "stale", "stale", "failed"]);
+  expect(wait.mock.calls.map(([ms]) => ms)).toEqual([
+    5000, 10000, 15000, 20000,
+  ]);
+  const heads = remote.push.mock.calls.map(([item]) => item.head);
+  expect(read.mock.calls.map(([item]) => item.head)).toEqual([
+    heads[0],
+    ...Array(5).fill(heads[1]),
+    heads[2],
+  ]);
+  expect(generate).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(generate.mock.calls[1][1]!).findings).toMatchObject([
+    { rule: "typescript:S1235" },
+  ]);
+});
+
+test("persistent previous-head evidence remains stale after the existing polling budget", async () => {
+  const { run, read, wait, change, tick, generate } = await rounds();
+  read.mockImplementation(async (e) =>
+    e.head === change.head ? decision(e, 0, false) : delayed(e, change.head),
+  );
+  wait.mockImplementation(async (ms) => tick(ms));
+  expect(await run()).toMatchObject({ state: "stale", round: 1 });
+  expect(wait).toHaveBeenCalledTimes(9);
+  expect(read).toHaveBeenCalledTimes(11);
+  expect(generate).toHaveBeenCalledTimes(1);
+});
+
+test.each(["moved", "unrelated", "wrong workflow", "unavailable"])(
+  "a repaired draft stops immediately on %s evidence",
+  async (kind) => {
+    const { run, read, wait, change, generate } = await rounds();
+    read.mockImplementationOnce(async (e) => decision(e, 0, false));
+    read.mockImplementationOnce(async (e) => {
+      const gate = delayed(e, change.head);
+      if (kind === "moved") gate.sonar.revision = null;
+      if (kind === "unrelated") gate.sonar.revision = "f".repeat(40);
+      if (kind === "wrong workflow")
+        Object.assign(gate.checks[0], { runId: 9, attempt: 1 });
+      if (kind === "unavailable") gate.checks[0].status = "unavailable";
+      return gate;
+    });
+    expect(await run()).toMatchObject({ state: "stale", round: 1 });
+    expect(wait).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(generate).toHaveBeenCalledTimes(1);
   },
 );

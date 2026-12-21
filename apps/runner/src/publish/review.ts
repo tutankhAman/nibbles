@@ -19,10 +19,21 @@ const intervals = [
 const sleep = (ms: number, signal: AbortSignal) =>
   delay(ms, undefined, { signal });
 
-function waiting({ status, sonar, checks }: Gate) {
-  if (status === "stale" || status === "unavailable") return false;
+function waiting({ status, sonar, checks }: Gate, entry: Entry) {
+  const components = [sonar, ...checks];
+  if (components.some((c) => c.status === "unavailable")) return false;
+  if (status === "stale") {
+    // A changed PR clears every revision. Only retry the previous analysis
+    // or workflows that have yet to report a run for the repair.
+    if (
+      !entry.round ||
+      (sonar.status === "stale" && sonar.revision !== entry.parent)
+    )
+      return false;
+    return checks.every((c) => c.status !== "stale" || c.runId === null);
+  }
   // A failure can arrive before the other checks needed for a repair decision.
-  return [sonar, ...checks].some(
+  return components.some(
     (c) => c.status === "pending" || c.status === "missing",
   );
 }
@@ -37,7 +48,12 @@ export async function review(
   const book = new Publications(work.queue);
   const { key, branch, marker } = publication(change.mutationIds);
   const { pr, head } = start;
-  if (!pr || key !== start.key || head !== change.head)
+  if (
+    !pr ||
+    key !== start.key ||
+    head !== change.head ||
+    start.parent !== change.parent
+  )
     throw Error("Mismatched publication");
   const signal = work.options.signal
     ? AbortSignal.any([drain, work.options.signal])
@@ -60,7 +76,7 @@ export async function review(
         gateRef,
       });
     const ms = intervals[i];
-    if (!waiting(gate) || !ms || now + ms >= work.lease.deadline)
+    if (!waiting(gate, start) || !ms || now + ms >= work.lease.deadline)
       return current;
     await wait(ms, signal);
   }
