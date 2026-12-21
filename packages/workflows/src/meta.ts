@@ -1,9 +1,85 @@
-import type { ModelProvider } from "@future-agi/omega-core";
+import {
+  normalizeModelUsage,
+  type ModelProvider,
+  type ModelResponse,
+} from "@future-agi/omega-core";
+import { z } from "zod";
+import { consistentTokens } from "../../contracts/src/tokens";
+import { AccountedRejection } from "../../contracts/src/rejection";
 import { chatCompletionsModel } from "@future-agi/omega-core/framework";
 
 const baseUrl = "https://api.meta.ai/v1";
 export const model = "muse-ember-1.1";
+export const investigationTokens = 1536;
 export type Transport = (url: string, init: RequestInit) => Promise<Response>;
+
+export function metaTokens(usage: ModelResponse["usage"]) {
+  const totals: Record<string, number> = {};
+  for (const key of [
+    "inputTokens",
+    "outputTokens",
+    "reasoningTokens",
+    "totalTokens",
+  ] as const) {
+    const n = usage?.[key];
+    if (n == null) continue;
+    if (!Number.isSafeInteger(n) || n < 0) throw Error("Invalid usage");
+    totals[key] = n;
+  }
+  return totals;
+}
+
+export function metaRejection(usage: ModelResponse["usage"]) {
+  try {
+    return new AccountedRejection("meta", metaTokens(usage));
+  } catch {
+    return Error("Meta request failed");
+  }
+}
+
+// Validate chat-completions counts before SDK normalization discards malformed values.
+const tokenCount = z.int().nonnegative().optional();
+const chatUsage = z
+  .object({
+    prompt_tokens: tokenCount,
+    completion_tokens: tokenCount,
+    total_tokens: tokenCount,
+    completion_tokens_details: z
+      .object({ reasoning_tokens: tokenCount })
+      .nullish(),
+    input_tokens: z.never().optional(),
+    output_tokens: z.never().optional(),
+    inputTokens: z.never().optional(),
+    outputTokens: z.never().optional(),
+    totalTokens: z.never().optional(),
+  })
+  .refine((u) => {
+    const inputTokens = u.prompt_tokens,
+      outputTokens = u.completion_tokens,
+      totalTokens = u.total_tokens,
+      reasoningTokens = u.completion_tokens_details?.reasoning_tokens;
+    if (
+      !consistentTokens({
+        inputTokens,
+        outputTokens,
+        reasoningTokens,
+        totalTokens,
+      })
+    )
+      return false;
+    if (
+      reasoningTokens === undefined ||
+      (outputTokens !== undefined && reasoningTokens <= outputTokens)
+    )
+      return true;
+    // The SDK treats reasoning as separate only when the provider explicitly totals all three parts.
+    return (
+      outputTokens !== undefined &&
+      inputTokens !== undefined &&
+      totalTokens === inputTokens + outputTokens + reasoningTokens
+    );
+  })
+  .nullish();
 
 async function boundedReply(response: Response) {
   const reader = response.body?.getReader();
@@ -11,7 +87,7 @@ async function boundedReply(response: Response) {
   const bytes = new Uint8Array(65536);
   let size = 0;
   try {
-    if (!response.ok || response.redirected)
+    if (response.status !== 200 || response.redirected)
       throw new Error("Request rejected");
     while (true) {
       const { value, done } = await reader.read();
@@ -25,9 +101,11 @@ async function boundedReply(response: Response) {
     void reader.cancel().catch(() => {});
   }
   const body = bytes.slice(0, size);
-  const { choices } = JSON.parse(
+  const { choices, usage: raw } = JSON.parse(
     new TextDecoder("utf-8", { fatal: true }).decode(body),
   );
+  // Only validated chat-completions fields may reach either SDK normalization path.
+  const usage = chatUsage.parse(raw);
   if (
     !Array.isArray(choices) ||
     choices.length !== 1 ||
@@ -35,10 +113,8 @@ async function boundedReply(response: Response) {
     typeof choices[0].message?.content !== "string" ||
     choices[0].message.tool_calls?.length
   )
-    throw new Error("Incomplete response");
-  return new Response(body, {
-    headers: { "content-type": "application/json" },
-  });
+    throw metaRejection(normalizeModelUsage(usage));
+  return Response.json({ choices, usage });
 }
 
 export function createMetaProvider(
@@ -92,7 +168,10 @@ export function createMetaProvider(
         const { content, usage, decline, truncation } = await provider.generate(
           {
             ...request,
-            maxOutputTokens: Math.min(request.maxOutputTokens ?? 256, 256),
+            maxOutputTokens: Math.min(
+              request.maxOutputTokens ?? 256,
+              investigationTokens,
+            ),
           },
         );
         if (
@@ -101,11 +180,13 @@ export function createMetaProvider(
           typeof content !== "string" ||
           content.includes(key)
         )
-          throw new Error("Unsafe content");
+          throw metaRejection(usage);
         return { content, usage };
-      } catch {
-        throw new Error("Meta request failed");
+      } catch (error) {
+        if (error instanceof AccountedRejection) throw error;
       }
+      // A transport error may include credentials in its message or cause.
+      throw new Error("Meta request failed");
     },
   };
 }

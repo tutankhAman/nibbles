@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { hash, moduleName, targetSchema } from "./identity";
+import { hash, moduleName, target, targetSchema } from "./identity";
 export {
+  canonicalJson,
   compareCanonical,
   digest,
   fingerprint,
@@ -24,9 +25,9 @@ export const timeZone = z
   }, "Unknown time zone");
 
 const shift = { version: z.literal(1), shiftId: z.uuid() };
-export const shiftSchema = z
+const settings = z
   .strictObject({
-    ...shift,
+    version: shift.version,
     target: targetSchema,
     modules: z
       .array(moduleName)
@@ -52,7 +53,76 @@ export const shiftSchema = z
       (s.modules.length === 1 && s.output === "local" && s.durationSec <= 300),
     "Trials require one local module and at most 300 seconds",
   );
+export const shiftSchema = settings.safeExtend({ shiftId: shift.shiftId });
 export type Shift = z.infer<typeof shiftSchema>;
+
+const zones = z
+  .array(timeZone)
+  .min(1)
+  .max(64)
+  .refine(
+    (list) =>
+      new Set(list.map((zone) => zone.toLowerCase())).size === list.length,
+    "Repeated time zone",
+  );
+export const planSchema = settings
+  .safeExtend({
+    timezones: zones,
+    regionalModules: settings.shape.modules.optional(),
+    tokenLimit: z.int().min(1).max(1_000_000_000),
+  })
+  .refine(
+    (plan) =>
+      plan.mode !== "trial" ||
+      (plan.timezones.length === 1 && plan.requestLimit <= 3),
+    "Trial may only run one scope and three model requests",
+  )
+  .refine(
+    (plan) => plan.output !== "draft" || plan.prLimit > 0,
+    "Draft output requires a publication allowance",
+  )
+  .refine(
+    (plan) =>
+      !plan.regionalModules ||
+      plan.regionalModules.every((name) => plan.modules.includes(name)),
+    "Regional modules must belong to the selected scope",
+  );
+export type Plan = z.infer<typeof planSchema>;
+
+export function trialPlan(module: string) {
+  return planSchema.parse({
+    version: 1,
+    target,
+    modules: [module],
+    timezones: ["UTC"],
+    mode: "trial",
+    output: "local",
+    durationSec: 300,
+    requestLimit: 3,
+    prLimit: 0,
+    tokenLimit: 256_000,
+  });
+}
+
+export function workCount(plan: Plan) {
+  return (
+    plan.modules.length +
+    (plan.timezones.length - 1) * (plan.regionalModules ?? plan.modules).length
+  );
+}
+
+export function workAt(plan: Plan, slot: number) {
+  if (!Number.isInteger(slot) || slot < 0 || slot >= workCount(plan))
+    throw Error("Invalid scope index");
+  const offset = slot - plan.modules.length;
+  const regional = plan.regionalModules ?? plan.modules;
+  if (offset < 0)
+    return { module: plan.modules[slot], timezone: plan.timezones[0] };
+  return {
+    module: regional[offset % regional.length],
+    timezone: plan.timezones[1 + Math.floor(offset / regional.length)],
+  };
+}
 
 const job = {
   ...shift,

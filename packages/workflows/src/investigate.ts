@@ -20,11 +20,11 @@ import {
   type Mutation,
   type Patch,
 } from "../../contracts/src";
+import { investigationTokens, metaRejection, metaTokens } from "./meta";
 import { holdout, verifyTest, type TrialTest } from "./proof";
 import { runTrialGraph, type TrialHandlers } from "./trial-graph";
 
 const hash = proofSchema.shape.mutationId;
-const count = z.int().nonnegative();
 export type Step = {
   key: string;
   role: Role;
@@ -117,40 +117,32 @@ function selection(tasks: Tasks, module: string, ref: string) {
   check(mutation && proposal);
   return { scan, mutation, proposal };
 }
+function validSelection(content: string, prompt: string) {
+  const length = z.array(z.string()).max(12).parse(JSON.parse(prompt)).length;
+  return length === 0
+    ? content === "NONE"
+    : /^(?:[1-9]|1[0-2])$/.test(content) && Number(content) <= length;
+}
+
 function project(
   response: ModelResponse,
   role: "planner" | "investigator",
   prompt: string,
 ) {
   const { content, decline, truncation, toolCalls, handoff, usage } = response;
-  check(
-    typeof content === "string" &&
-      !decline &&
-      !truncation &&
-      !toolCalls?.length &&
-      !handoff &&
-      !("refusal" in response && response.refusal),
-  );
-  if (role === "planner") focusSchema.parse(content);
-  else {
-    const length = z.array(z.string()).max(12).parse(JSON.parse(prompt)).length;
-    check(
-      length === 0
-        ? content === "NONE"
-        : /^(?:[1-9]|1[0-2])$/.test(content) && Number(content) <= length,
-    );
-  }
-  const totals: Record<string, number> = {};
-  for (const key of [
-    "inputTokens",
-    "outputTokens",
-    "reasoningTokens",
-    "totalTokens",
-  ] as const) {
-    const n = usage?.[key];
-    if (n != null) totals[key] = count.parse(n);
-  }
-  return { content, usage: totals };
+  if (
+    typeof content !== "string" ||
+    decline ||
+    truncation ||
+    toolCalls?.length ||
+    handoff ||
+    ("refusal" in response && response.refusal) ||
+    !(role === "planner"
+      ? focusSchema.safeParse(content).success
+      : validSelection(content, prompt))
+  )
+    throw metaRejection(usage);
+  return { content, usage: metaTokens(usage) };
 }
 function tracked(provider: ModelProvider, tasks: Tasks): ModelProvider {
   return {
@@ -169,7 +161,15 @@ function tracked(provider: ModelProvider, tasks: Tasks): ModelProvider {
           input: { promptDigest: fingerprint(prompt) },
           charge: "meta",
         },
-        async () => project(await provider.generate(request), role, prompt),
+        async () =>
+          project(
+            await provider.generate({
+              ...request,
+              maxOutputTokens: request.maxOutputTokens ?? investigationTokens,
+            }),
+            role,
+            prompt,
+          ),
       );
     },
   };

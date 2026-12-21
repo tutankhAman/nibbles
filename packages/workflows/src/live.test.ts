@@ -1,4 +1,4 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
@@ -11,8 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renderTest, type Proposal } from "../../adapters/src/engineer";
 import type { Command, withWorktree } from "../../adapters/src/host";
-import type { Lab } from "../../adapters/src/lab";
+import { Lab } from "../../adapters/src/lab";
 import { digest, makeMutation, type Patch } from "../../contracts/src";
+import { AccountedRejection } from "../../contracts/src/rejection";
 import { livePorts, replayPorts } from "./live";
 
 const name = "isWithinInterval";
@@ -78,7 +79,7 @@ afterEach(() => {
   for (const dir of roots.splice(0))
     rmSync(dir, { recursive: true, force: true });
 });
-function fixture(change?: (dir: string) => void) {
+function fixture(change?: (dir: string) => void, owner?: string) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "ports-")));
   roots.push(root);
   const install = {
@@ -92,6 +93,7 @@ function fixture(change?: (dir: string) => void) {
   const checkout: typeof withWorktree = async (installation, run, options) => {
     expect(installation).toEqual(install);
     expect(options?.offline).toBe(true);
+    expect(options?.owner).toBe(owner);
     expect(options?.signal).toBe(controller.signal);
     const dir = mkdtempSync(join(root, "trial-"));
     dirs.push(dir);
@@ -154,10 +156,11 @@ function fixture(change?: (dir: string) => void) {
       ncloc: null,
     };
   });
-  const deps = { lab, checkout, createPatch, exec, signals };
+  const deps = { owner, lab, checkout, createPatch, exec, signals };
   const args = [install, "Europe/Paris", controller.signal, deps] as const;
   return {
     dirs,
+    install,
     controller,
     ...deps,
     live: livePorts(...args),
@@ -182,6 +185,66 @@ test("live sends only pinned inputs to isolated proposal and patches an independ
     testSource,
   });
   expect(new Set(dirs).size).toBe(2);
+});
+
+test("live generation preserves the receipt of a completed but invalid proposal", async () => {
+  const { live, exec, createPatch } = fixture();
+  exec.mockResolvedValueOnce({
+    code: 0,
+    stdout: JSON.stringify({
+      ...response,
+      structured_output: { ...proposal, code: "private payload" },
+      usage: {
+        turn: {
+          ...response.usage.turn,
+          estimated_usd_micros: 22,
+          subscription_covered_usd_micros: 0,
+        },
+      },
+    }),
+    stderr: "private",
+  });
+  const error: unknown = await live.generate(mutation).catch((error) => error);
+  expect(error).toBeInstanceOf(AccountedRejection);
+  expect(error).toMatchObject({
+    message: "Invalid proposal",
+    provider: "tirion",
+    usage: {
+      inputTokens: 17,
+      outputTokens: 10,
+      estimatedUsdMicros: 22,
+      coveredUsdMicros: 0,
+    },
+  });
+  expect(JSON.stringify(error)).not.toContain("private");
+  expect(exec).toHaveBeenCalledTimes(1);
+  expect(createPatch).not.toHaveBeenCalled();
+});
+
+test("live generation sanitizes preflight, provider and unconfirmed metadata failures", async () => {
+  const { live, exec } = fixture();
+  const attempt = async (feedback?: string) => {
+    const result = live.generate(mutation, feedback);
+    await expect(result).rejects.toThrow(/^Invalid proposal$/);
+    await expect(result).rejects.not.toBeInstanceOf(AccountedRejection);
+  };
+  await attempt("Authorization: Bearer private");
+  expect(exec).not.toHaveBeenCalled();
+  exec.mockRejectedValueOnce(Error("private"));
+  await attempt();
+  for (const patch of [
+    { usage: undefined },
+    { sandbox_degraded: true },
+    { outcome: { status: "failed" } },
+  ]) {
+    exec.mockResolvedValueOnce({
+      code: 0,
+      stdout: JSON.stringify({ ...response, structured_output: {}, ...patch }),
+      stderr: "private",
+    });
+    await attempt();
+  }
+  expect(exec).toHaveBeenCalledTimes(4);
 });
 
 test("replay exposes only local operations, preserves lab receivers and rejects unsafe paths and proposals", async () => {
@@ -274,4 +337,32 @@ test("cancellation blocks dispatch and discards late results without echoing rea
   );
   expect(dirs).toHaveLength(0);
   expect(exec).not.toHaveBeenCalled();
+});
+
+test("the runner generation reaches local worktrees and real Lab construction only", async () => {
+  const owner = digest("one runner generation");
+  const { live, replay, controller, exec, install } = fixture(undefined, owner);
+  const seen: Lab[] = [];
+  const scan = spyOn(Lab.prototype, "scan").mockImplementation(async function (
+    this: Lab,
+  ) {
+    seen.push(this);
+    return { mutations: [], reportDigest: digest("scan") };
+  });
+  try {
+    for (const ports of [livePorts, replayPorts]) {
+      await ports(install, "UTC", controller.signal, { owner }).scan(name);
+    }
+  } finally {
+    scan.mockRestore();
+  }
+  const expected = new Lab(install, {
+    owner,
+    timezone: "UTC",
+    signal: controller.signal,
+  });
+  expect(seen).toEqual([expected, expected]);
+  await live.generate(mutation);
+  await replay.patch(name, proposal);
+  expect(JSON.stringify(exec.mock.calls)).not.toContain(owner);
 });

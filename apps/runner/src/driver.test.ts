@@ -1,0 +1,561 @@
+import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import type { Command } from "../../../packages/adapters/src/host";
+import { Lab } from "../../../packages/adapters/src/lab";
+import { digest, trialPlan } from "../../../packages/contracts/src";
+import { openVault, type Vault } from "../../../packages/storage/src/vault";
+import { Queue } from "../../../packages/storage/src/shifts/queue";
+import { readStudy } from "../../../packages/workflows/src/bundle";
+import { example } from "../../../packages/workflows/src/bundle/example";
+import type { Ports } from "../../../packages/workflows/src/investigate";
+import { Work } from "./work";
+import { migrations } from "./scope";
+import { driver } from "./driver";
+import { Engine } from "./engine";
+
+const owner = digest("controller");
+const key = "test-provider-key";
+const first = "b317e23a-4647-46c1-834d-5ff584a4567a";
+const second = "ac98f532-1330-4e60-a36b-aefd55028496";
+const endpoint = "unix:///var/run/docker.sock";
+let root: string, home: string;
+let vault: Vault;
+beforeEach(() => {
+  root = mkdtempSync(join(realpathSync(tmpdir()), "driver-"));
+  home = join(root, "state");
+  vault = openVault(join(root, "vault"), migrations);
+});
+afterEach(() => {
+  vault.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+function fixture() {
+  const queue = new Queue(vault.db);
+  const { shiftId } = queue.start(
+    "start",
+    { ...trialPlan("getMonth"), timezones: ["Asia/Kolkata"] },
+    1000,
+  );
+  const controller = new AbortController();
+  const work = new Work(queue, vault, queue.move(shiftId, "prepared", 1020), {
+    now: () => 1100,
+    signal: controller.signal,
+  });
+  const reportDigest = digest("report");
+  const never = async () => {
+    throw Error("Unexpected test generation");
+  };
+  const ports: Ports = {
+    test: async () => ({
+      outcome: "passed",
+      passed: 10,
+      failed: 0,
+      skipped: 0,
+      reportDigest,
+      detail: "",
+    }),
+    signals: async () => ({
+      status: "unavailable",
+      revision: null,
+      coverage: null,
+      complexity: null,
+      ncloc: null,
+      issues: null,
+    }),
+    scan: async () => ({ reportDigest, mutations: [] }),
+    generate: never,
+    patch: never,
+    property: never,
+  };
+  const install = { root: home, gitDir: home, targetDir: home, toolsDir: home };
+  let i = 0;
+  const server = { id: first, endpoint };
+  const deps = {
+    exec: mock(async ({ argv }: Command) => ({
+      code: 0,
+      stderr: "",
+      stdout: argv[1] === "context" ? server.endpoint : server.id,
+    })),
+    cleanupOwned: mock(async () => 2),
+    prepare: mock(async () => install),
+    livePorts: mock(() => ports),
+    transport: mock(async (_url: string, _init: RequestInit) =>
+      Response.json({
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: i++ === 0 ? "calendar" : "NONE",
+            },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+      }),
+    ),
+  };
+  const reopen = () => driver(home, "toolchain", key, deps);
+  return {
+    deps,
+    work,
+    controller,
+    runtime: reopen(),
+    install,
+    shiftId,
+    queue,
+    server,
+    reopen,
+  };
+}
+
+test("first reap and preparation share private cache and owner, then run and save one checkpointed scope", async () => {
+  const { deps, runtime, work, install, controller, shiftId, queue } =
+    fixture();
+  const cache = join(home, "cache");
+  expect(await runtime.reap(owner)).toBe(2);
+  expect(deps.cleanupOwned).toHaveBeenCalledWith(cache, owner, {
+    legacy: false,
+    exec: expect.any(Function),
+  });
+  expect(await runtime.reap(owner, true)).toBe(2);
+  expect(deps.cleanupOwned).toHaveBeenCalledWith(cache, owner, {
+    legacy: true,
+    exec: expect.any(Function),
+  });
+  for (const dir of [home, cache])
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+  const signal = new AbortController().signal;
+  const session = await runtime.prepare(owner, signal);
+  expect(deps.prepare).toHaveBeenCalledWith(cache, "toolchain", {
+    owner,
+    signal,
+    exec: expect.any(Function),
+  });
+  const study = await session(work, new AbortController().signal);
+  expect(study).toMatchObject({
+    shiftId,
+    module: "getMonth",
+    timezone: "Asia/Kolkata",
+  });
+  expect(deps.livePorts).toHaveBeenCalledWith(
+    install,
+    "Asia/Kolkata",
+    controller.signal,
+    { owner, lab: expect.any(Lab) },
+  );
+  expect(deps.transport).toHaveBeenCalledTimes(2);
+  expect(queue.ledger.totals(shiftId).requests).toBe(2);
+  expect(JSON.stringify(queue.events(shiftId))).not.toContain(key);
+  if (!study) throw Error("Expected a study");
+  await runtime.save(study);
+  await runtime.save(study);
+  const dir = join(home, "runs", shiftId);
+  for (const path of [join(home, "runs"), dir])
+    expect(statSync(path).mode & 0o777).toBe(0o700);
+  const names = readdirSync(dir);
+  expect(names).toHaveLength(1);
+  expect(await readStudy(join(dir, names[0], "study.json"))).toEqual(study);
+});
+
+test("preflight cancellation and invalid owners stop before any adapter call", async () => {
+  const { runtime, deps } = fixture();
+  await expect(runtime.reap("not-an-owner")).rejects.toThrow();
+  await expect(
+    runtime.prepare("not-an-owner", new AbortController().signal),
+  ).rejects.toThrow();
+  await expect(runtime.prepare(owner, AbortSignal.abort())).rejects.toThrow();
+  expect(deps.cleanupOwned).not.toHaveBeenCalled();
+  expect(deps.prepare).not.toHaveBeenCalled();
+  expect(existsSync(home)).toBe(false);
+  expect(deps.exec).not.toHaveBeenCalled();
+});
+
+test("draining before the first Omega node pauses without sending a model request", async () => {
+  const { runtime, work, deps } = fixture();
+  const session = await runtime.prepare(owner, new AbortController().signal);
+  expect(await session(work, AbortSignal.abort())).toBeNull();
+  expect(deps.transport).not.toHaveBeenCalled();
+});
+
+test("work cancellation reaches an in-flight model request without logging credentials", async () => {
+  const { runtime, work, deps, controller, queue, shiftId } = fixture();
+  let sent: AbortSignal | null | undefined;
+  deps.transport.mockImplementation(async (_, init) => {
+    sent = init.signal;
+    controller.abort();
+    throw Error(key);
+  });
+  const session = await runtime.prepare(owner, new AbortController().signal);
+  await expect(session(work, new AbortController().signal)).rejects.toThrow(
+    /^Omega trial failed$/,
+  );
+  expect(sent).not.toBe(controller.signal);
+  expect(sent?.aborted).toBe(true);
+  expect(deps.transport).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(queue.events(shiftId))).not.toContain(key);
+});
+
+test("unsafe or linked cache and output paths fail closed", async () => {
+  const { runtime, deps } = fixture();
+  await runtime.reap(owner);
+  chmodSync(join(home, "cache"), 0o755);
+  await expect(
+    runtime.prepare(owner, new AbortController().signal),
+  ).rejects.toThrow();
+  expect(deps.prepare).not.toHaveBeenCalled();
+  const { study } = await example();
+  await expect(
+    runtime.save({ ...study, shiftId: "../../escape" }),
+  ).rejects.toThrow();
+  expect(existsSync(join(root, "escape"))).toBe(false);
+  symlinkSync(join(home, "cache"), join(home, "runs"));
+  await expect(runtime.save(study)).rejects.toThrow();
+  expect(readdirSync(join(home, "cache"))).toEqual([]);
+});
+
+function identity() {
+  return join(home, "worker-daemons", owner, "identity");
+}
+
+function interrupt(at: "info" | "prepare") {
+  const script = `
+    import { writeSync } from "node:fs";
+    import { driver } from ${JSON.stringify(import.meta.resolve("./driver"))};
+    function stop(step) {
+      if (step === ${JSON.stringify(at)}) {
+        writeSync(1, step);
+        process.kill(process.pid, "SIGKILL");
+      }
+    }
+    const runtime = driver(${JSON.stringify(home)}, "toolchain", "", {
+      exec: async ({argv}) => {
+        if (argv.includes("info")) stop("info");
+        return { code: 0, stderr: "", stdout: argv[1] === "context" ? "${endpoint}" : "${first}" };
+      },
+      prepare: async () => stop("prepare")
+    });
+    await runtime.prepare("${owner}", new AbortController().signal);`;
+  const child = Bun.spawnSync(
+    [process.execPath, "--no-env-file", "--no-install", "-e", script],
+    { env: {}, timeout: 4000, stderr: "inherit" },
+  );
+  expect(child.signalCode).toBe("SIGKILL");
+  expect(child.stdout.toString()).toBe(at);
+}
+
+test("SIGKILL during preparation leaves a durable daemon binding before the first launch", async () => {
+  const { deps, server, reopen } = fixture();
+  interrupt("prepare");
+  const file = identity();
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+  expect(readFileSync(file, "utf8")).toMatch(/^[0-9a-f]{64}$/);
+  server.id = second;
+  await expect(reopen().reap(owner)).rejects.toThrow(
+    "Original Docker daemon required",
+  );
+  await expect(
+    reopen().prepare(owner, new AbortController().signal),
+  ).rejects.toThrow("Original Docker daemon required");
+  expect(deps.prepare).not.toHaveBeenCalled();
+  expect(deps.cleanupOwned).not.toHaveBeenCalled();
+  server.id = first;
+  server.endpoint = "unix:///run/user/docker.sock";
+  expect(await reopen().reap(owner)).toBe(2);
+});
+
+test("death before the identity probe commits leaves no binding or work to recover", async () => {
+  const { deps, server, reopen } = fixture();
+  interrupt("info");
+  deps.exec.mockRejectedValueOnce(Error(key));
+  await expect(reopen().reap(owner)).rejects.toThrow(
+    /^Docker daemon unavailable$/,
+  );
+  expect(existsSync(identity())).toBe(false);
+  expect(deps.cleanupOwned).not.toHaveBeenCalled();
+  server.id = second;
+  expect(await reopen().reap(owner)).toBe(2);
+});
+
+test("legacy adoption enforces the first observed daemon on subsequent cleanup", async () => {
+  const { server, runtime, reopen, deps } = fixture();
+  expect(await runtime.reap(owner, true)).toBe(2);
+  server.id = second;
+  await expect(reopen().reap(owner, true)).rejects.toThrow(
+    "Original Docker daemon required",
+  );
+  expect(deps.cleanupOwned).toHaveBeenCalledTimes(1);
+  expect(await reopen().reap(digest("another-owner"))).toBe(2);
+});
+
+test("an empty inventory from a swapped socket cannot discharge cleanup", async () => {
+  const { server, runtime, reopen, deps } = fixture();
+  deps.cleanupOwned.mockImplementationOnce(async () => {
+    server.id = second;
+    return 0;
+  });
+  await expect(runtime.reap(owner)).rejects.toThrow(
+    "Original Docker daemon required",
+  );
+  server.id = first;
+  expect(await reopen().reap(owner)).toBe(2);
+});
+
+test("a daemon swap after preparation stops the scope before model or lab use", async () => {
+  const { runtime, server, deps, work } = fixture();
+  const session = await runtime.prepare(owner, new AbortController().signal);
+  server.id = second;
+  await expect(session(work, new AbortController().signal)).rejects.toThrow(
+    "Original Docker daemon required",
+  );
+  expect(deps.livePorts).not.toHaveBeenCalled();
+  expect(deps.transport).not.toHaveBeenCalled();
+});
+
+test("missing, unsafe, linked or corrupt identity cannot be rebound as a new owner", async () => {
+  const { runtime, reopen, deps } = fixture();
+  await runtime.reap(owner);
+  const path = identity();
+  chmodSync(path, 0o644);
+  await expect(reopen().reap(owner)).rejects.toThrow(
+    /^Invalid worker binding$/,
+  );
+  chmodSync(path, 0o600);
+  writeFileSync(path, "invalid");
+  await expect(reopen().reap(owner)).rejects.toThrow();
+  rmSync(path);
+  await expect(reopen().reap(owner)).rejects.toThrow(
+    /^Invalid worker binding$/,
+  );
+  symlinkSync(join(root, "missing"), path);
+  await expect(reopen().reap(owner)).rejects.toThrow(
+    /^Invalid worker binding$/,
+  );
+  expect(deps.cleanupOwned).toHaveBeenCalledTimes(1);
+});
+
+test("copying the binding to a different owner or data root cannot transfer authority", async () => {
+  const { runtime, deps } = fixture();
+  await runtime.reap(owner);
+  const dir = join(home, "worker-daemons");
+  const other = digest("another-owner");
+  renameSync(join(dir, owner), join(dir, other));
+  await expect(runtime.reap(other)).rejects.toThrow();
+  renameSync(join(dir, other), join(dir, owner));
+  const moved = join(root, "moved");
+  renameSync(home, moved);
+  await expect(
+    driver(moved, "toolchain", key, deps).reap(owner),
+  ).rejects.toThrow();
+  expect(deps.cleanupOwned).toHaveBeenCalledTimes(1);
+});
+
+test("losing the entire worker directory cannot transfer cleanup to a different daemon", async () => {
+  const { deps, runtime, server, reopen } = fixture();
+  const runnerVault = openVault(join(root, "real-controller"), migrations);
+  const engine = new Engine(runnerVault, runtime);
+  const moved = new Engine(runnerVault, reopen());
+  const original = new Engine(runnerVault, reopen());
+  try {
+    deps.prepare.mockRejectedValueOnce(Error("cannot provision"));
+    deps.cleanupOwned.mockRejectedValueOnce(Error("daemon offline"));
+    await engine.boot();
+    const { shiftId } = engine.start("pinned", trialPlan("isWithinInterval"));
+    await engine.idle();
+    expect(engine.ready).toBeFalse();
+    await engine.close();
+    rmSync(join(home, "worker-daemons"), { recursive: true });
+    server.id = second;
+    await expect(moved.boot()).rejects.toThrow();
+    expect(deps.cleanupOwned).toHaveBeenCalledTimes(1);
+    await moved.close();
+    server.id = first;
+    await original.boot();
+    expect(original.ready).toBeTrue();
+    expect(deps.cleanupOwned).toHaveBeenCalledTimes(2);
+    expect(original.queue.status(shiftId)?.latest?.message).toBe(
+      "Cleanup verified after restart",
+    );
+  } finally {
+    await engine.close();
+    await moved.close();
+    await original.close();
+    runnerVault.close();
+  }
+});
+
+test("legacy probes defer binding until the controller accepts every owner", async () => {
+  const { runtime, deps, server } = fixture();
+  const staged = mock((_hash: string) => {});
+  deps.cleanupOwned.mockRejectedValueOnce(Error("Wrong home"));
+  await expect(runtime.reap(owner, true, staged)).rejects.toThrow("Wrong home");
+  expect(existsSync(identity())).toBeFalse();
+  expect(staged).not.toHaveBeenCalled();
+  server.id = second;
+  expect(await runtime.reap(owner, true, staged)).toBe(2);
+  expect(staged).toHaveBeenCalledTimes(1);
+  expect(existsSync(identity())).toBeFalse();
+});
+
+test("an Omega planner response at its length cap settles its tokens and blocks dispatch on replay", async () => {
+  const { deps, runtime, queue, shiftId, work } = fixture();
+  deps.transport.mockResolvedValueOnce(
+    Response.json({
+      choices: [
+        {
+          message: { role: "assistant", content: "" },
+          finish_reason: "length",
+        },
+      ],
+      usage: {
+        prompt_tokens: 79,
+        completion_tokens: 256,
+        completion_tokens_details: { reasoning_tokens: 256 },
+        total_tokens: 335,
+      },
+    }),
+  );
+  const signal = new AbortController().signal;
+  const session = await runtime.prepare(owner, signal);
+  await expect(session(work, signal)).rejects.toThrow();
+  expect(work.failure).toBe("rejected");
+  expect(queue.ledger.totals(shiftId)).toMatchObject({
+    requests: 1,
+    unknown: 0,
+    tokens: 335,
+    reservedTokens: 0,
+  });
+  queue.restart(1200);
+  const restarted = new Work(
+    queue,
+    vault,
+    queue.move(shiftId, "prepared", 1210),
+    { now: () => 1300, signal },
+  );
+  await expect(session(restarted, signal)).rejects.toThrow();
+  expect(restarted.failure).toBe("rejected");
+  expect(deps.transport).toHaveBeenCalledTimes(1);
+  expect(
+    queue.events(shiftId).filter((e) => e.outcome === "rejected"),
+  ).toHaveLength(1);
+});
+
+test.each([
+  ["stop", 100, 20, 119, 0],
+  ["length", 100, 20, 0, 0],
+  ["stop", 100, 20, 119, 10],
+  ["length", 100, 20, 121, 21],
+  ["stop", 100, 20, -1, 0],
+  ["stop", 100, -1, 120, 0],
+] as const)(
+  "a %s receipt for %i + %i inconsistent with total %i or reasoning %i stays held",
+  async (
+    finish_reason,
+    prompt_tokens,
+    completion_tokens,
+    total_tokens,
+    reasoning_tokens,
+  ) => {
+    const { deps, runtime, queue, shiftId, work } = fixture();
+    deps.transport.mockResolvedValueOnce(
+      Response.json({
+        choices: [
+          {
+            message: { role: "assistant", content: "calendar" },
+            finish_reason,
+          },
+        ],
+        usage: {
+          prompt_tokens,
+          completion_tokens,
+          total_tokens,
+          completion_tokens_details: { reasoning_tokens },
+        },
+      }),
+    );
+    const signal = new AbortController().signal;
+    const session = await runtime.prepare(owner, signal);
+    await expect(session(work, signal)).rejects.toThrow();
+    expect(work.failure).toBe("held");
+    expect(queue.ledger.totals(shiftId)).toMatchObject({
+      requests: 0,
+      unknown: 1,
+      tokens: 0,
+      reservedTokens: 8192,
+    });
+    expect(deps.transport).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each(["length", "stop"])(
+  "cache counts cannot substitute for prompt tokens on a %s reply",
+  async (finish_reason) => {
+    const { deps, runtime, queue, shiftId, work } = fixture();
+    deps.transport.mockResolvedValueOnce(
+      Response.json({
+        choices: [
+          {
+            message: { role: "assistant", content: "calendar" },
+            finish_reason,
+          },
+        ],
+        usage: {
+          completion_tokens: 20,
+          cache_read_input_tokens: 5,
+          cache_creation_input_tokens: 6,
+        },
+      }),
+    );
+    deps.transport.mockResolvedValueOnce(
+      Response.json({
+        choices: [
+          {
+            message: { role: "assistant", content: "NONE" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+      }),
+    );
+    const signal = new AbortController().signal;
+    const session = await runtime.prepare(owner, signal);
+    if (finish_reason === "length") {
+      await expect(session(work, signal)).rejects.toThrow();
+      expect(work.failure).toBe("held");
+      expect(queue.ledger.totals(shiftId)).toMatchObject({
+        requests: 0,
+        unknown: 1,
+        tokens: 0,
+        reservedTokens: 8192,
+      });
+      expect(deps.transport).toHaveBeenCalledTimes(1);
+    } else {
+      expect(await session(work, signal)).not.toBeNull();
+      expect(queue.ledger.totals(shiftId)).toMatchObject({
+        requests: 2,
+        tokens: 8197,
+        unknown: 0,
+      });
+      expect(
+        queue
+          .events(shiftId)
+          .find((ev) => ev.jobId === "0.planner" && ev.outcome === "succeeded")
+          ?.usage,
+      ).toEqual({ outputTokens: 20 });
+    }
+  },
+);

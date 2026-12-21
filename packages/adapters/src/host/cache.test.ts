@@ -1,3 +1,4 @@
+import { digest } from "../../../contracts/src";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -546,4 +547,53 @@ test("also checks the resolved mount path before any worker is started", async (
   symlinkSync(target, join(base, "private folder"));
   await expect(setup()).rejects.toThrow(/^Invalid cache$/);
   expect(calls).toHaveLength(0);
+});
+
+test("both dependency jobs carry the owner's identity and the same cache scope", async () => {
+  const owner = "a".repeat(64);
+  for (const malformed of [
+    "",
+    "A".repeat(64),
+    "x".repeat(64),
+    "a".repeat(63),
+    "../private",
+  ]) {
+    await expect(setup({ owner: malformed })).rejects.toThrow();
+  }
+  expect(calls).toHaveLength(0);
+  await setup({ owner });
+  const jobs = imageCommands().filter((c) => c.argv[1] === "run");
+  expect(jobs).toHaveLength(2);
+  const scope = digest(realpathSync(root));
+  for (const { argv } of jobs) {
+    const name = argv[argv.indexOf("--name") + 1];
+    expect(argv).toContain("io.nibbles.owner=" + owner);
+    expect(argv).toContain("io.nibbles.scope=" + scope);
+    expect(argv).toContain("io.nibbles.worker=" + name);
+  }
+});
+test("a failed owned dependency job only looks for its own immutable label", async () => {
+  const owner = "e".repeat(64);
+  const broken: Execute = async (c) => {
+    const result = await exec(c);
+    if (c.argv[1] === "run") throw Error("private");
+    if (c.argv[2] === "ls") return { ...result, stdout: "" };
+    return result;
+  };
+  await expect(setup({ owner, exec: broken })).rejects.toThrow(
+    /^Target dependency installation failed$/,
+  );
+  const [, run, lookup] = imageCommands();
+  const name = run.argv[run.argv.indexOf("--name") + 1];
+  expect(lookup.argv).toContain("label=io.nibbles.worker=" + name);
+  expect(lookup.argv).toContain(
+    "label=io.nibbles.scope=" + digest(realpathSync(root)),
+  );
+  expect(run.argv.slice(run.argv.indexOf(image) + 1, -1)).toEqual([
+    "timeout",
+    "600",
+    "sh",
+    "-ec",
+  ]);
+  expect(imageCommands().some((c) => c.argv.includes("rm"))).toBe(false);
 });

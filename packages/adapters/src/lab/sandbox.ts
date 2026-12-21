@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { moduleName, timeZone } from "../../../contracts/src";
 import {
   type Installation,
@@ -11,6 +11,7 @@ import {
   type Result,
 } from "../host";
 import { isBindSource, isMountPath } from "../host/mount";
+import { cleanupWorker, workerLabels } from "../host/workers";
 import { worker } from "./worker";
 import { workspace, workspaceMount } from "./workspace";
 
@@ -18,6 +19,7 @@ export type Options = {
   exec?: Execute;
   signal?: AbortSignal;
   timezone?: string;
+  owner?: string;
 };
 export type Job = {
   kind: "scan" | "test" | "property";
@@ -62,12 +64,13 @@ function validate(job: Job, zone: string) {
 
 export async function runSandbox(
   install: Installation,
-  { exec = execute, signal, timezone = "UTC" }: Options,
+  { exec = execute, signal, timezone = "UTC", owner }: Options,
   job: Job,
 ): Promise<Result> {
   validate(job, timezone);
   const name = `nibbles-lab-${randomUUID()}`;
   const user = dockerUser();
+  const cacheRoot = dirname(install.root);
   const argv = [
     "docker",
     "run",
@@ -75,6 +78,7 @@ export async function runSandbox(
     "--pull=never",
     "--name",
     name,
+    ...workerLabels(cacheRoot, name, owner),
     "--init",
     "-i",
     "--network",
@@ -125,14 +129,9 @@ export async function runSandbox(
     return result;
   } catch (error) {
     try {
-      await exec({
-        ...base,
-        argv: ["docker", "rm", "-f", name],
-        timeoutMs: 5000,
-        maxBytes: 4096,
-      });
+      await cleanupWorker(install.root, cacheRoot, name, owner, exec);
     } catch {
-      /* --rm may already have removed it. */
+      if (owner) throw Error("Sandbox cleanup failed");
     }
     throw sandboxError(error, signal);
   }

@@ -7,3 +7,5 @@ export {
 } from "./execute";
 export { dockerUser, image, prepare } from "./cache";
 export { withWorktree, type Installation } from "./git";
+export { cleanupOwned } from "./workers";
+export { dockerDaemon } from "./daemon";

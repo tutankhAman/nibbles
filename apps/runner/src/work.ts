@@ -1,0 +1,264 @@
+import { AccountedRejection } from "../../../packages/contracts/src/rejection";
+import { fingerprint, workAt } from "../../../packages/contracts/src";
+import {
+  LeaseLostError,
+  type Claim,
+} from "../../../packages/storage/src/ledger";
+import { TransitionError } from "../../../packages/storage/src/shifts/lifecycle";
+import type { Queue } from "../../../packages/storage/src/shifts/queue";
+import type { Snapshot } from "../../../packages/storage/src/shifts/registry";
+import type { Vault } from "../../../packages/storage/src/vault";
+import type { Step, Tasks } from "../../../packages/workflows/src/investigate";
+import { usageFor } from "../../../packages/workflows/src/usage";
+
+type Failure =
+  | "limited"
+  | "expired"
+  | "busy"
+  | "held"
+  | "rejected"
+  | "exhausted"
+  | "storage";
+export type WorkOptions = {
+  now: () => number;
+  signal?: AbortSignal;
+  onLeaseLost?: () => void;
+  boundary?: (at: "before-result" | "after-result", step: string) => void;
+};
+type Active = { step: Step; claim: Claim; digest: string; start: number };
+// Omega checkpoints verification as one tool invocation spanning several local tasks.
+const verifyTasks = new Set([
+  "patch",
+  "proof",
+  "holdout",
+  "property",
+  "verify",
+]);
+const reserve = { meta: 8192, tirion: 220000 };
+function details({ step, claim, digest }: Active) {
+  return {
+    kind: "step" as const,
+    jobId: claim.jobId,
+    role: step.role,
+    inputDigest: digest,
+    generation: claim.generation,
+    attempt: claim.attempt,
+    message: step.summary,
+  };
+}
+
+export class Work implements Tasks {
+  readonly scope;
+  readonly sessionId: string;
+  readonly runId: string;
+  readonly inputDigest: string;
+  failure?: Failure;
+  private live?: Claim;
+  private node?: string;
+  constructor(
+    readonly queue: Queue,
+    readonly vault: Vault,
+    readonly lease: Snapshot,
+    readonly options: WorkOptions,
+  ) {
+    const { shiftId, plan, slot, digest } = lease;
+    this.scope = { shiftId, ...workAt(plan, slot) };
+    this.sessionId = fingerprint(this.scope);
+    this.runId = fingerprint({ shiftId, slot });
+    this.inputDigest = fingerprint({
+      sessionId: this.sessionId,
+      version: 1,
+      digest,
+    });
+  }
+  private reject(reason: Failure): never {
+    this.failure = reason;
+    throw Error("Job " + reason);
+  }
+  ref(key: string) {
+    return this.queue.ledger.ref(
+      this.lease.shiftId,
+      this.lease.slot + "." + key,
+    );
+  }
+  read<T>(ref: string): T {
+    try {
+      return this.vault.read<T>(ref);
+    } catch {
+      return this.reject("storage");
+    }
+  }
+  assertActive(finishing = true) {
+    if (this.failure === "expired") throw new LeaseLostError();
+    this.options.signal?.throwIfAborted();
+    return this.queue.assertWorker(this.lease, this.options.now(), finishing);
+  }
+  renew() {
+    if (this.failure === "expired") return false;
+    return (
+      !this.live || this.queue.ledger.heartbeat(this.live, this.options.now())
+    );
+  }
+  private begin(step: Step) {
+    const { queue, lease: s } = this;
+    const digest = fingerprint({ input: this.inputDigest, step });
+    return queue.atomic(() => {
+      const node = verifyTasks.has(step.key) ? "verify" : step.key;
+      this.assertActive(!step.charge && this.node === node);
+      this.node = node;
+      const now = this.options.now(),
+        jobId = s.slot + "." + step.key;
+      const { ledger } = queue;
+      if (
+        step.charge &&
+        !this.ref(step.key) &&
+        ledger.totals(s.shiftId).unknown
+      )
+        return { kind: "held" as const };
+      const admission = ledger.begin({
+        shiftId: s.shiftId,
+        jobId,
+        digest,
+        deadline: s.deadline,
+        now,
+        charge: step.charge,
+        maxTokens: step.charge ? reserve[step.charge] : 0,
+      });
+      if (admission.kind === "cached") {
+        queue.append(s, now, {
+          kind: "step",
+          jobId,
+          role: step.role,
+          inputDigest: digest,
+          message: "Reuse completed result",
+          outcome: "skipped",
+          resultRef: admission.ref,
+        });
+      }
+      if (admission.kind !== "claimed") return admission;
+      const active = { step, digest, start: now, claim: admission.claim };
+      queue.append(s, now, { ...details(active), outcome: "started" });
+      return { kind: "claimed" as const, active };
+    });
+  }
+  private settle(
+    job: Active,
+    result?: {
+      ref: string;
+      usage: ReturnType<typeof usageFor>;
+      rejected?: boolean;
+    },
+  ) {
+    const { queue, options, lease } = this;
+    const lost = queue.atomic(() => {
+      if (result) this.assertActive();
+      const now = options.now();
+      try {
+        if (result)
+          queue.ledger.finish(job.claim, now, result.ref, result.usage);
+        else queue.ledger.fail(job.claim, now);
+      } catch (error) {
+        // Commit the expired claim's release before notifying the controller.
+        if (error instanceof LeaseLostError) return error;
+        throw error;
+      }
+      queue.append(lease, now, {
+        ...details(job),
+        durationMs: now - job.start,
+        ...(result
+          ? {
+              outcome: result.rejected ? "rejected" : "succeeded",
+              resultRef: result.ref,
+              usage: result.usage,
+            }
+          : { outcome: job.step.charge ? "inconclusive" : "failed" }),
+      });
+      if (result) options.boundary?.("before-result", job.step.key);
+    });
+    if (lost) {
+      this.failure = "expired";
+      this.options.onLeaseLost?.();
+      throw lost;
+    }
+  }
+  private save<T>(job: Active, value: T): T {
+    this.assertActive();
+    const usage = usageFor(job.step.charge, value);
+    const ref = this.vault.write(value);
+    this.settle(job, { ref, usage });
+    this.options.boundary?.("after-result", job.step.key);
+    return this.read<T>(ref);
+  }
+  private saveRejection(
+    job: Active,
+    { provider, usage }: AccountedRejection,
+  ): never {
+    this.assertActive();
+    const ref = this.vault.write({
+      kind: "rejected-model-response",
+      provider,
+      usage,
+    });
+    this.settle(job, { ref, usage, rejected: true });
+    this.options.boundary?.("after-result", job.step.key);
+    return this.reject("rejected");
+  }
+  private cached<T>(step: Step, ref: string): T {
+    const value = this.read<T>(ref);
+    if (
+      step.charge &&
+      typeof value === "object" &&
+      value &&
+      "kind" in value &&
+      value.kind === "rejected-model-response"
+    )
+      this.reject("rejected");
+    return value;
+  }
+  private async attempt<T>(job: Active, run: () => Promise<T>) {
+    this.live = job.claim;
+    try {
+      let value: T;
+      try {
+        value = await run();
+      } catch (error) {
+        if (
+          error instanceof AccountedRejection &&
+          error.provider === job.step.charge
+        )
+          this.saveRejection(job, error);
+        this.settle(job);
+        if (job.step.charge) this.reject("held");
+        if (job.claim.attempt === 3) this.reject("exhausted");
+        return { retry: true as const };
+      }
+      return { retry: false as const, value: this.save(job, value) };
+    } finally {
+      this.live = undefined;
+    }
+  }
+  async perform<T>(step: Step, run: () => Promise<T>): Promise<T> {
+    if (this.live) this.reject("busy");
+    try {
+      for (;;) {
+        const decision = this.begin(step);
+        if (decision.kind === "cached")
+          return this.cached<T>(step, decision.ref);
+        if (decision.kind !== "claimed") this.reject(decision.kind);
+        const result = await this.attempt(decision.active, run);
+        if (!result.retry) return result.value;
+        await Bun.sleep(
+          50 * 2 ** (decision.active.claim.attempt - 1) + Math.random() * 30,
+        );
+      }
+    } catch (error) {
+      if (
+        error instanceof TransitionError ||
+        this.options.signal?.aborted ||
+        this.failure
+      )
+        throw error;
+      return this.reject("storage");
+    }
+  }
+}

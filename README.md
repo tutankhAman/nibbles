@@ -37,6 +37,33 @@ Each invocation takes one module in UTC and has a five-minute deadline. The defa
 
 Set `NIBBLES_HOME` to choose a private local data directory. The default is `.nibbles` in the checkout. Use a direct path without symlinks, commas, quotes or control characters. Let Nibbles create the directory or supply an empty directory you own with mode `0700`. Keep its cache, logs and live results private. The public example contains reviewed, sanitized evidence.
 
+## Run an independent shift
+
+Use the same live prerequisites as above. Start `bun run nibbles runner` in one terminal. It waits for a command or recovers an existing shift. In a second terminal using the same `NIBBLES_HOME`, run the following commands.
+
+```sh
+bun run nibbles health
+bun run nibbles start --live --module isWithinInterval
+bun run nibbles status
+bun run nibbles history
+```
+
+Use `pause <id>`, `resume <id>` or `end <id>` after `bun run nibbles`. A pause takes effect at a safe boundary. It keeps the original deadline. End cancels work and preserves committed evidence. For script retries, reuse the same `--key` on an identical command. A second client can monitor the same shift. Closing the client leaves the controller running.
+
+`bun run --silent nibbles export <id>` streams redacted JSONL to stdout. Status shows committed and reserved requests. Uncertain charges remain reserved and stop new paid work. A completed study may have zero findings. Inspect the verdict in `runs/<id>/<fingerprint>/study.json` under the private data directory.
+
+[See a live crash and recovery](examples/recovery/README.md) or [configure an optional user service](deploy/runner.md). Keep the private data directory on a local disk. It contains authorization material. Never share the directory, the SQLite database or its backups.
+
+### Backup and restore
+
+The runner takes a backup after each shift and before schema upgrades. To take one manually, stop the runner and run `bun run --silent nibbles backup --json`. Check the `restorable` field. Active work, pending worker cleanup and unresolved remote writes block restoration. A closed shift with an interrupted model call can be restored. The `heldModelRequests` count records those reservations. They remain charged against that shift’s limits and never replay. Check the provider’s actual usage before budgeting the next run. Use the original home to reconcile them.
+
+```sh
+bun run nibbles restore /absolute/path/to/snapshot /absolute/path/to/new-home
+```
+
+Use a new destination with an existing parent. Restore validates the schema, manifest and artifacts and leaves the runner stopped. Compare any more recent activity before switching to the restored home. Prepare its cache again. The recovery copy includes the evidence store, while exported files and tool caches remain in the original directory.
+
 ## Verify the workspace
 
 ```sh
@@ -68,6 +95,6 @@ Each invocation permits two requests to Muse Ember 1.1 with minimal reasoning, a
 
 [GitHub Actions](https://github.com/tutankhAman/nibbles/actions/workflows/checks.yml) tests and builds the checked-out revision. A separate job uses the repository's `SONAR_TOKEN` secret and LCOV to run [SonarQube Cloud](https://sonarcloud.io/dashboard?id=tutankhAman_nibbles) for main and same-repository pull requests. External forks receive no analysis token.
 
-Tirion uses GPT-6.3 Astra at medium effort through the Codex provider. Omega runs the agents with Muse Ember 1.1. Codex assists with implementation, configuration, reviews, verification and fixes. Pstack guides the delivery process. CodeRabbit reviews PRs when available.
+Tirion uses GPT-6.3 Astra at medium effort through the Codex provider. Omega runs the agents with Muse Ember 1.1. Codex assists with implementation, configuration, reviews, verification and fixes. Pstack guides the delivery process.
 
 Read the [problem](context/problem.md), [design](<context/architecture and technicalities.md>), [user journey](<context/ui-and-ux flow.md>) and [delivery plan](<context/implementation plan.md>) for the intended scope. See the [MIT license](LICENSE).

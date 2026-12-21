@@ -29,9 +29,11 @@ import {
   patchSchema,
   type Mutation,
 } from "../../contracts/src";
+import { AccountedRejection } from "../../contracts/src/rejection";
 import type { TrialTest } from "./proof";
 
 type LocalAdapters = {
+  owner?: string;
   lab?: Pick<Lab, "test" | "scan" | "property">;
   checkout?: typeof withWorktree;
   createPatch?: typeof createPatch;
@@ -73,13 +75,20 @@ function active(signal?: AbortSignal) {
   if (signal?.aborted) throw Error("Command cancelled");
 }
 
+function proposalError(error: unknown) {
+  return error instanceof AccountedRejection && error.provider === "tirion"
+    ? error
+    : Error("Invalid proposal");
+}
+
 function local(
   install: Installation,
   timezone: string,
   signal: AbortSignal | undefined,
   adapters: LocalAdapters,
 ) {
-  const lab = adapters.lab ?? new Lab(install, { timezone, signal });
+  const { owner } = adapters;
+  const lab = adapters.lab ?? new Lab(install, { timezone, signal, owner });
   async function run<T>(
     module: string,
     message: string,
@@ -104,7 +113,7 @@ function local(
         if (dirname(dir) !== install.root) throw Error();
         return operation(dir);
       },
-      { offline: true, signal, exec: offlineGit },
+      { offline: true, signal, exec: offlineGit, owner },
     );
   }
   const test: TrialTest = (module, options) =>
@@ -177,19 +186,28 @@ export function livePorts(
       run(mutation?.module, "Property failed", () =>
         lab.property(mutationSchema.parse(mutation)),
       ),
-    generate: (input: Mutation, feedback?: string) =>
-      run(input?.module, "Invalid proposal", async () => {
-        const mutation = mutationSchema.parse(input);
-        const { module } = mutation;
-        const files = await checkout(async (dir) => ({
-          source: readSource(dir, module, "index.ts", 65536),
-          tests: readSource(dir, module, "test.ts", 131072),
-        }));
+    async generate(input: Mutation, feedback?: string) {
+      const evidence = await run(
+        input?.module,
+        "Invalid proposal",
+        async () => {
+          const mutation = mutationSchema.parse(input);
+          const { module } = mutation;
+          const files = await checkout(async (dir) => ({
+            source: readSource(dir, module, "index.ts", 65536),
+            tests: readSource(dir, module, "test.ts", 131072),
+          }));
+          return { ...files, module, mutation, timezone, feedback };
+        },
+      );
+      try {
+        const result = await propose(evidence, { signal, exec: adapters.exec });
         active(signal);
-        return propose(
-          { ...files, module, mutation, timezone, feedback },
-          { signal, exec: adapters.exec },
-        );
-      }),
+        return result;
+      } catch (error) {
+        active(signal);
+        throw proposalError(error);
+      }
+    },
   };
 }

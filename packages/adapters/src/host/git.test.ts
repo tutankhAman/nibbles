@@ -335,3 +335,94 @@ test("rejects non-bare, mismatched and failed verification without diagnostics",
     );
   }
 });
+
+test("each recovery owner gets a fresh checkout without touching stale or standalone work", async () => {
+  const { exec } = await fixture();
+  const owner = "b".repeat(64);
+  await expect(
+    git.withWorktree(install, async () => undefined, { exec, owner: "../bad" }),
+  ).rejects.toThrow();
+  await git.withWorktree(
+    install,
+    async (standalone) => {
+      writeFileSync(join(standalone, "tracked"), "operator");
+      await git.withWorktree(
+        install,
+        async (old) => {
+          expect(old).toStartWith(
+            join(install.root, ".quarantine-worktree-" + owner + "-"),
+          );
+          writeFileSync(join(old, "tracked"), "interrupted");
+          await git.withWorktree(
+            install,
+            async (fresh) => {
+              expect(fresh).not.toBe(old);
+              expect(await Bun.file(join(fresh, "tracked")).text()).toBe(
+                "clean",
+              );
+            },
+            { exec, owner: "d".repeat(64) },
+          );
+          expect(await Bun.file(join(old, "tracked")).text()).toBe(
+            "interrupted",
+          );
+        },
+        { exec, owner },
+      );
+      expect(await Bun.file(join(standalone, "tracked")).text()).toBe(
+        "operator",
+      );
+    },
+    { exec },
+  );
+});
+
+test("SIGKILL leaves a private checkout that a new owner never executes, reuses or deletes", async () => {
+  const { exec, sha } = await fixture();
+  const owner = "1".repeat(64);
+  const directory = join(install.root, "trial-operator");
+  mkdirSync(directory);
+  writeFileSync(join(directory, "note"), "keep");
+  const source = `
+    import {writeFileSync,writeSync} from "node:fs";
+    import {withWorktree,targetSha} from ${JSON.stringify(import.meta.resolve("./git"))};
+    import {execute} from ${JSON.stringify(import.meta.resolve("./execute"))};
+    const sha=${JSON.stringify(sha)};
+    const exec=async cmd=>{
+      if(cmd.argv.includes("fetch"))throw Error("no network");
+      const argv=cmd.argv.map(arg=>arg.replace(targetSha,sha));
+      const result=await execute({...cmd,argv});
+      return {...result,stdout:result.stdout.replace(sha,targetSha)};
+    };
+    await withWorktree(${JSON.stringify(install)},async dir=>{
+      writeFileSync(dir+"/tracked","abandoned");
+      writeSync(1,dir);
+      process.kill(process.pid,"SIGKILL");
+    },{owner:${JSON.stringify(owner)},offline:true,exec});
+  `;
+  const child = Bun.spawnSync([process.execPath, "-e", source], {
+    env: { PATH: process.env.PATH },
+    cwd: install.root,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 5000,
+  });
+  expect(child.signalCode).toBe("SIGKILL");
+  const stale = child.stdout.toString();
+  expect(stale).toStartWith(
+    join(install.root, ".quarantine-worktree-" + owner + "-"),
+  );
+  const fresh = await git.withWorktree(
+    install,
+    async (dir) => {
+      expect(dir).not.toBe(stale);
+      expect(await local(dir, "status", "--porcelain")).toBe("");
+      expect(await Bun.file(join(dir, "tracked")).text()).toBe("clean");
+      return dir;
+    },
+    { owner: "2".repeat(64), offline: true, exec },
+  );
+  expect(existsSync(fresh)).toBe(false);
+  expect(await Bun.file(join(stale, "tracked")).text()).toBe("abandoned");
+  expect(await Bun.file(join(directory, "note")).text()).toBe("keep");
+});

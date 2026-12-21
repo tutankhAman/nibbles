@@ -1,0 +1,72 @@
+{
+  "shiftId": "262ad176-381b-458b-9828-42ca692140df",
+  "repo": 1505279071,
+  "plan": {
+    "version": 1,
+    "target": {
+      "owner": "tutankhAman",
+      "repo": "date-fns",
+      "repoId": 1505279071,
+      "branch": "main",
+      "baseSha": "a9739fb3e5384a810e90d7376446f6d84ecc5029",
+      "sonarProject": "tutankhAman_date-fns"
+    },
+    "modules": [
+      "isWithinInterval"
+    ],
+    "mode": "trial",
+    "output": "local",
+    "durationSec": 300,
+    "requestLimit": 3,
+    "prLimit": 0,
+    "timezones": [
+      "UTC"
+    ],
+    "tokenLimit": 256000
+  },
+  "digest": "8bc31d2c0f765d5ff94ac5c3c07801871fe3798e2919806005caaba7b33dbb94",
+  "revision": 4,
+  "created": 1797845516059,
+  "deadline": 1797845816059,
+  "updated": 1797845524560,
+  "heartbeat": 1797845524560,
+  "ended": null,
+  "slot": 0,
+  "epoch": 2,
+  "planned": 1,
+  "accepted": 0,
+  "blocked": 0,
+  "state": "running",
+  "desired": "run",
+  "reason": null,
+  "totals": {
+    "requests": 1,
+    "tokens": 146,
+    "prs": 0,
+    "reservedRequests": 0,
+    "reservedTokens": 0,
+    "reservedPrs": 0,
+    "unknown": 0,
+    "estimatedUsdMicros": 0,
+    "coveredUsdMicros": 0
+  },
+  "latest": {
+    "version": 1,
+    "shiftId": "262ad176-381b-458b-9828-42ca692140df",
+    "jobId": "0.scan",
+    "inputDigest": "bea81eada378a7b952dad850f53f76b11429dd70729abb3552e771a1543c5494",
+    "role": "investigator",
+    "attempt": 2,
+    "outcome": "started",
+    "seq": 20,
+    "at": "2026-12-21T09:32:04.584Z",
+    "message": "Rank surviving mutations",
+    "kind": "step",
+    "slot": 0,
+    "module": "isWithinInterval",
+    "timezone": "UTC",
+    "generation": 5
+  },
+  "checkpoint": 2,
+  "activeJob": "0.scan"
+}

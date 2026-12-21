@@ -155,11 +155,11 @@ test("rejects invalid UTF-8 rather than decoding as a replacement character", as
   const study = await zero();
   study.mutations[0] = makeMutation({
     ...study.mutations[0],
-    replacement: "'�'",
+    replacement: `'${String.fromCodePoint(0xfffd)}'`,
   });
   const file = await saveStudy(root, study);
   const bytes = readFileSync(file);
-  const i = bytes.indexOf("�");
+  const i = bytes.indexOf(Buffer.from([0xef, 0xbf, 0xbd]));
   expect(i).toBeGreaterThan(0);
   writeFileSync(
     file,

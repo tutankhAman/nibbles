@@ -5,29 +5,9 @@ import {
 } from "../../../packages/contracts/src";
 import type { Step, Tasks } from "../../../packages/workflows/src/investigate";
 
+import { usageFor } from "../../../packages/workflows/src/usage";
 type Usage = Record<string, number | null>;
 type TrialEvent = ShiftEvent & { resultRef?: string; usage?: Usage };
-
-function usageFor(charge: Step["charge"], payload: unknown): Usage | undefined {
-  if (!charge) return;
-  const top = payload as { usage?: Usage; proposal?: { usage?: Usage } } | null;
-  const usage = charge === "tirion" ? top?.proposal?.usage : top?.usage;
-  if (!usage) return;
-  const result: Usage = {};
-  for (const key of [
-    "inputTokens",
-    "outputTokens",
-    "reasoningTokens",
-    "totalTokens",
-    "estimatedUsdMicros",
-    "coveredUsdMicros",
-  ]) {
-    const value = usage[key];
-    if (value === null || (Number.isSafeInteger(value) && value >= 0))
-      result[key] = value;
-  }
-  return result;
-}
 
 /** One opt-in foreground trial. Never used to recover an unattended shift. */
 export class TrialLog implements Tasks {

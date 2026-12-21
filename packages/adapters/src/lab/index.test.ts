@@ -139,7 +139,10 @@ test("accepts a separated block below the byte limit and rejects malformed optio
   for (const invalid of [
     null,
     { quality: 1 },
-    { title, testSource: base + "\n\ud800" },
+    ...[0xd800, 0xdc00].map((unit) => ({
+      title,
+      testSource: base + "\n" + String.fromCharCode(unit),
+    })),
   ]) {
     // @ts-expect-error runtime inputs can bypass TypeScript
     await expect(lab.test(name, invalid)).rejects.toThrow(/^Invalid/);

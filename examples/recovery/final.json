@@ -1,0 +1,72 @@
+{
+  "shiftId": "262ad176-381b-458b-9828-42ca692140df",
+  "repo": 1505279071,
+  "plan": {
+    "version": 1,
+    "target": {
+      "owner": "tutankhAman",
+      "repo": "date-fns",
+      "repoId": 1505279071,
+      "branch": "main",
+      "baseSha": "a9739fb3e5384a810e90d7376446f6d84ecc5029",
+      "sonarProject": "tutankhAman_date-fns"
+    },
+    "modules": [
+      "isWithinInterval"
+    ],
+    "mode": "trial",
+    "output": "local",
+    "durationSec": 300,
+    "requestLimit": 3,
+    "prLimit": 0,
+    "timezones": [
+      "UTC"
+    ],
+    "tokenLimit": 256000
+  },
+  "digest": "8bc31d2c0f765d5ff94ac5c3c07801871fe3798e2919806005caaba7b33dbb94",
+  "revision": 7,
+  "created": 1797845516059,
+  "deadline": 1797845816059,
+  "updated": 1797845553021,
+  "heartbeat": 1797845553021,
+  "ended": 1797845553021,
+  "slot": 0,
+  "epoch": 3,
+  "planned": 1,
+  "accepted": 1,
+  "blocked": 0,
+  "state": "completed",
+  "desired": "end",
+  "reason": "scope",
+  "totals": {
+    "requests": 3,
+    "tokens": 9873,
+    "prs": 0,
+    "reservedRequests": 0,
+    "reservedTokens": 0,
+    "reservedPrs": 0,
+    "unknown": 0,
+    "estimatedUsdMicros": 31169,
+    "coveredUsdMicros": 31169
+  },
+  "latest": {
+    "version": 1,
+    "shiftId": "262ad176-381b-458b-9828-42ca692140df",
+    "jobId": "shift",
+    "inputDigest": "8bc31d2c0f765d5ff94ac5c3c07801871fe3798e2919806005caaba7b33dbb94",
+    "role": "controller",
+    "attempt": 1,
+    "outcome": "succeeded",
+    "seq": 52,
+    "at": "2026-12-21T09:32:33.021Z",
+    "message": "Shift completed (scope)",
+    "kind": "state",
+    "slot": 0,
+    "module": "isWithinInterval",
+    "timezone": "UTC",
+    "generation": 3
+  },
+  "checkpoint": 9,
+  "activeJob": null
+}

@@ -8,6 +8,7 @@ import {
 } from "node:fs/promises";
 import { dirname, resolve, join } from "node:path";
 import { execute, minimalEnv, type Execute } from "./execute";
+import { validateOwner } from "./workers";
 
 export type Installation = {
   root: string;
@@ -20,6 +21,7 @@ export const origin = "https://github.com/tutankhAman/date-fns.git";
 export type HostOptions = {
   signal?: AbortSignal;
   offline?: boolean;
+  owner?: string;
   exec?: Execute;
 };
 
@@ -182,8 +184,12 @@ export async function withWorktree<T>(
   fn: (dir: string) => Promise<T>,
   options: HostOptions = {},
 ): Promise<T> {
+  const { owner } = options;
+  if (owner !== undefined) validateOwner(owner);
   await verifyTarget(install, options);
-  const dir = await mkdtemp(join(install.root, "trial-")).catch(invalid);
+  // A killed owner leaves an isolated directory. Never adopt or prune its files.
+  const prefix = owner ? ".quarantine-worktree-" + owner + "-" : "trial-";
+  const dir = await mkdtemp(join(install.root, prefix)).catch(invalid);
   const { ino } = await lstat(dir).catch(invalid);
   let completed = false;
   try {
