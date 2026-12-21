@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import {
   lstat,
   mkdtemp,
@@ -212,7 +213,7 @@ export async function verifyForkTip(
       ((ms: number) => delay(ms, undefined, { signal }));
     for (const attempt of [2, 3] as const) {
       if (!transient(tip)) break;
-      const delayMs = forkRetryDelay(attempt, Math.random());
+      const delayMs = forkRetryDelay(attempt, randomInt);
       await wait(delayMs);
       signal?.throwIfAborted();
       await onRetry(attempt, delayMs);
