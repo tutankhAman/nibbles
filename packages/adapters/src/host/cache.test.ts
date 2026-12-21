@@ -262,7 +262,27 @@ test("online preparation restores the pinned image without reinstalling", async 
     env: minimalEnv(),
     timeoutMs: 600_000,
   });
-  expectReuse(calls.slice(0, -2), false);
+  expectReuse(calls.slice(0, -3), false);
+  expect(calls.at(-1)?.argv).toContain("ls-remote");
+});
+
+test("a fork move during image recovery blocks live work and preserves offline replay", async () => {
+  const ready = await setup();
+  calls = [];
+  let pulled = false;
+  await expect(
+    setup({
+      exec: async (command) => {
+        const result = await missingImage(command);
+        if (command.argv[1] === "pull") pulled = true;
+        if (pulled && command.argv.includes("ls-remote"))
+          return { ...result, stdout: targetSha + "\trefs/heads/main\n" };
+        return result;
+      },
+    }),
+  ).rejects.toThrow(/^Fork base verification failed$/);
+  expect(pulled).toBeTrue();
+  expect(await setup({ offline: true })).toEqual(ready);
 });
 
 test("failed image recovery leaves a reusable cache and hides diagnostics", async () => {

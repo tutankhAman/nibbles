@@ -105,7 +105,7 @@ function pullImage(cwd: string, options: HostOptions) {
   );
 }
 
-async function ensureCachedImage(cwd: string, options: HostOptions) {
+async function hasCachedImage(cwd: string, options: HostOptions) {
   try {
     await docker(
       cwd,
@@ -117,12 +117,19 @@ async function ensureCachedImage(cwd: string, options: HostOptions) {
       "{{.Id}}",
       image,
     );
+    return true;
   } catch {
     checkAbort(options);
     if (options.offline)
       throw new PreparationError("Offline image unavailable");
-    await pullImage(cwd, options);
+    return false;
   }
+}
+
+function recheckForkTip(install: Installation, options: HostOptions) {
+  return checked("Fork base verification failed", () =>
+    verifyForkTip(install, options),
+  );
 }
 
 async function dependencies(
@@ -253,9 +260,7 @@ async function buildCache(
   });
   await dependencies(stage, options);
   await verify(stage, options, sources);
-  await checked("Fork base verification failed", () =>
-    verifyForkTip(stage, options),
-  );
+  await recheckForkTip(stage, options);
   await writeFile(join(stage.root, "version.json"), version, {
     flag: "wx",
     mode: 0o600,
@@ -293,7 +298,10 @@ export async function prepareWithSources(
         await checked("Fork base verification failed", () =>
           prepareFork(stable, options),
         );
-      await ensureCachedImage(stable.root, options);
+      if (!(await hasCachedImage(stable.root, options))) {
+        await pullImage(stable.root, options);
+        await recheckForkTip(stable, options);
+      }
     }
     return stable;
   } catch (error) {
