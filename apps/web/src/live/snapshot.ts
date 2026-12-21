@@ -42,7 +42,7 @@ async function request<T>(
 }
 
 export async function readWindow(
-  feed: Feed,
+  feed: Pick<Feed, "events">,
   id: string,
   upper: number,
   signal: AbortSignal,
