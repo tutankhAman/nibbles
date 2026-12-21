@@ -21,6 +21,7 @@ import { source } from "../../../../packages/workflows/src/change/fixtures";
 import { pipeline } from "../../../../packages/workflows/src/change/pipeline";
 import type { Ports } from "../../../../packages/workflows/src/investigate";
 import { repair } from "../../../../packages/workflows/src/repair";
+import { Work } from "../work";
 import { publishStudy, type Publisher } from "./index";
 import { sandbox } from "./sandbox";
 
@@ -286,3 +287,81 @@ test("a new human commit during verification stops the repair push", async () =>
   expect(remote.create).toHaveBeenCalledTimes(1);
   expect(generate).toHaveBeenCalledTimes(1);
 });
+
+test.each([true, false])(
+  "a pause after charging resumes the pending proof without paying twice (drain signaled %s)",
+  async (drain) => {
+    const {
+      work,
+      queue,
+      shiftId,
+      run,
+      generate,
+      remote,
+      current,
+      vault,
+      tick,
+      read,
+      change,
+    } = await rounds();
+    const stop = new AbortController();
+    const pause = Error("Pause at the saved generation");
+    const now = work.options.now;
+    work.options.boundary = (at, key) => {
+      if (at === "after-result" && key === "repair.1.engineer") {
+        queue.act(
+          "pause",
+          shiftId,
+          "pause",
+          queue.get(shiftId).revision,
+          now(),
+        );
+        if (drain) stop.abort(pause);
+      }
+    };
+    const publication = run(work, stop.signal);
+    if (drain) await expect(publication).rejects.toBe(pause);
+    else await expect(publication).rejects.toThrow("Shift state changed");
+    expect(
+      queue
+        .events(shiftId)
+        .some((e) => e.message.startsWith("Repair unverified")),
+    ).toBeFalse();
+    expect(queue.get(shiftId).state).toBe("pausing");
+    expect(current()).toMatchObject({ round: 0, state: "failed", pr: 7 });
+    expect(work.ref("repair.1.engineer")).toBeTruthy();
+    expect(work.ref("repair.1.patch")).toBeFalsy();
+    expect(queue.ledger.totals(shiftId)).toMatchObject({
+      requests: 1,
+      tokens: 36,
+      prs: 1,
+      unknown: 0,
+    });
+    tick(1);
+    queue.restart(now());
+    expect(queue.get(shiftId).state).toBe("paused");
+    tick(1);
+    queue.act("resume", shiftId, "resume", queue.get(shiftId).revision, now());
+    const next = new Work(
+      queue,
+      vault,
+      queue.move(shiftId, "prepared", now()),
+      { now },
+    );
+    expect(await run(next)).toMatchObject({ round: 2, state: "ready", pr: 7 });
+    const heads = remote.push.mock.calls.map(([item]) => item.head);
+    expect(read.mock.calls.map(([item]) => item.head)).toEqual([
+      change.head,
+      ...heads,
+    ]);
+    expect(remote.create).toHaveBeenCalledTimes(1);
+    expect(remote.push).toHaveBeenCalledTimes(3);
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(queue.ledger.totals(shiftId)).toMatchObject({
+      requests: 2,
+      tokens: 72,
+      prs: 1,
+      unknown: 0,
+    });
+  },
+);

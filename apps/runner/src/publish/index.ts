@@ -97,7 +97,7 @@ function restore(work: Work, entry: Entry) {
 
 function note(work: Work, message: string) {
   work.queue.atomic(() => {
-    work.assertActive();
+    work.assertActive(false);
     work.queue.append(work.lease, work.options.now(), {
       kind: "publication",
       role: "publisher",
@@ -164,6 +164,7 @@ export async function publishStudy(
         work.failure !== "exhausted"
       )
         throw error;
+      drain.throwIfAborted();
       note(work, "Repair unverified, original draft retained");
       return checked;
     }
