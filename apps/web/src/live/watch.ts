@@ -48,31 +48,31 @@ function createBatch(options: WatchOptions, after: number) {
   let closed = signal.aborted;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let active: Promise<void> | undefined;
+  let nextRead = 0;
+  let retrying = false;
 
-  function schedule(delay: number) {
+  function schedule(retry = false) {
+    // Coalesce a page in one turn. Limit the rate of subsequent reads without
+    // adding a full batch interval after every quiet period.
+    retrying = retry;
+    const delay = Math.max(retry ? retryMs : 0, nextRead - performance.now());
     timer = setTimeout(() => {
       timer = undefined;
+      retrying = false;
       if (!closed) active = Promise.resolve().then(run);
-    }, delay);
+    }, Math.ceil(delay));
   }
 
   async function run() {
     try {
-      while (!closed) {
-        const minimum = target;
-        const cursor = await refreshOnce(options, minimum);
-        if (closed) return;
-        // Commits can advance the target while refreshOnce is pending.
-        if (cursor === undefined) {
-          if (target > minimum) continue;
-          schedule(retryMs);
-          return;
-        }
-        if (cursor >= target) {
-          target = cursor;
-          return;
-        }
-      }
+      if (closed) return;
+      const minimum = target;
+      nextRead = performance.now() + batchMs;
+      const cursor = await refreshOnce(options, minimum);
+      if (closed) return;
+      // Commits can advance the target while refreshOnce is pending.
+      if (cursor !== undefined && cursor >= target) target = cursor;
+      else schedule(cursor === undefined && target === minimum);
     } finally {
       active = undefined;
     }
@@ -81,7 +81,9 @@ function createBatch(options: WatchOptions, after: number) {
   function commit(cursor: number) {
     if (closed || cursor <= target) return;
     target = cursor;
-    if (!active && timer === undefined) schedule(batchMs);
+    if (active || (timer !== undefined && !retrying)) return;
+    clearTimeout(timer);
+    schedule();
   }
 
   function close() {
