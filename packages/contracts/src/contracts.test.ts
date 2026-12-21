@@ -198,3 +198,11 @@ test("workflow and replay share named zones including offset aliases", () => {
     expect(c.timeZone.safeParse(zone).success).toBe(false);
   }
 });
+
+test("canonical artifact text hashes to the same identity as the original JSON", () => {
+  const value = { z: "é", "2": { y: null, a: [false, 2] }, "10": true };
+  const text = c.canonicalJson(value);
+  expect(text).toBe('{"10":true,"2":{"a":[false,2],"y":null},"z":"é"}');
+  expect(c.digest(text)).toBe(c.fingerprint(value));
+  expect(() => c.canonicalJson({ missing: undefined })).toThrow();
+});

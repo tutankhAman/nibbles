@@ -51,8 +51,12 @@ function encodeContainer(value: object, ancestors: Set<object>): string {
   return array ? `[${entries.join(",")}]` : `{${entries.join(",")}}`;
 }
 
+export function canonicalJson(value: unknown): string {
+  return canonical(value, new Set());
+}
+
 export function fingerprint(value: unknown): string {
-  return digest(canonical(value, new Set()));
+  return digest(canonicalJson(value));
 }
 
 export const hash = z.string().regex(/^[a-f0-9]{64}$/);

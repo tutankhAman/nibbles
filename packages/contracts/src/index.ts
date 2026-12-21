@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { hash, moduleName, target, targetSchema } from "./identity";
 export {
+  canonicalJson,
   compareCanonical,
   digest,
   fingerprint,
