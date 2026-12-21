@@ -125,6 +125,38 @@ test("the longest uninterrupted interval excludes a manual pause and a silent ga
   });
 });
 
+test("settled usage receipts cannot outnumber requests, including unpriced rejections", () => {
+  const totals = { ...status.totals, requests: 2 };
+  const receipts = events.map((event) =>
+    event.seq === 24 ? { ...event, outcome: "rejected" as const } : event,
+  );
+  expect(() =>
+    inspectActivity({ status: { ...status, totals }, events: receipts }),
+  ).toThrow("usage counts exceed settled requests");
+});
+
+test("a missing receipt stays unpriced while reuse and inconclusive attempts add no usage", () => {
+  const logs = events.map((event) => {
+    if (event.seq === 10) return { ...event, usage: undefined };
+    if (event.outcome === "skipped" || event.seq === 12) {
+      return {
+        ...event,
+        outcome: event.seq === 12 ? ("inconclusive" as const) : event.outcome,
+        usage: { estimatedUsdMicros: 100, totalTokens: 40 },
+      };
+    }
+    return event;
+  });
+  const totals = { ...status.totals, reservedRequests: 1, unknown: 1 };
+  expect(
+    inspectActivity({ status: { ...status, totals }, events: logs }).pricing,
+  ).toEqual({
+    pricedRequests: 1,
+    coveredRequests: 1,
+    unpricedRequests: 2,
+  });
+});
+
 test("pricing distinguishes an explicit zero from unknown usage and ignores held calls", () => {
   const modified = events.map((e) =>
     e.seq === 10 ? { ...e, usage: { ...e.usage, estimatedUsdMicros: 0 } } : e,

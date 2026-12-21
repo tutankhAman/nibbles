@@ -29,6 +29,7 @@ function eventTime(event: TimelineEvent): number {
 
 function newCosts() {
   return {
+    receipts: 0,
     pricedRequests: 0,
     coveredRequests: 0,
     estimatedUsdMicros: 0,
@@ -45,6 +46,7 @@ function recordCosts(costs: ReturnType<typeof newCosts>, event: TimelineEvent) {
     return;
   }
 
+  costs.receipts++;
   const { estimatedUsdMicros, coveredUsdMicros } = event.usage;
 
   if (estimatedUsdMicros != null) {
@@ -68,8 +70,7 @@ function inspectPricing(
     "usage costs disagree with ledger totals",
   );
   requireValid(
-    costs.pricedRequests <= totals.requests &&
-      costs.coveredRequests <= totals.requests,
+    costs.receipts <= totals.requests,
     "usage counts exceed settled requests",
   );
 
