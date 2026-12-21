@@ -38,11 +38,17 @@ export type Io = TrialOutput & {
   provider: (key: string) => ModelProvider;
 };
 
+import { remoteHelp } from "./remote";
+import { snapshotHelp } from "./snapshots";
 const help = [
   "Nibbles · local mutation trials",
   "  prepare [--json]",
   "  trial --live [--module name] [--json]   (default: isWithinInterval, UTC)",
   "  replay <study.json> [--json]             (offline)",
+  "Independent runner",
+  "  runner   (foreground, resumes unfinished shifts)",
+  ...remoteHelp,
+  ...snapshotHelp,
 ];
 const known = new Set([
   "Invalid cache",
