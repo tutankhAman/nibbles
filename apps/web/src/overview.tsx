@@ -16,6 +16,7 @@ import {
 import type { Report, FindingRow } from "../../runner/src/report";
 import type { TimelineEvent } from "../../../packages/contracts/src/timeline";
 import { Activity } from "./activity";
+import { reviewLink } from "./review/link";
 
 type Props = {
   report: Report;
@@ -112,11 +113,6 @@ function Shift({
   );
 }
 
-function safeLink({ url, pr }: Publication, report: Report) {
-  const expected = `https://github.com/${repository(report)}/pull/${pr}`;
-  return pr && url === expected ? expected : null;
-}
-
 function checkLabel(state: Publication["state"]) {
   switch (state) {
     case "unavailable":
@@ -146,10 +142,14 @@ function checkLabel(state: Publication["state"]) {
 
 const waiting = new Set(["pending", "draft", "prepared", "pushed"]);
 
-function unresolved(publications: readonly Publication[]) {
+function latestBySlot(publications: readonly Publication[]) {
   // The report keeps every repair attempt in slot and revision order.
   const last = new Map(publications.map((row) => [row.slot, row]));
-  const items = Array.from(last.values()).filter(
+  return Array.from(last.values());
+}
+
+function unresolved(publications: readonly Publication[]) {
+  const items = publications.filter(
     (row) => !["ready", "closed", "merged"].includes(row.state),
   );
   return items.find((row) => !waiting.has(row.state)) ?? items[0];
@@ -157,14 +157,17 @@ function unresolved(publications: readonly Publication[]) {
 
 function Attention({
   report,
+  publications,
   sample,
   onReview,
-}: Pick<Props, "report" | "sample" | "onReview">) {
-  const latest = unresolved(report.checks.publications);
+}: Pick<Props, "report" | "sample" | "onReview"> & {
+  publications: readonly Publication[];
+}) {
+  const latest = unresolved(publications);
   const pending = latest && waiting.has(latest.state);
   const review = report.summary.needsReview;
   if (!latest && !review && !report.blocked) return null;
-  const link = !sample && latest ? safeLink(latest, report) : null;
+  const link = !sample && latest ? reviewLink(latest, report) : null;
   const draft =
     latest?.pr && !["closed", "merged", "human"].includes(latest.state);
   return (
@@ -209,6 +212,43 @@ function Attention({
           </a>
         )}
       </div>
+    </section>
+  );
+}
+
+function ReadyForReview({
+  report,
+  publications,
+}: {
+  report: Report;
+  publications: readonly Publication[];
+}) {
+  const ready = publications.flatMap((row) => {
+    if (
+      row.state !== "ready" ||
+      row.gate?.status !== "ready" ||
+      row.gate.head !== row.head
+    )
+      return [];
+    const link = reviewLink(row, report);
+    return link ? [{ row, link }] : [];
+  });
+  if (!ready.length) return null;
+  return (
+    <section className="ov-card">
+      <h2>Ready for review</h2>
+      {ready.map(({ row, link }) => (
+        <div key={row.slot}>
+          <p>
+            {row.module} · <code>{row.head.slice(0, 7)}</code>
+          </p>
+          <div className="ov-actions">
+            <a href={link} target="_blank" rel="noopener noreferrer">
+              Review PR #{row.pr} <ArrowUpRight size={15} />
+            </a>
+          </div>
+        </div>
+      ))}
     </section>
   );
 }
@@ -298,6 +338,7 @@ export function Overview({
   onReview,
   onProof,
 }: Props) {
+  const publications = latestBySlot(report.checks.publications);
   const proof =
     report.accepted > 0 &&
     report.highlights.find((row) => row.verdict === "verified" && row.title);
@@ -319,7 +360,15 @@ export function Overview({
         </section>
       </div>
       <div className="ov-side">
-        <Attention report={report} sample={sample} onReview={onReview} />
+        <Attention
+          report={report}
+          publications={publications}
+          sample={sample}
+          onReview={onReview}
+        />
+        {!sample && (
+          <ReadyForReview report={report} publications={publications} />
+        )}
         {proof && <Proof row={proof} onProof={onProof} />}
         <Score report={report} />
       </div>

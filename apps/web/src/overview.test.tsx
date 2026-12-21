@@ -174,3 +174,50 @@ test("attention keeps links on the configured personal fork", () => {
   });
   expect(html).not.toContain("github.com/date-fns/");
 });
+
+function checkedDraft() {
+  const data = structuredClone(draft);
+  const row = data.report.checks.publications[0];
+  const observation = JSON.parse(recording("draft").file("observed.json"));
+  row.state = "ready";
+  row.gate = {
+    ...observation,
+    status: "ready",
+    checks: observation.checks.map((check: { name: string }) => ({
+      ...check,
+      status: "ready",
+    })),
+  };
+  data.report.summary.needsReview = 0;
+  return data;
+}
+
+test("Home links to a passing draft independently of the attention list", () => {
+  const data = checkedDraft();
+  const html = home(data);
+  expect(html).not.toContain("Needs attention");
+  expect(html).toContain("Ready for review");
+  expect(html).toContain(
+    'href="https://github.com/tutankhAman/date-fns/pull/1"',
+  );
+  expect(html).toContain('rel="noopener noreferrer"');
+  expect(html).toContain("Review PR #1");
+  expect(html).toContain("898f5ab");
+  expect(home(data, true)).not.toContain("github.com/");
+});
+
+test("a closed request or a passing check on another head cannot invite review", () => {
+  const data = checkedDraft();
+  const row = data.report.checks.publications[0];
+  row.head = "7".repeat(40);
+  expect(home(data)).not.toContain("Ready for review");
+  row.head = row.gate!.head;
+  data.report.checks.publications.push({
+    ...row,
+    round: 1,
+    state: "closed",
+    gate: null,
+  });
+  expect(home(data)).not.toContain("Ready for review");
+  expect(home(data)).not.toContain("github.com/");
+});
