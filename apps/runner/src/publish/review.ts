@@ -13,9 +13,10 @@ type Observer = {
   read: (expected: Expected) => Promise<Gate>;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
 };
-const intervals = [
-  5000, 10000, 15000, 20000, 25000, 30000, 30000, 30000, 30000,
-];
+const initial = [5000, 10000, 15000, 20000, 25000, 30000];
+const catchUp = [...initial, 30000, 30000, 30000];
+// A real time-zone check took 367 seconds. Back off after the first minute.
+const workflows = [...initial, 45000, 60000, 60000, 60000, 60000];
 const sleep = (ms: number, signal: AbortSignal) =>
   delay(ms, undefined, { signal });
 
@@ -75,7 +76,7 @@ export async function review(
         state: gate.status,
         gateRef,
       });
-    const ms = intervals[i];
+    const ms = (gate.status === "stale" ? catchUp : workflows)[i];
     if (!waiting(gate, start) || !ms || now + ms >= work.lease.deadline)
       return current;
     await wait(ms, signal);

@@ -5,8 +5,8 @@ import { gateSchema, type Gate } from "../../../../packages/adapters/src/gate";
 import { sandbox } from "./sandbox";
 import { review } from "./review";
 
-async function scenario() {
-  const ctx = await sandbox();
+async function scenario(durationSec = 300) {
+  const ctx = await sandbox(false, true, durationSec);
   const { work, book, identity, change, current } = ctx;
   const entry = book.mark(work.lease, current(), work.options.now(), {
     state: "draft",
@@ -187,4 +187,22 @@ test("an unbound parent or a drain stops review before the next request", async 
     review(work, entry, change, { read }, signal.signal),
   ).rejects.toThrow();
   expect(read).toHaveBeenCalledTimes(1);
+});
+
+test("the last time-zone workflow can finish after six minutes without losing a confirmed gate", async () => {
+  const { work, ready, read, run } = await scenario(600);
+  const started = work.options.now();
+  const pending: Gate = {
+    ...ready,
+    status: "pending",
+    checks: ready.checks.map((c) =>
+      c.name === "Time zone tests" ? { ...c, status: "pending" } : c,
+    ),
+  };
+  read.mockImplementation(async () =>
+    work.options.now() - started >= 367000 ? ready : pending,
+  );
+  expect((await run()).state).toBe("ready");
+  expect(read.mock.calls.length).toBeLessThanOrEqual(12);
+  expect(work.options.now() - started).toBeLessThan(480000);
 });
