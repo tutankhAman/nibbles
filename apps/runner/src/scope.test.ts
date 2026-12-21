@@ -230,3 +230,97 @@ test.each(["engineer", "repair"])(
     }
   },
 );
+
+test("an incompatible Omega checkpoint pauses on boot and stays paused until ended", async () => {
+  const root = mkdtempSync(join(import.meta.dir, ".scope-"));
+  function open(interrupt = false) {
+    const { vault, queue, run, calls } = fixture(root, (point, seen) => {
+      if (interrupt && point === "after-checkpoint" && seen.at(-1) === "scan")
+        void engine.close();
+    });
+    const engine = new Engine(vault, {
+      reap: async () => 0,
+      save: async () => {},
+      prepare: async () => run,
+    });
+    return { vault, queue, engine, calls };
+  }
+  let session = open(true);
+  try {
+    await session.engine.boot();
+    const { shiftId } = session.engine.start(
+      "start",
+      trialPlan("isWithinInterval"),
+    );
+    await session.engine.idle();
+    const before = session.queue.status(shiftId)!;
+    expect(session.calls).toEqual(["planner", "scan"]);
+    expect(before).toMatchObject({
+      state: "running",
+      totals: { requests: 1, tokens: 7, reservedRequests: 0, unknown: 0 },
+    });
+    expect(before.checkpoint).toBeGreaterThan(0);
+    const completed = ["0.planner", "0.scan"].map((job) => ({
+      job,
+      ref: session.queue.ledger.ref(shiftId, job)!,
+    }));
+    expect(
+      session.vault.db
+        .query("UPDATE omega_runs SET version='future' WHERE seq=?")
+        .run(before.checkpoint).changes,
+    ).toBe(1);
+
+    function unchanged() {
+      const { calls, queue, vault } = session;
+      expect(calls).toEqual([]);
+      const events = queue.events(shiftId, before.latest!.seq);
+      expect(events.filter((ev) => ev.kind === "step")).toEqual([]);
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          kind: "state",
+          message: "Incompatible checkpoint, shift paused",
+        }),
+      );
+      expect(queue.status(shiftId)).toMatchObject({
+        checkpoint: before.checkpoint,
+        totals: before.totals,
+        activeJob: null,
+        accepted: 0,
+        blocked: 0,
+      });
+      for (const { job, ref } of completed) {
+        expect(queue.ledger.ref(shiftId, job)).toBe(ref);
+        expect(fingerprint(vault.read(ref))).toBe(ref);
+      }
+    }
+
+    for (let restart = 0; restart < 2; restart++) {
+      await session.engine.close();
+      session.vault.close();
+      session = open();
+      const { engine, queue } = session;
+      await engine.boot();
+      await engine.idle();
+      expect(queue.get(shiftId)).toMatchObject({
+        state: "paused",
+        desired: "pause",
+      });
+      unchanged();
+    }
+    const { engine, queue } = session;
+    expect(
+      engine.act("end", shiftId, "end", queue.get(shiftId).revision).kind,
+    ).toBe("accepted");
+    await engine.idle();
+    expect(queue.get(shiftId)).toMatchObject({
+      state: "partial",
+      reason: "user",
+    });
+    expect(queue.active()).toBeNull();
+    unchanged();
+  } finally {
+    await session.engine.close();
+    session.vault.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
