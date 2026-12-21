@@ -1,3 +1,4 @@
+import type { Signals } from "../../../packages/adapters/src/signals";
 import { AccountedRejection } from "../../../packages/contracts/src/rejection";
 import { scheduledWork } from "../../../packages/storage/src/shifts/schedule";
 import { fingerprint } from "../../../packages/contracts/src";
@@ -23,6 +24,7 @@ type Failure =
 export type WorkOptions = {
   now: () => number;
   signal?: AbortSignal;
+  signals?: Signals;
   onLeaseLost?: () => void;
   boundary?: (at: "before-result" | "after-result", step: string) => void;
 };

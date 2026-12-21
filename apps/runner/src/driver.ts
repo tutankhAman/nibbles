@@ -9,6 +9,11 @@ import {
   type Installation,
 } from "../../../packages/adapters/src/host";
 import { validateOwner } from "../../../packages/adapters/src/host/workers";
+import {
+  rankModules,
+  type Ranking,
+} from "../../../packages/adapters/src/ranking";
+import type { readSignals } from "../../../packages/adapters/src/signals";
 import { Lab } from "../../../packages/adapters/src/lab";
 import { fingerprint, shiftSchema } from "../../../packages/contracts/src";
 import {
@@ -34,20 +39,27 @@ import type { Work } from "./work";
 export type Session = (work: Work, drain: AbortSignal) => Promise<Study | null>;
 type Pin = (binding: string) => void;
 export type Runtime = {
+  rank?: (
+    modules: string[],
+    history: Record<string, number>,
+    signal: AbortSignal,
+  ) => Promise<Ranking>;
   reap: (owner: string, legacy?: boolean, pin?: Pin) => Promise<number>;
   prepare: (owner: string, signal: AbortSignal, pin?: Pin) => Promise<Session>;
   save: (study: Study) => Promise<void>;
 };
 
+type PortOptions = { owner: string; lab: Lab; signals?: typeof readSignals };
 type Dependencies = {
   exec: Execute;
   cleanupOwned: typeof cleanupOwned;
   prepare: typeof prepare;
+  rank: typeof rankModules;
   livePorts: (
     install: Installation,
     timezone: string,
     signal: AbortSignal | undefined,
-    options: { owner: string; lab: Lab },
+    options: PortOptions,
   ) => Ports;
   transport: Transport;
 };
@@ -57,6 +69,7 @@ const defaults: Dependencies = {
   prepare,
   livePorts,
   transport: fetch,
+  rank: rankModules,
 };
 
 function scopedTransport(send: Transport, parent?: AbortSignal): Transport {
@@ -77,6 +90,7 @@ export function driver(
   deps: Dependencies = defaults,
 ): Runtime {
   const root = location(home);
+  let installed: string | undefined;
   function directory(name: "cache" | "runs" | "worker-daemons") {
     ensureDirectory(root);
     const path = join(root, name);
@@ -126,7 +140,12 @@ export function driver(
       if (legacy) confirm(pin, !!pin);
       return count;
     },
+    async rank(modules, history, signal) {
+      if (!installed) throw Error("Installation required");
+      return deps.rank(modules, history, { root: installed, signal });
+    },
     async prepare(owner, signal, pin) {
+      installed = undefined;
       const { cache, daemon, confirm } = await binding(owner, signal);
       confirm(pin);
       const install = await deps.prepare(cache, toolchain, {
@@ -135,6 +154,7 @@ export function driver(
         exec: daemon.exec,
       });
       signal.throwIfAborted();
+      installed = install.root;
       return async (work, drain) => {
         const active = work.options.signal;
         await daemon.verify(active);
@@ -142,14 +162,24 @@ export function driver(
           apiKey,
           scopedTransport(deps.transport, active),
         );
-        const { timezone } = work.scope;
+        const { module, timezone } = work.scope;
+        const fixed = work.options.signals;
+        if (work.lease.schedule && !fixed)
+          throw Error("Missing scheduled signals");
         const lab = new Lab(install, {
           timezone,
           owner,
           signal: active,
           exec: daemon.exec,
         });
-        const ports = deps.livePorts(install, timezone, active, { owner, lab });
+        const adapters: PortOptions = { owner, lab };
+        if (fixed)
+          adapters.signals = async (name, signal) => {
+            signal?.throwIfAborted();
+            if (name !== module) throw Error("Unexpected scheduled module");
+            return fixed;
+          };
+        const ports = deps.livePorts(install, timezone, active, adapters);
         return runScope(work, provider, ports, { drain });
       };
     },
