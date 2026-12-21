@@ -1,0 +1,312 @@
+import { test, expect, afterEach } from "bun:test";
+import { mkdtempSync, rmSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { trialPlan, fingerprint } from "../../../packages/contracts/src";
+import { Queue } from "../../../packages/storage/src/shifts/queue";
+import { openVault } from "../../../packages/storage/src/vault";
+import { example } from "../../../packages/workflows/src/bundle/example";
+import { DurableStateError } from "../../../packages/workflows/src/durable";
+import { migrations } from "./scope";
+import { Engine, type Machine, type Unit } from "./engine";
+
+const teardown = new Set<() => Promise<void>>();
+afterEach(async () => {
+  for (const f of teardown) await f();
+  teardown.clear();
+});
+const plan = trialPlan("isWithinInterval");
+const recorded: Unit = async (work) => {
+  const { study } = await example();
+  return work.perform(
+    {
+      key: "publish",
+      role: "publisher",
+      input: {},
+      summary: "Publish local study",
+    },
+    async () => ({ ...study, ...work.scope }),
+  );
+};
+function fixture(ports: Partial<Machine> = {}) {
+  const root = mkdtempSync(join(import.meta.dir, ".engine-"));
+  const v = openVault(root, migrations);
+  const q = new Queue(v.db);
+  let time = 100000,
+    mono = 0;
+  const saved: string[] = [];
+  const runtime: Machine = {
+    prepare: async () => recorded,
+    reap: async () => 0,
+    save: async (study) => {
+      saved.push(fingerprint(study));
+    },
+    ...ports,
+  };
+  const e = new Engine(v, runtime, { now: () => time, elapsed: () => mono });
+  teardown.add(async () => {
+    await e.close();
+    v.close();
+    rmSync(root, { force: true, recursive: true });
+  });
+  return {
+    q,
+    v,
+    e,
+    runtime,
+    saved,
+    tick(ms: number) {
+      time += ms;
+      mono += ms;
+    },
+    ahead(ms: number) {
+      mono += ms;
+    },
+    backups: () => readdirSync(join(root, "backups")),
+  };
+}
+test("one independent controller handles duplicate clients and backs up once after a complete study", async () => {
+  const { q, e, saved, backups } = fixture();
+  await e.boot();
+  const { shiftId: id } = e.start("first", plan);
+  expect(e.start("again", plan)).toMatchObject({
+    kind: "existing",
+    shiftId: id,
+  });
+  expect(e.start("first", plan).kind).toBe("accepted");
+  await e.idle();
+  expect(q.status()).toMatchObject({
+    state: "completed",
+    accepted: 1,
+    reason: "scope",
+    blocked: 0,
+  });
+  expect(saved).toEqual([q.results(id)[0].ref!]);
+  expect(backups()).toHaveLength(1);
+  e.pulse();
+  expect(q.events(id).filter((ev) => ev.kind === "command")).toHaveLength(1);
+  await e.close();
+  expect(e.ready).toBeFalse();
+  expect(() => e.start("next", plan)).toThrow();
+});
+test.each(["stop", "deadline", "monotonic", "shutdown", "pause"])(
+  "interrupt slow preflight with %s and fence its late success",
+  async (mode) => {
+    const entered = Promise.withResolvers<AbortSignal>(),
+      release = Promise.withResolvers<void>();
+    let work = 0,
+      cleanup = 0;
+    const { q, e, tick, ahead } = fixture({
+      async prepare(_, signal) {
+        entered.resolve(signal);
+        await release.promise;
+        return async () => {
+          work++;
+          return null;
+        };
+      },
+      async reap() {
+        cleanup++;
+        return 0;
+      },
+    });
+    await e.boot();
+    const { shiftId: id } = e.start("a", plan);
+    const signal = await entered.promise;
+    if (mode === "stop" || mode === "pause")
+      e.act("control", id, mode === "stop" ? "end" : "pause", 1);
+    if (mode === "deadline") {
+      tick(300000);
+      e.pulse();
+    }
+    if (mode === "monotonic") {
+      ahead(300001);
+      e.pulse();
+    }
+    const closed = mode === "shutdown" ? e.close() : null;
+    const aborted = signal.aborted;
+    release.resolve();
+    await closed;
+    await e.idle();
+    expect(work).toBe(0);
+    if (mode === "shutdown") expect(q.get(id).state).toBe("preparing");
+    else if (mode === "pause") {
+      expect(q.get(id).state).toBe("paused");
+      e.act("end", id, "end", q.get(id).revision);
+      await e.idle();
+      expect(q.get(id).state).toBe("partial");
+    } else {
+      expect(q.get(id)).toMatchObject({
+        state: "partial",
+        reason: mode === "stop" ? "user" : "deadline",
+      });
+      expect(cleanup).toBeGreaterThan(0);
+    }
+    if (mode !== "pause") expect(aborted).toBeTrue();
+  },
+);
+test("interruption fences a running task and reaps before dispatch on a new controller", async () => {
+  const order: string[] = [];
+  const entered = Promise.withResolvers<void>();
+  const { q, e, v, runtime } = fixture({
+    async prepare() {
+      return async (work) => {
+        entered.resolve();
+        await new Promise<void>((resolve) =>
+          work.options.signal!.addEventListener("abort", () => resolve(), {
+            once: true,
+          }),
+        );
+        throw Error("Shutdown");
+      };
+    },
+  });
+  await e.boot();
+  const { shiftId: id } = e.start("a", plan);
+  await entered.promise;
+  await e.close();
+  expect(q.get(id).state).toBe("running");
+  const second = new Engine(
+    v,
+    {
+      ...runtime,
+      async reap() {
+        order.push("cleanup");
+        return 1;
+      },
+      async prepare() {
+        order.push("prepare");
+        return recorded;
+      },
+    },
+    { now: () => 111000, elapsed: () => 0 },
+  );
+  await second.boot();
+  await second.idle();
+  expect(order.slice(0, 2)).toEqual(["cleanup", "prepare"]);
+  expect(q.get(id)).toMatchObject({
+    epoch: 3,
+    accepted: 1,
+    state: "completed",
+    deadline: 400000,
+  });
+  expect(
+    q.events(id).filter((e) => e.kind === "recovery").length,
+  ).toBeGreaterThan(0);
+  await second.close();
+});
+test("resume drains exactly once from a cooperative pause and does not count a fresh start", async () => {
+  const running = Promise.withResolvers<void>();
+  let invocation = 0;
+  const { q, e } = fixture({
+    async prepare() {
+      if (invocation++ > 0) return recorded;
+      return async (_, drain) => {
+        running.resolve();
+        await new Promise<void>((resolve) =>
+          drain.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        return null;
+      };
+    },
+  });
+  await e.boot();
+  const { shiftId: id } = e.start("a", plan);
+  await running.promise;
+  expect(e.act("b", id, "pause", 2).kind).toBe("accepted");
+  await e.idle();
+  expect(q.get(id).state).toBe("paused");
+  expect(e.act("c", id, "resume", 2).kind).toBe("conflict");
+  expect(e.act("d", id, "resume", 4).kind).toBe("accepted");
+  await e.idle();
+  expect(q.status()).toMatchObject({
+    state: "completed",
+    accepted: 1,
+    epoch: 3,
+  });
+});
+test("a failed baseline leaves an explicit blocked scope while the next module runs", async () => {
+  const { q, e } = fixture({
+    async prepare() {
+      return async (work, drain) => {
+        if (work.scope.module === "unknown") throw Error("Baseline failed");
+        return recorded(work, drain);
+      };
+    },
+  });
+  await e.boot();
+  const { shiftId: id } = e.start("run", {
+    ...plan,
+    mode: "shift",
+    modules: ["unknown", "isWithinInterval"],
+  });
+  await e.idle();
+  expect(q.get(id)).toMatchObject({
+    accepted: 1,
+    blocked: 1,
+    state: "partial",
+  });
+  expect(q.results(id)[0]).toMatchObject({ reason: "baseline" });
+});
+test("unreadable checkpoints suspend until the user resolves them, never dispatch a new workflow", async () => {
+  const { q, e } = fixture({
+    async prepare() {
+      return async () => {
+        throw new DurableStateError();
+      };
+    },
+  });
+  await e.boot();
+  const { shiftId: id } = e.start("a", plan);
+  await e.idle();
+  expect(q.get(id)).toMatchObject({
+    state: "paused",
+    desired: "pause",
+    blocked: 0,
+  });
+  expect(q.events(id).filter((ev) => ev.kind === "command")).toHaveLength(1);
+  expect(
+    q.events(id).some((ev) => ev.message.includes("checkpoint")),
+  ).toBeTrue();
+});
+test.each(["preflight", "save", "reap", "budget", "unknown"])(
+  "halts at %s without overstating finished evidence",
+  async (mode) => {
+    const fail = async (): Promise<never> => {
+      throw Error("private information");
+    };
+    const { q, e } = fixture({
+      ...(mode === "save" && { save: fail }),
+      ...(mode === "reap" && { reap: fail }),
+      prepare:
+        mode === "preflight"
+          ? fail
+          : async () => async (work, drain) => {
+              if (mode === "budget" || mode === "unknown")
+                await work.perform(
+                  {
+                    key: "engineer",
+                    role: "engineer",
+                    charge: "tirion",
+                    summary: "Choose test",
+                    input: {},
+                  },
+                  fail,
+                );
+              return recorded(work, drain);
+            },
+    });
+    await e.boot();
+    const { shiftId: id } = e.start("a", {
+      ...plan,
+      tokenLimit: mode === "budget" ? 1 : 256000,
+    });
+    await e.idle();
+    expect(q.get(id).state).toBe("failed");
+    expect(JSON.stringify(q.events(id))).not.toContain("private");
+    if (mode === "budget" || mode === "unknown")
+      expect(q.get(id).reason).toBe("budget");
+    if (mode === "unknown") expect(q.ledger.totals(id).unknown).toBe(1);
+    if (mode === "save") expect(q.get(id).reason).toBe("storage");
+    if (mode === "preflight") expect(q.get(id).reason).toBe("preflight");
+  },
+);

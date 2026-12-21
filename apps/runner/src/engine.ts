@@ -1,0 +1,292 @@
+import { fingerprint } from "../../../packages/contracts/src";
+import type { Vault } from "../../../packages/storage/src/vault";
+import { Queue } from "../../../packages/storage/src/shifts/queue";
+import type { Snapshot } from "../../../packages/storage/src/shifts/registry";
+import type { Action } from "../../../packages/storage/src/shifts/lifecycle";
+import type { Study } from "../../../packages/workflows/src/bundle";
+import { DurableStateError } from "../../../packages/workflows/src/durable";
+import { Work } from "./work";
+
+export type Unit = (work: Work, drain: AbortSignal) => Promise<Study | null>;
+export type Machine = {
+  prepare: (owner: string, signal: AbortSignal) => Promise<Unit>;
+  save: (study: Study) => Promise<void>;
+  reap: (owner: string) => Promise<number>;
+};
+type Clock = { now: () => number; elapsed: () => number };
+const wall = { now: Date.now, elapsed: () => performance.now() };
+function owner(s: Snapshot) {
+  return fingerprint({ shiftId: s.shiftId, digest: s.digest });
+}
+
+export class Engine {
+  readonly queue: Queue;
+  private scheduled?: string;
+  private until = 0;
+  private closed = false;
+  private started = false;
+  private abort?: AbortController;
+  private drain?: AbortController;
+  private work?: Work;
+  private execute?: Unit;
+  private running?: Promise<void>;
+  private pending = false;
+  private alarm?: ReturnType<typeof setTimeout>;
+  private beat?: ReturnType<typeof setInterval>;
+  private lost = false;
+  private error = false;
+
+  constructor(
+    readonly vault: Vault,
+    private readonly runtime: Machine,
+    private readonly clock: Clock = wall,
+  ) {
+    this.queue = new Queue(vault.db);
+  }
+  get ready() {
+    return this.started && !this.closed && !this.error;
+  }
+  private check() {
+    if (!this.ready) throw Error("Runner unavailable");
+  }
+  private schedule(s: Snapshot) {
+    this.scheduled = s.shiftId;
+    const remaining = Math.max(0, s.deadline - this.clock.now());
+    this.until = this.clock.elapsed() + remaining;
+    clearTimeout(this.alarm);
+    this.alarm = setTimeout(() => this.safePulse(), remaining);
+  }
+  async boot() {
+    if (this.started || this.closed) throw Error("Runner already booted");
+    const s = this.queue.restart(this.clock.now());
+    if (s) {
+      this.schedule(s);
+      if (s.desired !== "end") await this.reap(s);
+    }
+    this.started = true;
+    this.beat = setInterval(() => this.safePulse(), 5000);
+    this.kick();
+  }
+  start(key: string, plan: unknown) {
+    this.check();
+    const reply = this.queue.start(key, plan, this.clock.now());
+    if (reply.kind === "accepted" && reply.state === "preparing") {
+      const s = this.queue.active();
+      if (
+        s?.shiftId === reply.shiftId &&
+        s.revision === reply.revision &&
+        this.scheduled !== s.shiftId
+      )
+        this.schedule(s);
+    }
+    this.kick();
+    return reply;
+  }
+  act(key: string, id: string, action: Action, revision: number) {
+    this.check();
+    const reply = this.queue.act(key, id, action, revision, this.clock.now());
+    this.sync(this.queue.active());
+    this.kick();
+    return reply;
+  }
+  private sync(s: Snapshot | null) {
+    if (s?.desired === "end") this.abort?.abort();
+    else if (s?.desired === "pause") this.drain?.abort();
+  }
+  private expire(s: Snapshot) {
+    if (s.desired === "end") return s;
+    const at = this.clock.now();
+    if (at < s.updated) return this.queue.move(s.shiftId, "clock", at);
+    if (at >= s.deadline || this.clock.elapsed() >= this.until)
+      return this.queue.move(s.shiftId, "deadline", at);
+    return s;
+  }
+  private fault() {
+    this.error = true;
+    this.abort?.abort();
+  }
+  private safePulse() {
+    try {
+      this.pulse();
+    } catch {
+      this.fault();
+    }
+  }
+  pulse() {
+    if (!this.ready) return;
+    const active = this.queue.pulse(this.clock.now());
+    if (!active) return;
+    const s = this.expire(active);
+    this.sync(s);
+    if (s.desired === "end") this.kick();
+    else if (this.work && !this.work.renew()) {
+      this.lost = true;
+      this.abort?.abort();
+    }
+  }
+  private kick() {
+    this.pending = true;
+    if (this.running) return;
+    this.running = Promise.resolve()
+      .then(async () => {
+        do {
+          this.pending = false;
+          await this.pump();
+        } while (this.pending && this.ready);
+      })
+      .catch(() => this.fault())
+      .finally(() => {
+        this.running = undefined;
+        if (this.pending && this.ready) this.kick();
+      });
+  }
+  async idle() {
+    while (this.running) await this.running;
+  }
+  async close() {
+    this.closed = true;
+    clearTimeout(this.alarm);
+    clearInterval(this.beat);
+    this.abort?.abort();
+    await this.idle();
+  }
+  private async reap(s: Snapshot) {
+    const count = await this.runtime.reap(owner(s));
+    if (count)
+      this.queue.atomic(() =>
+        this.queue.append(s, this.clock.now(), {
+          kind: "recovery",
+          message: "Reclaimed " + count + " worker containers",
+        }),
+      );
+  }
+  private async finish(s: Snapshot) {
+    this.execute = undefined;
+    clearTimeout(this.alarm);
+    this.queue.ledger.recover(s.shiftId, Math.max(this.clock.now(), s.updated));
+    let failed = false;
+    try {
+      await this.reap(s);
+    } catch {
+      failed = true;
+    }
+    this.queue.move(s.shiftId, "finish", this.clock.now(), failed);
+    this.vault.backup();
+    if (failed) this.fault();
+  }
+  private async setup(s: Snapshot) {
+    this.abort = new AbortController();
+    try {
+      this.execute = await this.runtime.prepare(owner(s), this.abort.signal);
+      if (
+        this.ready &&
+        this.expire(this.queue.get(s.shiftId)).desired === "run"
+      )
+        this.queue.move(s.shiftId, "prepared", this.clock.now());
+    } catch {
+      if (
+        this.ready &&
+        this.expire(this.queue.get(s.shiftId)).desired === "run"
+      )
+        this.queue.move(s.shiftId, "preflight", this.clock.now());
+    } finally {
+      this.abort = undefined;
+    }
+  }
+  private async pump() {
+    while (this.ready) {
+      const active = this.queue.active();
+      if (!active) return;
+      const s = this.expire(active);
+      switch (s.state) {
+        case "draining":
+          await this.finish(s);
+          return;
+        case "pausing":
+          this.execute = undefined;
+          this.queue.move(s.shiftId, "boundary", this.clock.now());
+          return;
+        case "paused":
+          return;
+        case "preparing":
+        case "recovering":
+          await this.setup(s);
+          break;
+        case "running":
+          await this.investigate(s);
+          break;
+        default:
+          throw Error("Invalid active shift");
+      }
+    }
+  }
+  private failed(work: Work, error: unknown) {
+    const { lease, failure } = work;
+    const id = lease.shiftId;
+    const now = this.clock.now();
+    const current = this.expire(this.queue.get(id));
+    if (current.desired === "end") return;
+    if (failure === "held" || failure === "limited") {
+      this.queue.move(id, "budget", now);
+      return;
+    }
+    if (failure === "storage" || failure === "busy") {
+      this.queue.move(id, "storage", now);
+      return;
+    }
+    if (current.desired === "pause") return;
+    if (error instanceof DurableStateError) {
+      this.queue.move(id, "incompatible", now);
+      return;
+    }
+    const reason =
+      error instanceof Error && error.message === "Baseline failed"
+        ? "baseline"
+        : "worker";
+    this.queue.settle(lease, now, { reason });
+  }
+  private async complete(work: Work, study: Study | null) {
+    const s = this.expire(this.queue.get(work.lease.shiftId));
+    if (s.desired === "end") return;
+    if (!study) {
+      if (s.desired === "run") throw Error("Unexpected pause");
+      return;
+    }
+    const ref = fingerprint(study);
+    if (ref !== work.ref("publish")) throw Error("Missing committed study");
+    try {
+      await this.runtime.save(study);
+    } catch {
+      if (this.ready && this.queue.get(s.shiftId).desired !== "end")
+        this.queue.move(s.shiftId, "storage", this.clock.now());
+      return;
+    }
+    if (this.ready && this.expire(this.queue.get(s.shiftId)).desired !== "end")
+      this.queue.settle(s, this.clock.now(), { ref });
+  }
+  private async investigate(s: Snapshot) {
+    if (!this.execute) throw Error("Missing preflight");
+    this.abort = new AbortController();
+    this.drain = new AbortController();
+    const work = new Work(this.queue, this.vault, s, {
+      now: this.clock.now,
+      signal: this.abort.signal,
+    });
+    this.work = work;
+    try {
+      const result = await this.execute(work, this.drain.signal);
+      if (this.ready && !this.lost) await this.complete(work, result);
+    } catch (error) {
+      if (this.ready && !this.lost) this.failed(work, error);
+    } finally {
+      this.work = undefined;
+      this.drain = undefined;
+      this.abort = undefined;
+    }
+    if (this.lost && this.ready) {
+      this.lost = false;
+      this.queue.restart(this.clock.now());
+      await this.reap(s);
+    }
+  }
+}
