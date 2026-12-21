@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { fingerprint, target } from "../../../../packages/contracts/src";
+import { publication } from "../../../../packages/adapters/src/fork/identity";
 import { gateSchema, readGate } from "../../../../packages/adapters/src/gate";
 import { records } from "../../../../packages/adapters/src/gate/records";
 import { analysis } from "../../../../packages/adapters/src/gate/analysis";
@@ -428,4 +429,47 @@ test("a new report cannot lose its publication base even after recomputing the d
       publications: [{ ...projection, evidenceDigest: digest }],
     }).success,
   ).toBeFalse();
+});
+
+test("refreshing a legacy publication uses the source pin without adding fields to stored evidence", async () => {
+  const s = await sandbox(false, false);
+  const { book, queue, vault, shiftId, study } = s;
+  // Restore the original plan shape directly, as a fresh launch must reject it.
+  const plan = { ...s.work.lease.plan, target };
+  vault.db
+    .query("UPDATE shifts SET plan=?, digest=? WHERE shiftId=?")
+    .run(JSON.stringify(plan), fingerprint(plan), shiftId);
+  const lease = queue.get(shiftId);
+  const change = {
+    ...s.change,
+    base: target.baseSha,
+    parent: target.baseSha,
+  } as const;
+  const identity = publication(change.mutationIds, change.base);
+  const first = book.pin(
+    lease,
+    {
+      key: identity.key,
+      head: change.head,
+      parent: change.parent,
+      round: 0,
+      changeRef: vault.write(change),
+      studyRef: vault.write(study),
+    },
+    1500,
+  );
+  book.mark(lease, first, 1501, { state: "draft", pr: 1 });
+  const saved = read(s);
+  expect(saved.publications[0]).not.toHaveProperty("base");
+  const original = JSON.stringify(saved);
+  const refreshed = await refreshChecks(
+    saved,
+    remote({ ...s, change, identity }),
+  );
+  expect(refreshed.publications[0].current).toMatchObject({
+    base: target.baseSha,
+    head: change.head,
+    status: "ready",
+  });
+  expect(JSON.stringify(read(s))).toBe(original);
 });
