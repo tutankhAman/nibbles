@@ -13,7 +13,7 @@ Each row represents one implementation PR in Nibbles. Use the proposed title onl
 | 0 | Set up the Bun workspace, Omega handoff and SonarQube CI | Clean install, Tirion build clip, handoff trace and real analysis |
 | 1 | Find surviving mutations and verify Tirion-generated tests | Replayable patch and assertion evidence |
 | 2 | Resume interrupted shifts without repeating completed work | Restart recording, ledger comparison and restore test |
-| 3 | Publish verified test patches with GitHub and SonarQube checks | Fork PR, revision-bound checks and recovery after a lost response |
+| 3 | Publish verified test patches with GitHub and SonarQube checks | Fork PR and revision checks, or a replayable local patch with remote writes disabled |
 | 4 | Add guided setup, shift monitoring and evidence review across web and CLI | Browser journeys, screenshots, terminal output and report |
 | 5 | Add failure-injection tests and a release readiness report | Rehearsal results, measured resource limits and release manifest |
 | 6 | Publish the unattended run log and verified mutation results | Sanitized real run bundle and validation summary |
@@ -167,7 +167,7 @@ Race two clients starting the same repository. Expect one shift and one cost res
 
 ## Phase 3 · Connect SonarQube, Tirion and GitHub
 
-**Depends on** · Durable operations and the fork integration. This phase carries the tie-breaker.
+**Depends on** · Durable operations and read access to the target analysis. Require fork write access only for publication. This phase carries the tie-breaker.
 
 1. **Choose work from real signals.** Read the target’s SonarQube issues, complexity and coverage through read-only MCP tools or the API. Combine with recent changes and prior survivors. Record which signals changed the ranking. Treat missing coverage as unknown.
 2. **Run the specialist agents.** Send bounded tasks to Tirion through Omega. Reuse a verified test only when its inputs still match. Group compatible tests by module and rerun the combined regression proof.
@@ -176,18 +176,18 @@ Race two clients starting the same repository. Expect one shift and one cost res
 5. **Repair or escalate.** Feed genuine findings to Tirion, record the change and rerun verification and analysis. Keep unrelated or persistent issues in **Needs review**. Save a real issue-to-fix example from Nibbles development even if the overnight PR passes the first time.
 6. **Reconcile writes.** On a lost response, look up the branch, operation marker and PR across open, closed and merged states. Adopt a match. Respect closures and human commits. Hold ambiguous outcomes for review.
 
-**Exit test** · Open one real draft on the controlled fork. Verify the same commit across diff, test proof, CI and SonarQube. In a disposable test, drop a successful PR response and confirm recovery finds exactly one PR. Advance the head and prove the earlier green check cannot unlock it. Test repair routing with controlled fixtures, clearly separate from submission footage.
+**Publication exit test** · With publishing enabled, open one real draft on the controlled fork. Verify the same commit across diff, test proof, CI and SonarQube. In a disposable test, drop a successful PR response and confirm recovery finds exactly one PR. Advance the head and prove the earlier green check cannot unlock it. Test repair routing with controlled fixtures, clearly separate from submission footage.
 
-**Fallback** · If fork publishing is unavailable, preserve verified local patches, real SonarQube planning and feedback, and the Nibbles main gate. Label output **Verified locally**. Omit claims about PR automation that could not be demonstrated.
+**Local exit test** · If fork publishing is unavailable, disable the remote publisher. Apply an exported test-only patch to a fresh checkout of the pinned base and replay the proof. Verify zero remote writes, no PR link and the label **Verified locally**. Preserve real SonarQube planning and feedback and the Nibbles main gate. Keep publication disabled until the publication exit test passes. Name the local delivery PR “Export verified test patches and prioritize work with SonarQube”.
 
 ### Acceptance tests
 
-Test revision changes during CI, expired credentials, missing analysis, rate limits and exhausted retry budgets. Verify dependency failures block review without invoking Tirion or consuming a repair attempt. Simulate a successful remote write with a dropped response. Confirm the next attempt adopts the existing PR. Test closed PRs and unexpected human commits. On the fork, verify a real PR through the live services and rerun checks after an edit.
+Test revision changes during CI, expired credentials, missing analysis, rate limits and exhausted retry budgets. Verify dependency failures block review without invoking Tirion or consuming a repair attempt. Simulate a successful remote write with a dropped response. Confirm the next attempt adopts the existing PR. Test closed PRs and unexpected human commits. When publication is enabled, verify a real fork PR through the live services and rerun checks after an edit. In local mode, assert that retries and restarts cannot enable publishing.
 
 ### Deliverables and PR handoff
 
-- [ ] SonarQube-informed planner, bounded repair path, draft PR publisher and revision-aware readiness checks.
-- [ ] Linked fork PR and commit, quality results, trace of a real finding and fix, plus a duplicate-publication regression test.
+- [ ] SonarQube-informed planner, bounded repair path, quality results, trace of a real finding and fix, plus a duplicate-publication regression test.
+- [ ] For publication, attach the draft PR, commit and revision-specific checks. For local delivery, attach the patch, base SHA, replay log and proof of zero remote writes. Document why publication is unavailable.
 - [ ] Open the Nibbles PR with its actual outcome in the title, attach test evidence and use Pstack Babysit until all checks pass and review threads are resolved. Record the final head and merged main results.
 
 **Suggested atomic commit order** · SonarQube reader → risk ranking → publication journal → fork publisher → check matching → repair logic and integration evidence.
@@ -220,11 +220,11 @@ Implement the [companion UI flow](<ui-and-ux flow.md>) using React 19.3, React C
 ### 4C · Make the morning report worth opening
 
 - [ ] Write the lead from measured values. Distinguish tests added, unique changes caught, remaining questions and verified review status. Use the identical mutation population for before-and-after scores.
-- [ ] Give the strongest finding a one-click explanation, the exact missed behavior, the assertion that catches it and the GitHub diff. Show a rejected or uncertain case when one exists.
+- [ ] Give the strongest finding a one-click explanation, the exact missed behavior, the assertion that catches it and the test diff. Show a rejected or uncertain case when one exists.
 - [ ] Render the same report in the dashboard and terminal. Export a self-contained Markdown summary with links to sanitized evidence. Mention cost uncertainty explicitly.
 - [ ] Test a zero-finding run and a partial run. Never display an all-clear based on unavailable checks.
 
-**Exit test** · Run Playwright journeys from first visit to trial, CLI start to browser observation, disconnect to resync, and completed report to finding to PR. Compare the 1,240 px shell, 60 px rail, two-column dashboard and four translucent metric tiles against the Radarix reference. Exercise the 1,023/875/800/680 px breakpoints and 375 px mobile view. Check keyboard focus, reduced motion, accessible status labels, chart table alternatives and long diffs. Capture the real walkthrough.
+**Exit test** · Run Playwright journeys from first visit to trial, CLI start to browser observation, disconnect to resync, and completed report to finding. Follow the link to the real fork PR when publication is enabled. In local mode, download and replay the patch, verify **Verified locally** and ensure no PR controls appear. Compare the 1,240 px shell, 60 px rail, two-column dashboard and four translucent metric tiles against the Radarix reference. Exercise the 1,023/875/800/680 px breakpoints and 375 px mobile view. Check keyboard focus, reduced motion, accessible status labels, chart table alternatives and long diffs. Capture the real walkthrough.
 
 ### Acceptance tests
 
