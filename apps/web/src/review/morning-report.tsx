@@ -99,13 +99,12 @@ export function MorningReport(props: MorningReportProps) {
             >
               {label(report.state)}
             </span>
-            {report.reason && (
-              <span className="ev-subtle">
-                {report.reason === "scope"
-                  ? "Planned scope complete"
-                  : label(report.reason)}
-              </span>
-            )}
+            <span className="ev-subtle">
+              {duration(runtime.elapsedMs)} elapsed
+              {report.reason &&
+                report.reason !== "scope" &&
+                " · " + label(report.reason)}
+            </span>
           </div>
         </div>
 
@@ -153,79 +152,13 @@ export function MorningReport(props: MorningReportProps) {
         ))}
       </div>
 
-      <section className="ev-panel ev-detection">
-        <div className="ev-panel-header">
-          <h2>Mutation detection</h2>
-          <span className="ev-subtle">
-            {count(summary.eligible)} eligible{" "}
-            {summary.eligible === 1 ? "mutation" : "mutations"}
-          </span>
-        </div>
-
-        <div className="ev-detection-body">
-          <div className="ev-comparison">
-            {detection.map((stage) => (
-              <div className="ev-stage" key={stage.label}>
-                {stage.label === "After" && (
-                  <MoveRight
-                    className="ev-comparison-arrow"
-                    size={24}
-                    aria-hidden="true"
-                  />
-                )}
-                <div className="ev-stage-content">
-                  <h3>{stage.label}</h3>
-                  <strong className="ev-percentage">
-                    {percentage(stage.value)}
-                  </strong>
-                  <span className="ev-detection-count">
-                    {count(stage.detected)} of {count(summary.eligible)}
-                  </span>
-                  {stage.value !== null && (
-                    <meter
-                      className="ev-detection-meter"
-                      aria-label={`${stage.label} detection`}
-                      min={0}
-                      max={100}
-                      value={stage.value}
-                    />
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="ev-outcomes">
-            <h3>Detection breakdown</h3>
-            <p className="ev-subtle">
-              {count(summary.detected)} newly detected ·{" "}
-              {count(summary.testsAdded)} verified{" "}
-              {summary.testsAdded === 1 ? "test" : "tests"}
-            </p>
-            <dl className="ev-outcome-grid">
-              {outcomes.map(([name, value]) => (
-                <div key={name} className="ev-outcome">
-                  <dt>{name}</dt>
-                  <dd>{count(value)}</dd>
-                </div>
-              ))}
-            </dl>
-            <p className="ev-subtle">
-              Detection excludes mixed results, timeouts and invalid or ignored
-              changes.
-            </p>
-          </div>
-        </div>
-      </section>
-
       <div className="ev-report-layout">
         <div className="ev-report-main">
           <section className="ev-panel ev-review">
             <div className="ev-panel-header">
               <h2>Review highlights</h2>
               <span className="ev-subtle">
-                {count(summary.needsReview)}{" "}
-                {summary.needsReview === 1 ? "needs" : "need"} review
+                {count(summary.needsReview)} flagged
               </span>
             </div>
 
@@ -236,6 +169,7 @@ export function MorningReport(props: MorningReportProps) {
                     <button
                       type="button"
                       className="ev-review-item"
+                      data-mutation-id={item.mutationId}
                       onClick={() => onProof(item.slot, item.mutationId)}
                     >
                       <span className="ev-review-content">
@@ -245,6 +179,8 @@ export function MorningReport(props: MorningReportProps) {
                         <span className="ev-subtle">
                           <span className="ev-mono">{item.module}</span> ·{" "}
                           {item.timezone} · Line {item.line}
+                          {item.zones > 1 && ` · ${item.zones} zones`}
+                          {item.outcome === "Mixed" && " · Mixed results"}
                         </span>
                       </span>
                       <span
@@ -304,10 +240,74 @@ export function MorningReport(props: MorningReportProps) {
             ) : (
               <p className="ev-subtle">
                 {checks.output === "local"
-                  ? "Local patches stay on the runner."
+                  ? "This shift kept results local."
                   : "No publication checks recorded"}
               </p>
             )}
+          </section>
+          <section className="ev-panel ev-detection">
+            <div className="ev-panel-header">
+              <h2>Mutation detection</h2>
+              <span className="ev-subtle">
+                {count(summary.eligible)} eligible{" "}
+                {summary.eligible === 1 ? "mutation" : "mutations"}
+              </span>
+            </div>
+
+            <div className="ev-detection-body">
+              <div className="ev-comparison">
+                {detection.map((stage) => (
+                  <div className="ev-stage" key={stage.label}>
+                    {stage.label === "After" && (
+                      <MoveRight
+                        className="ev-comparison-arrow"
+                        size={24}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <div className="ev-stage-content">
+                      <h3>{stage.label}</h3>
+                      <strong className="ev-percentage">
+                        {percentage(stage.value)}
+                      </strong>
+                      <span className="ev-detection-count">
+                        {count(stage.detected)} of {count(summary.eligible)}
+                      </span>
+                      {stage.value !== null && (
+                        <meter
+                          className="ev-detection-meter"
+                          aria-label={`${stage.label} detection`}
+                          min={0}
+                          max={100}
+                          value={stage.value}
+                        />
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="ev-outcomes">
+                <h3>Detection breakdown</h3>
+                <p className="ev-subtle">
+                  {count(summary.detected)} newly detected ·{" "}
+                  {count(summary.testsAdded)} verified{" "}
+                  {summary.testsAdded === 1 ? "test" : "tests"}
+                </p>
+                <dl className="ev-outcome-grid">
+                  {outcomes.map(([name, value]) => (
+                    <div key={name} className="ev-outcome">
+                      <dt>{name}</dt>
+                      <dd>{count(value)}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <p className="ev-subtle">
+                  Detection excludes mixed results, timeouts and invalid or
+                  ignored changes.
+                </p>
+              </div>
+            </div>
           </section>
         </div>
 

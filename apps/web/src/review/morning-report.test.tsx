@@ -43,6 +43,10 @@ test("the report separates verified tests, mutation detection and review", () =>
   ]) {
     expect(html).toContain(label);
   }
+  expect(html.indexOf(draft.highlights[0]!.title!)).toBeLessThan(
+    html.indexOf("Mutation detection"),
+  );
+  expect(html).toContain("1m 14.013s elapsed");
   expect(html).toMatch(/unavailable/i);
   expect(html).toContain("5 missing");
   expect(html).toContain("1 verified test");
