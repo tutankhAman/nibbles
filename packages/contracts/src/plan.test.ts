@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  fingerprint,
   forkBase,
   target,
   planSchema,
@@ -7,6 +8,25 @@ import {
   workAt,
   workCount,
 } from "./index";
+
+test("a local schedule must opt in to scanning after an uncertain model call", () => {
+  const initial = { ...trialPlan("addDays"), mode: "shift" as const };
+  const candidate = { ...initial, onUncertainModel: "scan" as const };
+  const parsed = planSchema.parse(candidate);
+  expect(parsed).toEqual(candidate);
+  expect(fingerprint(parsed)).not.toBe(fingerprint(initial));
+  expect(planSchema.parse(initial)).toEqual(initial);
+  for (const change of [
+    { mode: "trial" },
+    { output: "draft", prLimit: 1 },
+    { target },
+    { onUncertainModel: "retry" },
+    { onUncertainModel: null },
+  ])
+    expect(
+      planSchema.safeParse({ ...candidate, ...change }).success,
+    ).toBeFalse();
+});
 
 test("a bounded trial needs one scope and no GitHub permissions", () => {
   const plan = trialPlan("isWithinInterval");

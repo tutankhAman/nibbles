@@ -83,7 +83,16 @@ export const planSchema = settings
     timezones: zones,
     regionalModules: settings.shape.modules.optional(),
     tokenLimit: z.int().min(1).max(1_000_000_000),
+    onUncertainModel: z.literal("scan").optional(),
   })
+  .refine(
+    (plan) =>
+      !plan.onUncertainModel ||
+      (plan.mode === "shift" &&
+        plan.output === "local" &&
+        plan.target.baseSha === forkBase),
+    "Only local shifts on the pinned fork may continue with scans",
+  )
   .refine(
     (plan) =>
       plan.mode !== "trial" ||
