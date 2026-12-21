@@ -139,10 +139,7 @@ export class Ledger {
     if (!previous) return now >= deadline ? { kind: "expired" } : 1;
     sameJob(previous, input, cost);
     if (previous.ref) return { kind: "cached", ref: previous.ref };
-    if (previous.state === "active") {
-      if (now < previous.expires) return { kind: "busy" };
-      this.release(previous.generation, now);
-    }
+    if (previous.state === "active") return { kind: "busy" };
     if (previous.charge) return { kind: "held" };
     if (now >= deadline) return { kind: "expired" };
     if (previous.attempt >= 3) return { kind: "exhausted" };
@@ -157,6 +154,11 @@ export class Ledger {
     const cost = reservation(input.charge, input.maxTokens);
     return this.write<Admission>(() => {
       const limits = this.limits(shiftId);
+      this.db
+        .query(
+          releaseSql + " WHERE shift_id=? AND state='active' AND expires<=?",
+        )
+        .run(now, shiftId, now);
       const attempt = this.prior(input, cost);
       if (typeof attempt !== "number") return attempt;
       if (!allowed(this.db, shiftId, cost, limits)) return { kind: "limited" };

@@ -286,3 +286,27 @@ test("roll back reservation, settlement, recovery and reconciliation with caller
   ).toThrow();
   expect(ledger.totals(shiftId).reservedPrs).toBe(1);
 });
+
+test("dispatch to a different job also marks expired external leases as uncertain", () => {
+  using db = new Database(":memory:");
+  const ledger = setup(db);
+  claim(ledger, meta);
+  const other = claim(ledger, { ...tirion, now: now + 5_000 });
+  expect(ledger.begin({ ...pr, now: now + 30_000 }).kind).toBe("claimed");
+  expect(ledger.totals(shiftId)).toMatchObject({
+    reservedRequests: 2,
+    reservedTokens: 1000,
+    unknown: 1,
+  });
+  expect(ledger.heartbeat(other, now + 30_001)).toBe(true);
+  ledger.reconcile(shiftId, meta.jobId, meta.digest, "remote", {
+    totalTokens: 20,
+  });
+  expect(ledger.totals(shiftId)).toMatchObject({
+    requests: 1,
+    tokens: 20,
+    reservedRequests: 1,
+    reservedTokens: 300,
+    unknown: 0,
+  });
+});
