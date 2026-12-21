@@ -397,3 +397,16 @@ test("losing the entire worker directory cannot transfer cleanup to a different 
     runnerVault.close();
   }
 });
+
+test("legacy probes defer binding until the controller accepts every owner", async () => {
+  const { runtime, deps, server } = fixture();
+  const staged = mock((_hash: string) => {});
+  deps.cleanupOwned.mockRejectedValueOnce(Error("Wrong home"));
+  await expect(runtime.reap(owner, true, staged)).rejects.toThrow("Wrong home");
+  expect(existsSync(identity())).toBeFalse();
+  expect(staged).not.toHaveBeenCalled();
+  server.id = second;
+  expect(await runtime.reap(owner, true, staged)).toBe(2);
+  expect(staged).toHaveBeenCalledTimes(1);
+  expect(existsSync(identity())).toBeFalse();
+});

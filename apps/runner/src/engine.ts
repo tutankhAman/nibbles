@@ -64,8 +64,13 @@ export class Engine {
       else if (current !== origin)
         throw Error("Original runner directory required");
     }
-    for (const id of legacy) await this.reap(this.queue.get(id), true);
+    const staged = new Map<string, string>();
+    for (const id of legacy)
+      await this.reap(this.queue.get(id), true, (binding) =>
+        staged.set(id, binding),
+      );
     this.queue.atomic(() => {
+      for (const [id, binding] of staged) this.daemonBinding(id)(binding);
       for (const id of legacy)
         this.vault.db
           .query(
@@ -229,7 +234,7 @@ export class Engine {
     this.abort?.abort();
     await this.idle();
   }
-  private daemonBinding({ shiftId }: Snapshot) {
+  private daemonBinding(shiftId: string) {
     return (binding: string) => {
       const result = this.vault.db
         .query(
@@ -239,12 +244,12 @@ export class Engine {
       if (result.changes !== 1) throw Error("Original Docker daemon required");
     };
   }
-  private async reap(s: Snapshot, legacy = false) {
-    const count = await this.runtime.reap(
-      owner(s),
-      legacy,
-      this.daemonBinding(s),
-    );
+  private async reap(
+    s: Snapshot,
+    legacy = false,
+    pin = this.daemonBinding(s.shiftId),
+  ) {
+    const count = await this.runtime.reap(owner(s), legacy, pin);
     if (count)
       this.queue.atomic(() =>
         this.queue.append(s, this.clock.now(), {
@@ -294,7 +299,7 @@ export class Engine {
       this.execute = await this.runtime.prepare(
         owner(s),
         this.abort.signal,
-        this.daemonBinding(s),
+        this.daemonBinding(s.shiftId),
       );
       if (
         this.ready &&

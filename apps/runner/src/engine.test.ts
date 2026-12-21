@@ -467,7 +467,8 @@ test("all legacy owners must agree on a home before any binding commits", async 
   const v = openVault(root, migrations);
   let checks = 0;
   const runtime: Machine = {
-    async reap() {
+    async reap(_owner, _legacy, pin) {
+      pin?.(fingerprint(checks < 2 ? "moved" : "original"));
       if (++checks === 2) throw Error("Wrong home");
       return 0;
     },
@@ -483,7 +484,13 @@ test("all legacy owners must agree on a home before any binding commits", async 
     expect(
       v.db.query("SELECT DISTINCT origin FROM worker_origins").values(),
     ).toEqual([["legacy"]]);
+    expect(
+      v.db.query("SELECT DISTINCT daemon FROM worker_origins").values(),
+    ).toEqual([[null]]);
     await original.boot();
+    expect(
+      v.db.query("SELECT DISTINCT daemon FROM worker_origins").values(),
+    ).toEqual([[fingerprint("original")]]);
     expect(
       v.db.query("SELECT DISTINCT origin FROM worker_origins").values(),
     ).toEqual([[fingerprint(v.root)]]);

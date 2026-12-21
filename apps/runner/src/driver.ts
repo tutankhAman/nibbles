@@ -84,13 +84,13 @@ export function driver(
     return path;
   }
 
-  async function bind(owner: string, pin?: Pin, signal?: AbortSignal) {
+  async function binding(owner: string, signal?: AbortSignal) {
     validateOwner(owner);
     signal?.throwIfAborted();
     const cache = directory("cache");
     const daemon = await dockerDaemon(cache, deps.exec, signal);
     signal?.throwIfAborted();
-    guard("Invalid worker binding", () => {
+    const confirm = guard("Invalid worker binding", () => {
       const parent = directory("worker-daemons");
       const marker = join(parent, owner);
       const expected = fingerprint({ owner, cache, daemon: daemon.id });
@@ -102,28 +102,33 @@ export function driver(
           "Original Docker daemon required",
         );
       }
-      pin?.(expected);
-      if (!existing) {
-        // Publish both together so a lost identity cannot trigger first-use adoption.
-        const stage = mkdtempSync(join(parent, ".binding-"));
-        persist(join(stage, "identity"), expected);
-        publish(stage, marker);
-      }
+      return (pin?: Pin, staged = false) => {
+        pin?.(expected);
+        if (existing || staged) return;
+        guard("Invalid worker binding", () => {
+          const stage = mkdtempSync(join(parent, ".binding-"));
+          persist(join(stage, "identity"), expected);
+          publish(stage, marker);
+        });
+      };
     });
-    return { cache, daemon };
+    return { cache, daemon, confirm };
   }
   return {
     async reap(owner, legacy = false, pin) {
-      const { cache, daemon } = await bind(owner, pin);
+      const { cache, daemon, confirm } = await binding(owner);
+      if (!legacy) confirm(pin);
       const count = await deps.cleanupOwned(cache, owner, {
         legacy,
         exec: daemon.exec,
       });
       await daemon.verify();
+      if (legacy) confirm(pin, !!pin);
       return count;
     },
     async prepare(owner, signal, pin) {
-      const { cache, daemon } = await bind(owner, pin, signal);
+      const { cache, daemon, confirm } = await binding(owner, signal);
+      confirm(pin);
       const install = await deps.prepare(cache, toolchain, {
         owner,
         signal,
