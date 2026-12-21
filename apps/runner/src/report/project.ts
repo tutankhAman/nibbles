@@ -98,7 +98,9 @@ function linkedEvent(
   return record.event;
 }
 
-function recorded(input: ProjectInput, { publications }: Activity) {
+type ProjectionInput = Pick<ProjectInput, "status" | "checks" | "read">;
+
+function recorded(input: ProjectionInput, { publications }: Activity) {
   const { status } = input;
   const checks = checksSchema.parse(input.checks);
   requireValid(
@@ -182,32 +184,31 @@ function makeProof(
   });
 }
 
-function settled(
-  input: ProjectInput,
-  scopes: Activity["scopes"],
-  checks: Checks,
-) {
-  const { status } = input;
-  const { planned, accepted, blocked } = status;
-  const results = Array.from(input.results, (row) =>
-    resultSchema.parse(row),
-  ).sort((a, b) => a.slot - b.slot);
-  // On completion the queue keeps the final slot as the active index.
-  requireValid(
-    results.length <= planned &&
-      Math.min(results.length, planned - 1) === status.slot &&
-      results.length === accepted + blocked &&
-      results.length === scopes.size,
-  );
-  const refs = new Map<number, Reference>();
-  const blockers: Report["blockers"] = [];
-  for (const [slot, result] of results.entries()) {
+export class SettlementIndex {
+  count = 0;
+  readonly refs = new Map<number, Reference>();
+  readonly blockers: Report["blockers"] = [];
+  readonly population = new Population();
+  private cached?: ReturnType<Population["finish"]>;
+
+  add(
+    raw: unknown,
+    { status, read, checks }: ProjectionInput,
+    scopes: Activity["scopes"],
+  ): void {
+    const result = resultSchema.parse(raw);
+    const slot = this.count;
+    requireValid(
+      slot < status.planned &&
+        slot < status.accepted + status.blocked &&
+        result.slot === slot,
+    );
+
     const event = linkedEvent(scopes.get(slot), result.at, status);
     const work = scheduledWork(status, slot);
     const { reason, ref } = result;
     requireValid(
-      result.slot === slot &&
-        result.at <= (status.ended ?? status.updated) &&
+      result.at <= (status.ended ?? status.updated) &&
         event.jobId === slot + ".scope" &&
         event.module === work.module &&
         event.timezone === work.timezone &&
@@ -215,23 +216,39 @@ function settled(
         (event.resultRef ?? null) === ref &&
         (ref === null) !== (reason === null),
     );
-    if (ref) {
+
+    const entries = checks.publications.filter((row) => row.slot === slot);
+    if (ref !== null) {
       requireValid(
-        event.message === "Study committed" && event.outcome === "succeeded",
+        event.message === "Study committed" &&
+          event.outcome === "succeeded" &&
+          this.refs.size < status.accepted,
       );
-      refs.set(slot, { ref, ...work });
+      const expected = { ref, ...work };
+      const study = readStudy(read, status.shiftId, expected);
+      const review = reviewFor(study, ref, entries);
+
+      this.population.add(slot, study, review);
+      this.refs.set(slot, expected);
+      this.cached = undefined;
     } else {
       requireValid(
         reason &&
           event.message === `Study blocked (${reason})` &&
           event.outcome === "inconclusive" &&
-          !checks.publications.some((row) => row.slot === slot),
+          entries.length === 0 &&
+          this.count - this.refs.size < status.blocked,
       );
-      if (blockers.length < 10) blockers.push({ slot, ...work, reason });
+      if (this.blockers.length < 10) {
+        this.blockers.push({ slot, ...work, reason });
+      }
     }
+    this.count++;
   }
-  requireValid(refs.size === accepted);
-  return { refs, blockers };
+
+  finish() {
+    return (this.cached ??= this.population.finish());
+  }
 }
 
 function validatePlan(status: Status) {
@@ -246,98 +263,138 @@ function validatePlan(status: Status) {
   );
 }
 
-export function projectReport(input: ProjectInput): {
+type Projection = {
   report: Report;
   findings(query: FindingsQuery): FindingsPage;
   proof(slot: number, mutationId: string): Proof;
-} {
-  return guarded(() => {
-    const { status } = input;
-    validatePlan(status);
-    const { plan, planned, accepted, blocked } = status;
-    const envelope = envelopeSchema.parse({
-      version: 1,
-      shiftId: status.shiftId,
-      revision: status.revision,
-      cursor: status.latest?.seq,
-    });
-    const activity = inspectActivity(input);
-    const { runtime, pricing, scopes } = activity;
-    const checks = recorded(input, activity);
-    const { refs, blockers } = settled(input, scopes, checks);
+};
 
-    const population = new Population();
-    const read = input.read.bind(input);
-    for (const [slot, expected] of refs) {
-      const study = readStudy(read, envelope.shiftId, expected);
-      const entries = checks.publications.filter((row) => row.slot === slot);
-      population.add(slot, study, reviewFor(study, expected.ref, entries));
-    }
-    const { summary, highlights, rows } = population.finish();
+export function beginProjection(
+  input: ProjectionInput,
+  activity: Activity,
+  index: SettlementIndex,
+) {
+  validatePlan(input.status);
+  const frame = {
+    status: input.status,
+    checks: recorded(input, activity),
+    read: input.read.bind(input),
+  };
+  return {
+    add(result: unknown) {
+      guarded(() => index.add(result, frame, activity.scopes));
+    },
+    finish(): Projection {
+      return guarded(() => complete(frame, activity, index));
+    },
+  };
+}
 
-    const report = reportSchema.parse({
-      ...envelope,
-      state: status.state,
-      reason: status.reason,
-      plan,
-      created: status.created,
-      ended: status.ended,
-      planned,
-      accepted,
-      blocked,
-      remaining: planned - accepted - blocked,
-      totals: status.totals,
-      pricing,
-      runtime,
-      summary,
-      checks,
-      highlights,
-      blockers,
-    });
+function complete(
+  { status, checks, read }: ProjectionInput,
+  { runtime, pricing, scopes }: Activity,
+  index: SettlementIndex,
+): Projection {
+  const { plan, planned, accepted, blocked } = status;
+  const { count, refs, blockers, population } = index;
+  // On completion the queue keeps the final slot as the active index.
+  requireValid(
+    count <= planned &&
+      Math.min(count, planned - 1) === status.slot &&
+      count === accepted + blocked &&
+      count === scopes.size &&
+      refs.size === accepted &&
+      checks.publications.every(
+        (row) => row.slot >= count || refs.has(row.slot),
+      ),
+  );
+  const envelope = envelopeSchema.parse({
+    version: 1,
+    shiftId: status.shiftId,
+    revision: status.revision,
+    cursor: status.latest?.seq,
+  });
+  const { summary, highlights, rows } = index.finish();
+  const report = reportSchema.parse({
+    ...envelope,
+    state: status.state,
+    reason: status.reason,
+    plan,
+    created: status.created,
+    ended: status.ended,
+    planned,
+    accepted,
+    blocked,
+    remaining: planned - accepted - blocked,
+    totals: status.totals,
+    pricing,
+    runtime,
+    summary,
+    checks,
+    highlights,
+    blockers,
+  });
 
-    return {
-      report,
+  return {
+    report,
 
-      findings(query: FindingsQuery): FindingsPage {
-        return guarded(() =>
-          findingsPageSchema.parse({
-            ...envelope,
-            ...page(rows, query),
-          }),
+    findings(query: FindingsQuery): FindingsPage {
+      return guarded(() =>
+        findingsPageSchema.parse({
+          ...envelope,
+          ...page(rows, query),
+        }),
+      );
+    },
+
+    proof(slot: number, mutationId: string): Proof {
+      return guarded(() => {
+        const validSlot = proofSchema.shape.slot.parse(slot);
+        const validId = proofSchema.shape.mutationId.parse(mutationId);
+        requireValid(validSlot < count);
+        const expected = refs.get(validSlot);
+
+        requireValid(expected);
+
+        const observations = population
+          .observations(validId)
+          .filter((o) => o.slot < count);
+
+        // Reject an unrelated mutation before performing any vault read.
+        requireValid(
+          observations.some(
+            (o) => o.slot === validSlot && o.timezone === expected.timezone,
+          ),
         );
-      },
 
-      proof(slot: number, mutationId: string): Proof {
-        return guarded(() => {
-          const validSlot = proofSchema.shape.slot.parse(slot);
-          const validId = proofSchema.shape.mutationId.parse(mutationId);
-          const expected = refs.get(validSlot);
+        // Re-read exactly one original, committed reference. Never use
+        // a publication's potentially newer studyRef as proof evidence.
+        const study = readStudy(read, envelope.shiftId, expected);
 
-          requireValid(expected);
+        return makeProof(
+          envelope,
+          validSlot,
+          validId,
+          expected,
+          study,
+          observations,
+        );
+      });
+    },
+  };
+}
 
-          const observations = population.observations(validId);
+export function projectReport(input: ProjectInput): Projection {
+  return guarded(() => {
+    const projection = beginProjection(
+      input,
+      inspectActivity(input),
+      new SettlementIndex(),
+    );
 
-          // Reject an unrelated mutation before performing any vault read.
-          requireValid(
-            observations.some(
-              (o) => o.slot === validSlot && o.timezone === expected.timezone,
-            ),
-          );
+    const results = Array.from(input.results).sort((a, b) => a.slot - b.slot);
 
-          // Re-read exactly one original, committed reference. Never use
-          // a publication's potentially newer studyRef as proof evidence.
-          const study = readStudy(read, envelope.shiftId, expected);
-
-          return makeProof(
-            envelope,
-            validSlot,
-            validId,
-            expected,
-            study,
-            observations,
-          );
-        });
-      },
-    };
+    for (const result of results) projection.add(result);
+    return projection.finish();
   });
 }

@@ -13,11 +13,43 @@ import {
 } from "../../../../packages/storage/src/shifts/queue";
 import { shiftSql } from "../../../../packages/storage/src/shifts/registry";
 import { recording } from "./recordings";
+import { inspectActivity } from "./activity";
+import { beginProjection, SettlementIndex } from "./project";
 import { markdown, projectReport } from "./index";
 import type { ProjectInput } from "./schema";
 
 const first = { offset: 0, limit: 1 };
 const invalid = "Invalid report data";
+
+test("a second read reuses verified summaries and rechecks only the requested proof", () => {
+  const { input, result, study } = recording();
+  const index = new SettlementIndex();
+  const reads: string[] = [];
+  const snapshot = () =>
+    beginProjection(
+      {
+        ...input,
+        read(ref) {
+          reads.push(ref);
+          return input.read(ref);
+        },
+      },
+      inspectActivity(input),
+      index,
+    );
+  const initial = snapshot();
+  expect(() => initial.finish()).toThrow(invalid);
+  initial.add(result);
+  const firstRead = initial.finish();
+  const second = snapshot();
+  expect(() => second.add(result)).toThrow(invalid);
+  const next = second.finish();
+  expect(next.report).toEqual(firstRead.report);
+  expect(next.findings(first)).toEqual(firstRead.findings(first));
+  expect(reads).toEqual([result.ref]);
+  expect(next.proof(0, study.finding!.mutation.id).studyRef).toBe(result.ref);
+  expect(reads).toEqual([result.ref, result.ref]);
+});
 
 test("a settled study links the report, a page and one canonical proof", () => {
   const { input, status, study, file, result } = recording();
