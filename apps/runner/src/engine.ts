@@ -7,12 +7,8 @@ import type { Study } from "../../../packages/workflows/src/bundle";
 import { DurableStateError } from "../../../packages/workflows/src/durable";
 import { Work } from "./work";
 
-export type Unit = (work: Work, drain: AbortSignal) => Promise<Study | null>;
-export type Machine = {
-  prepare: (owner: string, signal: AbortSignal) => Promise<Unit>;
-  save: (study: Study) => Promise<void>;
-  reap: (owner: string) => Promise<number>;
-};
+import type { Runtime as Machine, Session as Unit } from "./driver";
+export type { Machine, Unit };
 type Clock = { now: () => number; elapsed: () => number };
 const wall = { now: Date.now, elapsed: () => performance.now() };
 function owner(s: Snapshot) {
