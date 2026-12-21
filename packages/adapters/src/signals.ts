@@ -51,6 +51,16 @@ export type Signals = {
   issues: number | null;
   ncloc: number | null;
 };
+export function hasRankingMetrics(signals: Signals, revision: string): boolean {
+  return (
+    signals.status === "available" &&
+    signals.revision === revision &&
+    (signals.issues !== null ||
+      signals.coverage !== null ||
+      signals.complexity !== null)
+  );
+}
+
 const analysis = z.object({
   analyses: z.tuple([
     z.object({ key: z.string().regex(/^\S+$/), revision: sha }),

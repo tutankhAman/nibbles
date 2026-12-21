@@ -1,0 +1,154 @@
+@import "../preview/style.css";
+
+.live-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.625rem;
+  margin-block: 16px;
+  min-width: 0;
+}
+
+.live-tools > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.live-tools button,
+.live-cli button,
+.live-cli select {
+  min-height: 2.5rem;
+  max-width: 100%;
+  padding: 0.5rem 0.875rem;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  background: var(--canvas);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.live-tools button:hover,
+.live-cli button:hover,
+.live-cli select:hover {
+  border-color: var(--action);
+}
+
+.live-cli button[type="submit"] {
+  background: var(--lime);
+  color: var(--ink);
+}
+
+.live-tools button:disabled,
+.live-cli button:disabled,
+.live-cli select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.live-tools :focus-visible,
+.live-cli :focus-visible,
+.live-notice :focus-visible {
+  outline: 3px solid var(--action);
+  outline-offset: 3px;
+}
+
+.live-cli {
+  box-sizing: border-box;
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: clamp(1rem, 4vw, 1.75rem);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--canvas);
+  color: var(--ink);
+  box-shadow: 0 1.25rem 4rem rgb(0 0 0 / 18%);
+}
+
+.live-cli::backdrop {
+  background: rgb(0 0 0 / 40%);
+}
+
+.live-cli[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.live-cli label {
+  display: grid;
+  gap: 0.375rem;
+  color: var(--muted);
+}
+
+.live-cli select {
+  width: 100%;
+  min-width: 0;
+}
+
+.live-cli pre,
+.live-cli code {
+  font-family: var(--mono);
+  font-size: 0.875rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.live-cli pre {
+  min-width: 0;
+  margin: 0;
+  padding: 0.875rem;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.live-notice {
+  box-sizing: border-box;
+  max-width: 100%;
+  margin: 1rem auto;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 0.875rem;
+  background: var(--canvas);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.live-notice strong {
+  color: var(--ink);
+}
+
+.live-notice a {
+  color: var(--action);
+}
+
+@media (max-width: 375px) {
+  .live-tools {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 0.5rem;
+  }
+
+  .live-tools button {
+    flex: 1 1 auto;
+    white-space: normal;
+  }
+
+  .live-cli {
+    width: calc(100vw - 1rem);
+    padding: 0.875rem;
+  }
+
+  .live-cli[open] > *,
+  .live-notice {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}

@@ -1,3 +1,4 @@
+import { hasRankingMetrics } from "../../../packages/adapters/src/signals";
 import { setImmediate } from "node:timers/promises";
 import {
   rankingSchema,
@@ -25,13 +26,7 @@ export function validateRanking(s: Snapshot, value: unknown): Ranking {
       (s.schedule && s.schedule.order[index] !== module)
     )
       throw Error("Schedule does not match plan");
-    if (
-      signals.status !== "available" ||
-      signals.revision !== s.plan.target.baseSha ||
-      (signals.issues === null &&
-        signals.complexity === null &&
-        signals.coverage === null)
-    )
+    if (!hasRankingMetrics(signals, s.plan.target.baseSha))
       throw Error("Missing SonarQube analysis");
   }
   return ranking;

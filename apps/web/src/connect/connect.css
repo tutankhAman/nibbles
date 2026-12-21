@@ -1,0 +1,168 @@
+.connect-settings {
+  display: grid;
+  gap: 22px;
+  padding-block: 32px;
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.connect-settings h1 {
+  font-size: clamp(30px, 4vw, 42px);
+  line-height: 1.1;
+  font-weight: 650;
+  letter-spacing: -0.045em;
+}
+
+.connect-settings h2 {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+
+.connect-settings-header,
+.connect-settings-actions,
+.connect-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.connect-settings-header {
+  justify-content: space-between;
+}
+
+.connect-settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  gap: 22px;
+}
+
+.connect-settings section,
+.connect-settings-card,
+.connect-feedback {
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+.connect-settings section,
+.connect-feedback {
+  padding: clamp(16px, 2.5vw, 32px);
+  background: white;
+  border-radius: 22px;
+  border: 1px solid var(--border);
+}
+
+.connect-settings-grid section:first-child {
+  background:
+    radial-gradient(ellipse 70% 30% at 0 105%, #ddf5e7, transparent),
+    radial-gradient(ellipse 80% 32% at 95% 108%, #e9e0fc, transparent), white;
+}
+
+.connect-settings code,
+.connect-notice code {
+  color: var(--ink);
+  font: 500 0.92em var(--mono);
+}
+
+.connect-settings p,
+.connect-settings .setup-check-detail span,
+.connect-notice {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.connect-settings button,
+.connect-feedback button {
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid #d9e1df;
+  border-radius: 24px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  width: fit-content;
+}
+
+.connect-settings button:enabled:hover,
+.connect-feedback button:hover {
+  background: #f1f5ef;
+}
+
+.connect-settings button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.connect-settings .connect-primary {
+  background: var(--action);
+  color: white;
+}
+
+.connect-settings .connect-primary:enabled:hover {
+  background: #293b41;
+}
+
+.connect-settings .setup-check-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.connect-settings .setup-check-detail .setup-check-status {
+  color: inherit;
+}
+
+.connect-settings .setup-check-passed .setup-check-status {
+  color: #28704f;
+}
+
+.connect-settings [role="alert"],
+.connect-settings .setup-check-failed .setup-check-status,
+.connect-feedback [role="alert"] {
+  color: #a03928;
+}
+
+.connect-notice {
+  margin-block: 8px;
+  line-height: 1.45;
+}
+
+.connect-notice:empty,
+.connect-settings-actions:has(> p:only-child:empty) {
+  display: none;
+}
+
+.connect-feedback {
+  color: var(--ink);
+  max-width: min(440px, 100vw - 32px);
+  margin: 40px auto;
+}
+
+dialog.connect-feedback {
+  margin: auto;
+}
+
+dialog.connect-feedback::backdrop {
+  background: #14232930;
+}
+
+@media (max-width: 800px) {
+  .connect-settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .connect-settings,
+  .connect-settings-grid {
+    gap: 16px;
+  }
+  .connect-settings .setup-check {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .connect-settings .setup-check-detail {
+    flex: 1 0 160px;
+  }
+}

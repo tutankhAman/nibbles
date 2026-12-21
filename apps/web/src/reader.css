@@ -1,0 +1,26 @@
+.sample-settings {
+  max-width: 780px;
+  padding: clamp(20px, 4vw, 40px);
+}
+.sample-settings h1 {
+  font-weight: 620;
+  font-size: clamp(29px, 4vw, 40px);
+  line-height: 1.1;
+  letter-spacing: -0.055em;
+}
+.sample-settings dl {
+  display: grid;
+  gap: 6px;
+  margin-top: 26px;
+}
+.sample-settings dt {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+  font-weight: 580;
+  color: var(--muted);
+}
+.sample-settings dd {
+  padding-bottom: 12px;
+  font-variant-numeric: tabular-nums;
+}

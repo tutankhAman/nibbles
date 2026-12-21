@@ -1,0 +1,39 @@
+import type { LaunchReadiness, LaunchSettings } from "../launch/model";
+import type { CheckId, SetupDraft, SetupState } from "../setup/model";
+
+type Account = Pick<SetupState, "account" | "checkout">;
+type Loaded = Account & { draft: SetupDraft | null };
+type Receipt = { shiftId: string; kind: "accepted" | "existing" | "conflict" };
+
+export type ConnectApi = {
+  load: (signal: AbortSignal) => Promise<Loaded>;
+  account: (signal: AbortSignal) => Promise<Account>;
+  save: (
+    draft: SetupDraft,
+    signal: AbortSignal,
+  ) => Promise<{ draft: SetupDraft }>;
+  check: (
+    id: CheckId,
+    draft: SetupDraft,
+    signal: AbortSignal,
+  ) => Promise<{ passed: boolean }>;
+  preflight: (
+    settings: LaunchSettings,
+    signal: AbortSignal,
+  ) => Promise<LaunchReadiness>;
+  start: (
+    settings: LaunchSettings,
+    key: string,
+    signal: AbortSignal,
+  ) => Promise<Receipt>;
+};
+
+export type ConnectProps = {
+  mode: "setup" | "launch" | "settings";
+  api: ConnectApi;
+  onClose: () => void;
+  onStarted: (shiftId: string) => void;
+  onLogout: () => void;
+  onSetup: () => void;
+  onConfigure: () => void;
+};

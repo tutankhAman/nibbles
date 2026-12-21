@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import { hash } from "../../../contracts/src/identity";
 import { timeline } from "../../../contracts/src/timeline";
@@ -32,6 +33,22 @@ type Result = {
   reason: Block | null;
 };
 
+// Without this hint SQLite can scan every event backwards, especially
+// expensive before a slot's first checkpoint. Older journals lack the index.
+function checkpointSql(db: Database) {
+  const indexed = db
+    .query(
+      "SELECT 1 FROM sqlite_schema WHERE type='index' AND name='shift_cp' AND tbl_name='shift_events'",
+    )
+    .get();
+  return `
+    SELECT json_extract(event,'$.checkpoint') AS n
+    FROM shift_events ${indexed ? "INDEXED BY shift_cp" : ""}
+    WHERE shiftId=? AND json_extract(event,'$.slot')=?
+      AND json_extract(event,'$.kind')='checkpoint'
+    ORDER BY seq DESC LIMIT 1`;
+}
+
 export class Queue extends Control {
   status(shiftId?: string) {
     const s = shiftId
@@ -50,10 +67,7 @@ export class Queue extends Control {
       )
       .get(id);
     const cp = this.db
-      .query<{ n: number }, [string, number]>(
-        `
-     SELECT json_extract(event,'$.checkpoint') AS n FROM shift_events WHERE shiftId=? AND json_extract(event,'$.slot')=? AND json_extract(event,'$.kind')='checkpoint' ORDER BY seq DESC LIMIT 1`,
-      )
+      .query<{ n: number }, [string, number]>(checkpointSql(this.db))
       .get(id, s.slot);
     return {
       ...s,

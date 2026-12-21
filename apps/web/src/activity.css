@@ -1,0 +1,243 @@
+.activity {
+  --label-width: 148px;
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  padding: 24px;
+  border-radius: 24px;
+  outline: 1px solid var(--border);
+  background: #fff;
+  color: var(--ink);
+}
+
+.activity-head,
+.activity-head button,
+.activity-agent {
+  display: flex;
+  align-items: center;
+}
+
+.activity-head {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.activity-head > div {
+  min-width: 0;
+}
+.activity-head h2 {
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.25;
+  letter-spacing: -0.04em;
+}
+
+.activity-head p,
+.activity-empty {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.activity-head button {
+  flex: none;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 15px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.activity-head button:hover {
+  background: #f5f7fa;
+}
+.activity-empty {
+  padding: 32px 0 12px;
+  text-align: center;
+}
+
+.activity-chart {
+  position: relative;
+  margin: 24px 0 12px;
+  padding-bottom: 26px;
+}
+
+.activity-guides {
+  position: absolute;
+  inset: 0 0 26px var(--label-width);
+  pointer-events: none;
+}
+
+.activity-guides > span {
+  position: absolute;
+  inset-block: 0;
+  border-left: 1px dotted #dbe1eb;
+}
+
+.activity-guides > span > span {
+  position: absolute;
+  top: calc(100% + 7px);
+  transform: translateX(-50%);
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.activity-guides > span:first-child > span {
+  transform: none;
+}
+.activity-guides > span:last-child:not(:first-child) > span {
+  transform: translateX(-100%);
+}
+
+.activity-lane {
+  display: grid;
+  grid-template-columns: var(--label-width) minmax(0, 1fr);
+  align-items: center;
+  height: 36px;
+}
+
+.activity-lane-0 {
+  --accent: #3478f6;
+}
+.activity-lane-1 {
+  --accent: #15bd94;
+}
+.activity-lane-2 {
+  --accent: #9557ed;
+}
+.activity-lane-3 {
+  --accent: #6366ef;
+}
+.activity-lane-4 {
+  --accent: #fa9163;
+}
+
+.activity-agent {
+  gap: 9px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.activity-agent > span {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 12%, white);
+  color: var(--accent);
+}
+
+.activity-track {
+  position: relative;
+  width: 100%;
+  height: 16px;
+}
+
+.activity-bar {
+  position: absolute;
+  inset-block: 0;
+  border-radius: 5px;
+  background: var(--accent);
+}
+
+.activity-bar:hover {
+  filter: brightness(0.9);
+}
+
+.activity-details {
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.activity-details summary {
+  width: fit-content;
+  line-height: 44px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.activity-details table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-details th,
+.activity-details td {
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.activity-details td {
+  color: var(--ink);
+}
+.activity-details th:first-child {
+  width: 100px;
+}
+.activity-details th:nth-child(2) {
+  width: 94px;
+}
+.activity-details th:last-child {
+  width: 72px;
+}
+.activity-details :is(th, td):last-child {
+  text-align: right;
+}
+.activity-details tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+@media (max-width: 680px) {
+  .activity {
+    --label-width: 107px;
+  }
+  .activity-head button {
+    padding: 0 11px;
+  }
+  .activity-agent {
+    gap: 5px;
+    font-size: 12px;
+  }
+  .activity-agent > span {
+    width: 21px;
+    height: 21px;
+    border-radius: 6px;
+  }
+  .activity-agent svg {
+    width: 13px;
+    height: 13px;
+  }
+  .activity-guides > span:nth-child(even):not(:last-child) > span {
+    display: none;
+  }
+  .activity-details :is(th, td) {
+    padding: 7px 2px;
+    font-size: 11px;
+  }
+  .activity-details th:first-child {
+    width: 22%;
+  }
+  .activity-details th:nth-child(2) {
+    width: 23%;
+  }
+  .activity-details th:last-child {
+    width: 19%;
+  }
+}

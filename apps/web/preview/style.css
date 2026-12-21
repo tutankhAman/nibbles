@@ -1,0 +1,58 @@
+@import "tailwindcss" source(none);
+@import "@fontsource-variable/dm-sans";
+@import "@fontsource-variable/geist-mono";
+@import "../src/shell.css";
+@import "../src/hero.css";
+@import "../src/activity.css";
+@import "../src/overview.css";
+@import "../src/reader.css";
+@import "../src/review/review.css";
+@import "../src/shifts/shifts.css";
+button:not([disabled]),
+summary {
+  cursor: pointer;
+}
+h2 {
+  font-weight: 620;
+}
+body {
+  margin: 0;
+}
+code,
+pre {
+  font-family: var(--mono);
+}
+#workspace {
+  outline: none;
+}
+:where(#workspace, h1):focus:not(:focus-visible) {
+  outline: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+.preview-start {
+  max-width: 38rem;
+  margin: clamp(2rem, 12vh, 9rem) auto;
+  padding: clamp(1.4rem, 4vw, 3rem);
+}
+.preview-actions {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-top: 1.6rem;
+}
+.preview-actions .shell-pill:first-child {
+  color: #fff;
+  background: #302721;
+  border-color: #302721;
+}
+.preview-actions .shell-pill:first-child:hover {
+  background: #52443c;
+}

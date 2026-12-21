@@ -23,6 +23,8 @@ import {
   publicError,
   type Reply,
 } from "../../runner/src/rpc/protocol";
+import { logs } from "./logs";
+import { displayReport } from "./display-report";
 
 type Io = {
   dataRoot: string;
@@ -30,12 +32,18 @@ type Io = {
   progress: (line: string) => void;
   signal?: AbortSignal;
 };
+type CommandRequest = Exclude<
+  RequestData,
+  { op: "report" | "findings" | "proof" }
+>;
 export const remoteHelp = [
   "  health | status [id] | history",
   "  start --live [--module name | --plan path] [--key k]",
   "  pause|resume|end <id> [--revision n] [--key k]",
   "  checks <id> [--refresh]",
   "  events <id> [--after n] [--limit n]",
+  "  logs <id> [--after n] [--follow] [--json]",
+  "  report <id> [--markdown | --json]",
   "  export <id>   (JSONL)",
   "  Add --json for machine-readable output.",
 ];
@@ -92,7 +100,7 @@ function loadPlan(path: string) {
   }
 }
 
-function start(args: string[]): RequestData {
+function start(args: string[]): CommandRequest {
   requireValid(args[0] === "--live");
   const options = flags(args.slice(1), ["--module", "--plan", "--key"]);
   const path = options.get("--plan"),
@@ -110,7 +118,7 @@ async function control(
   io: Io,
   op: "pause" | "resume" | "end",
   args: string[],
-): Promise<RequestData> {
+): Promise<CommandRequest> {
   const shiftId = args[0];
   requireValid(shiftId);
   const options = flags(args.slice(1), ["--revision", "--key"]);
@@ -131,7 +139,7 @@ async function control(
   };
 }
 
-async function parse(io: Io, argv: string[]): Promise<RequestData> {
+async function parse(io: Io, argv: string[]): Promise<CommandRequest> {
   const [op, ...args] = argv;
   const shiftId = args[0];
   switch (op) {
@@ -217,7 +225,7 @@ function publications({ shiftId, output, publications }: RefreshedChecks) {
   ]);
 }
 
-type Result = Reply<RequestData>;
+type Result = Reply<CommandRequest>;
 function lines(data: Result): string[] {
   if (!data) return ["No shifts yet"];
   if (Array.isArray(data)) {
@@ -271,6 +279,14 @@ export async function remote(
   open: ReadApi = forkApi,
 ): Promise<number> {
   const argv = args.filter((arg) => arg !== "--json");
+  if (argv[0] === "logs")
+    return logs(args, io, (request, signal) =>
+      sendRunner(io.dataRoot, request, signal),
+    );
+  if (argv[0] === "report")
+    return displayReport(args, io, (shiftId, signal) =>
+      sendRunner(io.dataRoot, { op: "report", shiftId }, signal),
+    );
   const json = argv.length !== args.length;
   try {
     requireValid(args.length - argv.length <= 1);
@@ -282,7 +298,19 @@ export async function remote(
         ? await observe(stored, io, open)
         : stored;
     if (json) io.out(JSON.stringify(result));
-    else lines(result).forEach((line) => io.out(line));
+    else {
+      lines(result).forEach((line) => io.out(line));
+      if (
+        request.op === "start" &&
+        result &&
+        "kind" in result &&
+        result.kind !== "conflict"
+      ) {
+        io.progress(
+          `Start the dashboard with bun run nibbles dashboard, then open http://127.0.0.1:4318/shifts/${result.shiftId}`,
+        );
+      }
+    }
     return exitCode(result);
   } catch (error) {
     const message = publicError(error, "invalid").message;
