@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { timeZone, mutationSchema } from "../../../contracts/src";
 import { AccountedRejection } from "../../../contracts/src/rejection";
+import { modelWindows } from "../../../contracts/src/model-window";
 import { execute, minimalEnv, type Execute } from "../host";
 import { applyMutation } from "../lab/mutations";
 import {
@@ -197,7 +198,7 @@ async function request(text: string, exec: Execute, signal?: AbortSignal) {
       env: minimalEnv(),
       input: text,
       signal,
-      timeoutMs: 100000,
+      timeoutMs: modelWindows.tirion.timeoutMs,
       maxBytes: 256 * 1024,
     });
     if (result.code !== 0 || signal?.aborted) throw new Error();

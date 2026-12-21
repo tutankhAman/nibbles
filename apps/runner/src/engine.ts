@@ -4,6 +4,10 @@ import type { Signals } from "../../../packages/adapters/src/signals";
 import { scheduledWork } from "../../../packages/storage/src/shifts/schedule";
 import { loadRanking, priorSurvivors, validateRanking } from "./schedule";
 import { fingerprint, forkBase } from "../../../packages/contracts/src";
+import {
+  modelSkipReason,
+  type Charge,
+} from "../../../packages/contracts/src/model-window";
 import type { Vault } from "../../../packages/storage/src/vault";
 import { Queue } from "../../../packages/storage/src/shifts/queue";
 import type { Snapshot } from "../../../packages/storage/src/shifts/registry";
@@ -190,11 +194,14 @@ export class Engine {
     if (s?.desired === "end") this.abort?.abort();
     else if (s?.desired === "pause") this.drain?.abort();
   }
-  private expire(s: Snapshot) {
+  private expire(
+    s: Snapshot,
+    at = this.clock.now(),
+    elapsed = this.clock.elapsed(),
+  ) {
     if (s.desired === "end") return s;
-    const at = this.clock.now();
     if (at < s.updated) return this.queue.move(s.shiftId, "clock", at);
-    if (at >= s.deadline || this.clock.elapsed() >= this.until)
+    if (at >= s.deadline || elapsed >= this.until)
       return this.queue.move(s.shiftId, "deadline", at);
     return s;
   }
@@ -436,12 +443,28 @@ export class Engine {
         : "worker";
     this.queue.settle(lease, now, { reason });
   }
-  private mayDispatch(id: string) {
-    return (
-      this.ready &&
-      !this.lost &&
-      this.expire(this.queue.get(id)).desired === "run"
-    );
+  private mayDispatch(id: string, charge?: Charge) {
+    if (!this.ready || this.lost) return false;
+    const s = this.queue.get(id);
+    const now = this.clock.now();
+    const elapsed = this.clock.elapsed();
+    if (this.expire(s, now, elapsed).desired !== "run") return false;
+    if (!charge) return true;
+    const message = modelSkipReason(charge, {
+      wallDeadlineMs: s.deadline,
+      monotonicDeadlineMs: this.until,
+      wallNowMs: now,
+      monotonicNowMs: elapsed,
+    });
+    if (!message) return true;
+    this.queue.append(s, now, {
+      jobId: s.slot + ".deadline." + charge,
+      kind: "state",
+      outcome: "skipped",
+      message,
+    });
+    this.queue.move(id, "deadline", now);
+    return false;
   }
   private async publish(work: Work, study: Study) {
     const { lease } = work;
@@ -507,7 +530,7 @@ export class Engine {
     this.drain = new AbortController();
     const work = new Work(this.queue, this.vault, s, {
       now: this.clock.now,
-      mayDispatch: () => this.mayDispatch(s.shiftId),
+      mayDispatch: (charge) => this.mayDispatch(s.shiftId, charge),
       signal: this.abort.signal,
       signals: this.signals?.get(scheduledWork(s, s.slot).module),
       onLeaseLost: () => {

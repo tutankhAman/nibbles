@@ -27,7 +27,7 @@ export type WorkOptions = {
   signal?: AbortSignal;
   signals?: Signals;
   onLeaseLost?: () => void;
-  mayDispatch?: () => boolean;
+  mayDispatch?: (charge?: Step["charge"]) => boolean;
   boundary?: (at: "before-result" | "after-result", step: string) => void;
 };
 type Active = { step: Step; claim: Claim; digest: string; start: number };
@@ -89,8 +89,8 @@ export class Work implements Tasks {
       this.lease.slot + "." + key,
     );
   }
-  mayDispatch() {
-    return this.options.mayDispatch?.() ?? true;
+  mayDispatch(charge?: Step["charge"]) {
+    return this.options.mayDispatch?.(charge) ?? true;
   }
   stopForFork(now: number) {
     const { queue, lease } = this;
@@ -158,7 +158,7 @@ export class Work implements Tasks {
       if (step.charge && !this.ref(step.key)) {
         if (ledger.heldModel(s.shiftId)) return { kind: "held" as const };
         // Commit the deadline transition before throwing.
-        if (!this.mayDispatch()) return null;
+        if (!this.mayDispatch(step.charge)) return null;
       }
       const admission = ledger.begin({
         shiftId: s.shiftId,
@@ -302,6 +302,9 @@ export class Work implements Tasks {
     if (ledger.heldModel(shiftId)) this.reject("held");
     if (!ledger.canReserveModel(shiftId, charge, reserve[charge]))
       this.reject("limited");
+    // Skip a needless fork read. The reservation transaction checks again after I/O.
+    if (!this.queue.atomic(() => this.mayDispatch(charge)))
+      throw new TransitionError();
     try {
       await verifyBase();
     } catch {

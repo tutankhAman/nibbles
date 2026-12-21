@@ -5,6 +5,7 @@ import {
 } from "@future-agi/omega-core";
 import { z } from "zod";
 import { consistentTokens } from "../../contracts/src/tokens";
+import { modelWindows } from "../../contracts/src/model-window";
 import { AccountedRejection } from "../../contracts/src/rejection";
 import { chatCompletionsModel } from "@future-agi/omega-core/framework";
 
@@ -120,7 +121,7 @@ async function boundedReply(response: Response) {
 export function createMetaProvider(
   apiKey: string,
   transport: Transport = fetch,
-  timeoutMs = 15000,
+  timeoutMs: number = modelWindows.meta.timeoutMs,
 ): ModelProvider {
   const key = apiKey.trim();
   if (!key) throw new Error("Missing model credential");
@@ -132,7 +133,9 @@ export function createMetaProvider(
       remaining-- <= 0
     )
       throw new Error("Request denied");
-    const deadline = AbortSignal.timeout(Math.min(timeoutMs, 15000));
+    const deadline = AbortSignal.timeout(
+      Math.min(timeoutMs, modelWindows.meta.timeoutMs),
+    );
     const signal = init.signal
       ? AbortSignal.any([init.signal, deadline])
       : deadline;
