@@ -297,17 +297,16 @@ function complete(
 ): Projection {
   const { plan, planned, accepted, blocked } = status;
   const { count, refs, blockers, population } = index;
-  // A failed preflight or a late draft repair can stop on the last saved
+  // A failed preflight or a draft repair limit can stop on the last saved
   // scope, with later scopes still waiting in the plan.
-  const lateRepair =
-    status.reason === "deadline" &&
+  const stoppedRepair =
+    (status.reason === "deadline" || status.reason === "budget") &&
     plan.output === "draft" &&
-    checks.publications.some(
-      (row) => row.slot === status.slot && row.state === "failed",
-    );
+    checks.publications.findLast((row) => row.slot === status.slot)?.state ===
+      "failed";
   const keptProof =
     status.desired === "end" &&
-    (status.reason === "preflight" || lateRepair) &&
+    (status.reason === "preflight" || stoppedRepair) &&
     status.slot === count - 1 &&
     refs.has(status.slot);
   requireValid(

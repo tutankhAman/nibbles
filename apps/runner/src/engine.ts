@@ -418,7 +418,7 @@ export class Engine {
     const current = this.expire(this.queue.get(id));
     if (current.desired === "end") return;
     if (failure === "held" || failure === "limited") {
-      this.queue.move(id, "budget", now);
+      this.stopForLimit(current, "budget", now);
       return;
     }
     if (failure === "storage" || failure === "busy") {
@@ -464,15 +464,16 @@ export class Engine {
       outcome: "skipped",
       message,
     });
-    // Draft repairs run after the original proof has been saved. Keep that
-    // study and the failed gate together when a repair would start too late.
-    const ref =
-      s.plan.output === "draft" &&
-      new Publications(this.queue).current(s)?.state === "failed" &&
-      this.work?.ref("publish");
-    if (ref) this.queue.settle(s, now, { ref, stop: "deadline" });
-    else this.queue.move(id, "deadline", now);
+    this.stopForLimit(s, "deadline", now);
     return false;
+  }
+  private stopForLimit(s: Snapshot, stop: "budget" | "deadline", now: number) {
+    // Keep the original study when a failed gate cannot be repaired.
+    // Any uncertain charge stays reserved in the ledger.
+    const ref = s.plan.output === "draft" && this.work?.ref("publish");
+    if (ref && new Publications(this.queue).current(s)?.state === "failed")
+      this.queue.settle(s, now, { ref, stop });
+    else this.queue.move(s.shiftId, stop, now);
   }
   private async publish(work: Work, study: Study) {
     const { lease } = work;

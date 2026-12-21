@@ -21,6 +21,7 @@ export async function sandbox(
   pin = true,
   durationSec = 300,
   extra: readonly string[] = [],
+  requestLimit?: number,
 ) {
   const home = mkdtempSync(join(import.meta.dir, ".draft-"));
   const cleanup = new DisposableStack();
@@ -38,6 +39,7 @@ export async function sandbox(
         mode: "shift",
         output: "draft",
         prLimit: 1,
+        requestLimit: requestLimit ?? base.requestLimit,
         durationSec,
       };
   const { shiftId } = queue.start("run", plan, 1000, true);
