@@ -35,6 +35,7 @@ function absolute(path: string) {
 
 function restorable(db: Database) {
   return (
+    !db.query("SELECT 1 FROM shift_cleanup LIMIT 1").get() &&
     !db.query(`SELECT 1 FROM shifts WHERE ${activeFilter} LIMIT 1`).get() &&
     !db
       .query(

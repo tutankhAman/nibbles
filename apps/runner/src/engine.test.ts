@@ -310,3 +310,41 @@ test.each(["preflight", "save", "reap", "budget", "unknown"])(
     if (mode === "preflight") expect(q.get(id).reason).toBe("preflight");
   },
 );
+
+test("cleanup remains mandatory for a failed terminal shift after supervisor restarts", async () => {
+  const reaped: string[] = [];
+  let available = false;
+  const { e, q, v, runtime } = fixture({
+    async reap(id) {
+      reaped.push(id);
+      if (!available) throw Error("Docker offline");
+      return 1;
+    },
+  });
+  await e.boot();
+  const { shiftId } = e.start("first", plan);
+  await e.idle();
+  expect(q.get(shiftId).state).toBe("failed");
+  expect(e.ready).toBeFalse();
+  await e.close();
+  const blocked = new Engine(v, runtime);
+  try {
+    await expect(blocked.boot()).rejects.toThrow();
+    expect(() => blocked.start("other", plan)).toThrow();
+    expect(blocked.ready).toBeFalse();
+  } finally {
+    await blocked.close();
+  }
+  available = true;
+  const resumed = new Engine(v, runtime);
+  await resumed.boot();
+  await resumed.close();
+  const later = new Engine(v, runtime);
+  await later.boot();
+  await later.close();
+  expect(reaped).toEqual([reaped[0], reaped[0], reaped[0]]);
+  expect(q.events(shiftId).at(-1)?.message).toBe(
+    "Cleanup verified after restart",
+  );
+  expect(q.get(shiftId).state).toBe("failed");
+});

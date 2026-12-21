@@ -52,8 +52,28 @@ export class Engine {
     clearTimeout(this.alarm);
     this.alarm = setTimeout(() => this.safePulse(), remaining);
   }
+  private async retryCleanup() {
+    const pending = this.vault.db
+      .query<{ shiftId: string }, []>("SELECT shiftId FROM shift_cleanup")
+      .all();
+    for (const { shiftId } of pending) {
+      const shift = this.queue.get(shiftId);
+      await this.reap(shift);
+      this.queue.atomic(() => {
+        this.vault.db
+          .query("DELETE FROM shift_cleanup WHERE shiftId=?")
+          .run(shiftId);
+        this.queue.append(shift, this.clock.now(), {
+          kind: "recovery",
+          message: "Cleanup verified after restart",
+        });
+      });
+    }
+    if (pending.length) this.vault.backup();
+  }
   async boot() {
     if (this.started || this.closed) throw Error("Runner already booted");
+    await this.retryCleanup();
     const s = this.queue.restart(this.clock.now());
     if (s) {
       this.schedule(s);
@@ -152,7 +172,10 @@ export class Engine {
       this.queue.atomic(() =>
         this.queue.append(s, this.clock.now(), {
           kind: "recovery",
-          message: "Reclaimed " + count + " worker containers",
+          message:
+            "Reclaimed " +
+            count +
+            (count === 1 ? " worker container" : " worker containers"),
         }),
       );
   }
@@ -166,7 +189,24 @@ export class Engine {
     } catch {
       failed = true;
     }
-    this.queue.move(s.shiftId, "finish", this.clock.now(), failed);
+    this.queue.atomic(() => {
+      const final = this.queue.move(
+        s.shiftId,
+        "finish",
+        this.clock.now(),
+        failed,
+      );
+      if (failed) {
+        this.vault.db
+          .query("INSERT INTO shift_cleanup(shiftId) VALUES(?)")
+          .run(s.shiftId);
+        this.queue.append(final, this.clock.now(), {
+          kind: "recovery",
+          message: "Worker cleanup pending",
+          outcome: "failed",
+        });
+      }
+    });
     this.vault.backup();
     if (failed) this.fault();
   }

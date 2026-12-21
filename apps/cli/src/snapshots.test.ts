@@ -282,3 +282,20 @@ test("never replace a destination or write into a snapshot, the source vault, or
   expect(await Bun.file(file).text()).toBe("precious");
   expect(readdirSync(home)).toEqual(["state"]);
 });
+
+test("a failed shift with unresolved cleanup cannot be moved away from its owner", async () => {
+  withVault((v) => {
+    const c = new Control(v.db);
+    const { shiftId: id } = c.start("a", trialPlan("isLeapYear"), 1000);
+    c.move(id, "worker", 1050);
+    c.move(id, "finish", 1060, true);
+    v.db.query("INSERT INTO shift_cleanup(shiftId) VALUES(?)").run(id);
+  });
+  const result = await run("backup", "--json");
+  expect(JSON.parse(result.out[0]).restorable).toBeFalse();
+  const dest = join(root, "other");
+  expect(
+    (await run("restore", JSON.parse(result.out[0]).snapshot, dest)).code,
+  ).toBe(1);
+  expect(existsSync(dest)).toBeFalse();
+});

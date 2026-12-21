@@ -15,7 +15,17 @@ import {
 import { parseStudy } from "../../../packages/workflows/src/bundle";
 import type { Work } from "./work";
 
-export const migrations = [ledgerSql, shiftSql, resultSql, omegaSql] as const;
+const cleanupSql = `
+ CREATE TABLE shift_cleanup(shiftId TEXT PRIMARY KEY REFERENCES shifts) STRICT;
+ INSERT INTO shift_cleanup SELECT shiftId FROM shifts WHERE state='failed';
+`;
+export const migrations = [
+  ledgerSql,
+  shiftSql,
+  resultSql,
+  omegaSql,
+  cleanupSql,
+] as const;
 export async function runScope(
   work: Work,
   provider: ModelProvider,
