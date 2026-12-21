@@ -1,4 +1,5 @@
 import { dlopen } from "bun:ffi";
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -8,8 +9,9 @@ import {
   mkdirSync,
   openSync,
   realpathSync,
+  writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { join, dirname, isAbsolute, resolve } from "node:path";
 
 const mac = process.platform === "darwin";
 const rename = mac ? "renameatx_np" : "renameat2";
@@ -108,4 +110,30 @@ export function acquireOwner(path: string) {
       throw error;
     }
   });
+}
+
+export function privateFile(path: string) {
+  const stat = lstatSync(path);
+  check(stat.isFile() && stat.nlink === 1 && stat.uid === process.getuid?.());
+  check((stat.mode & 0o7777) === 0o600);
+  return stat;
+}
+
+export const partial = /^\.part-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+export function persist(
+  path: string,
+  bytes: string | Uint8Array,
+  beforeFlush?: () => void,
+) {
+  const stage = join(dirname(path), ".part-" + randomUUID());
+  const fd = openSync(stage, "wx", 0o600);
+  try {
+    writeFileSync(fd, bytes);
+    beforeFlush?.();
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  publish(stage, path);
 }
