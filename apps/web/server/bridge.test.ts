@@ -99,6 +99,9 @@ test("setup delegates only to setup.request", async () => {
 test("markdown is rendered from the runner report", async () => {
   const f = fixture();
   expect(await f.dispatch({ op: "markdown", shiftId: id })).toEqual({
+    shiftId: report.shiftId,
+    revision: report.revision,
+    cursor: report.cursor,
     text: markdown(report),
   });
   expect(f.sent).toEqual([{ op: "report", shiftId: id }]);

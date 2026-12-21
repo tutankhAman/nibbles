@@ -1,3 +1,5 @@
+import { sameVersion } from "./download";
+import type { Report } from "../../../runner/src/report";
 import { treaty } from "@elysiajs/eden";
 import type { DashboardApi } from "../../server/routes";
 import type { Reply, RequestData } from "../../../runner/src/rpc/protocol";
@@ -116,11 +118,22 @@ export function dashboardApi(
           .get({ fetch: { signal } }),
       );
     },
-    async markdown(id: string, signal: AbortSignal) {
-      const { text } = await read<{ text: string }>(
-        api.shifts({ id }).markdown.get({ fetch: { signal } }),
+    async markdown(
+      displayed: Pick<Report, "shiftId" | "revision" | "cursor">,
+      signal: AbortSignal,
+    ) {
+      const response = await read<typeof displayed & { text: string }>(
+        api
+          .shifts({ id: displayed.shiftId })
+          .markdown.get({ fetch: { signal } }),
       );
-      return text;
+      if (
+        !sameVersion(response, displayed) ||
+        typeof response.text !== "string"
+      ) {
+        throw new Error("Invalid or outdated report export.");
+      }
+      return response.text;
     },
     control(
       id: string,

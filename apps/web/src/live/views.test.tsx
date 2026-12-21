@@ -72,6 +72,7 @@ test("stale live shift offers reconnect", () => {
 test("live report offers review completion and export", () => {
   const html = render({ ...base, view: "report" });
   expect(html).toContain("Done reviewing");
+  expect(html).toMatch(/<button\b[^>]*>Refresh report<\/button>/);
   expect(html).toContain("Export report");
   expect(html).toContain("Export log");
 });

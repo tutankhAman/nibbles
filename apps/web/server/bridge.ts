@@ -104,7 +104,12 @@ export function dashboardBridge({
           active,
         );
         check(signal, active);
-        return { text: markdown(report) };
+        return {
+          shiftId: report.shiftId,
+          revision: report.revision,
+          cursor: report.cursor,
+          text: markdown(report),
+        };
       }
       case "pause":
       case "resume":

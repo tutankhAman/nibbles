@@ -98,6 +98,12 @@ export function ShiftScreen(props: Props) {
     }, "The command outcome is uncertain. Refresh the shift before trying again.");
   }
 
+  function refresh() {
+    run(async () => {
+      if (!(await onRetry())) throw new Error("Snapshot unavailable");
+    }, "Could not refresh this shift. Check the runner and try again.");
+  }
+
   const failure = error && (
     <div role="alert" className="live-tools">
       {pair
@@ -128,13 +134,7 @@ export function ShiftScreen(props: Props) {
       {message && (
         <div role="alert" className="live-tools">
           {message}
-          <button
-            type="button"
-            onClick={() => {
-              setMessage(undefined);
-              onRetry();
-            }}
-          >
+          <button type="button" onClick={refresh}>
             Retry refresh
           </button>
         </div>
@@ -142,6 +142,7 @@ export function ShiftScreen(props: Props) {
       {loading && <p role="status">Loading events…</p>}
       <RecordedView
         {...props}
+        onRetry={refresh}
         data={pair?.snapshot ?? { ...data, events }}
         page={pair?.page}
         proof={pair?.proof}
@@ -179,14 +180,14 @@ export function ShiftScreen(props: Props) {
         }
         onMarkdown={() =>
           run(async (signal) => {
-            const markdown = await api.markdown(id, signal);
+            const markdown = await api.markdown(data.report, signal);
             if (!signal.aborted) {
               download(
                 new Blob([markdown], { type: "text/markdown;charset=utf-8" }),
                 `shift-${id}.md`,
               );
             }
-          }, "Could not download the report. Try the download again.")
+          }, "Could not export this version. Refresh the report and try again.")
         }
       />
     </>

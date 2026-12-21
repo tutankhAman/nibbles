@@ -85,8 +85,19 @@ describe("dashboardApi", () => {
 
   test("unwraps markdown text", async () => {
     const text = "# Shift report\n";
-    const { api, s, request } = fixture({ text });
-    const result: string = await api.markdown(id, s);
+    const version = { shiftId: id, revision: 3, cursor: 77 };
+    const { api, s, request } = fixture({ ...version, text });
+    const result: string = await api.markdown(version, s);
+    for (const response of [
+      { text },
+      { ...version, shiftId: `${id}-other`, text },
+      { ...version, cursor: 78, text },
+      { ...version, revision: 4, text },
+      { ...version, text: 42 },
+    ]) {
+      const invalid = fixture(response);
+      await expect(invalid.api.markdown(version, invalid.s)).rejects.toThrow();
+    }
     expect(result).toBe(text);
     request(`${shift}/markdown`);
   });

@@ -309,6 +309,34 @@ test.describe("Live evidence", () => {
     expect((await (await refreshed).json()).cursor).toBe(cursor);
   });
 
+  test("a late publication cannot silently change a Markdown download", async ({
+    page,
+    dashboard,
+  }) => {
+    await dashboard.advance();
+    await expect(button(page, "Done reviewing")).toBeVisible();
+    const cursor = await dashboard.advance();
+    let downloads = 0;
+    page.on("download", () => downloads++);
+    await button(page, "Export report").click();
+    const warning = page.getByText(/Could not export this version/);
+    await expect(warning).toBeVisible();
+    expect(downloads).toBe(0);
+
+    const refreshed = page.waitForResponse(
+      dashboard.origin + "/v1/shifts/" + dashboard.shiftId + "/report",
+    );
+    await button(page, "Refresh report").click();
+    expect((await (await refreshed).json()).cursor).toBe(cursor);
+    await expect(warning).toHaveCount(0);
+    const downloaded = page.waitForEvent("download");
+    await button(page, "Export report").click();
+    const file = await (await downloaded).path();
+    if (!file) throw new Error("Missing refreshed report");
+    expect(await readFile(file, "utf8")).toContain(`Cursor ${cursor}`);
+    expect(downloads).toBe(1);
+  });
+
   for (const screen of ["findings", "proof"]) {
     test(`a live refresh keeps ${screen} focus and disclosure state`, async ({
       page,

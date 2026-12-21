@@ -61,6 +61,14 @@ export function RecordedView(props: RecordedViewProps) {
             >
               Export log
             </button>
+            <button
+              type="button"
+              className="shell-pill"
+              disabled={busy}
+              onClick={props.onRetry}
+            >
+              Refresh report
+            </button>
             {report.ended !== null && (
               <button
                 type="button"
