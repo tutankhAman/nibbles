@@ -22,6 +22,9 @@ test("a pinned draft, single appended test file and synthetic merge share an ide
 });
 
 test("invalid gate requests reject before constructing provider paths", () => {
+  const unpinned: Partial<typeof expected> = { ...expected };
+  delete unpinned.base;
+  expect(() => parseExpected(unpinned)).toThrow("Invalid gate request");
   for (const patch of [
     { pr: 0 },
     { pr: 1.5 },

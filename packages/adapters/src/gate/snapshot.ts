@@ -26,7 +26,7 @@ function matches({ number, head, base }: z.infer<typeof linked>, e: Expected) {
     head.ref === e.branch &&
     head.sha === e.head &&
     base.ref === target.branch &&
-    base.sha === (e.base ?? target.baseSha)
+    base.sha === e.base
   );
 }
 export const associations = z.array(linked);
@@ -84,7 +84,7 @@ export function mappedMerge(raw: unknown, merge: string, e: Expected) {
     merge !== e.head &&
     headSchema.safeParse(merge).success &&
     commit.parents.length === 2 &&
-    commit.parents[0].sha === (e.base ?? target.baseSha) &&
+    commit.parents[0].sha === e.base &&
     commit.parents[1].sha === e.head
   );
 }

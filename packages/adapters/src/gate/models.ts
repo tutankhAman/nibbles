@@ -20,7 +20,7 @@ export const request = z
   .strictObject({
     pr: positive,
     branch: branchSchema,
-    base: baseSchema.optional(),
+    base: baseSchema,
     head: headSchema,
     marker: z.string(),
     paths: z.array(path).length(1),

@@ -56,8 +56,8 @@ test("a verified draft is ready only after GitHub and Sonar agree and the PR is 
 });
 
 test("legacy reports omit base while explicit pins survive serialization and merge checks", async () => {
-  const legacy = await readGate(expected, fixture());
-  expect(legacy).not.toHaveProperty("base");
+  const { base: source, ...legacy } = await readGate(expected, fixture());
+  expect(source).toBe(target.baseSha);
   const bytes = JSON.stringify(legacy);
   expect(JSON.stringify(gateSchema.parse(JSON.parse(bytes)))).toBe(bytes);
   for (const base of [target.baseSha, forkBase] as const) {
