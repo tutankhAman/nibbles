@@ -15,6 +15,7 @@ import {
   mutationSchema,
   patchSchema,
   proofSchema,
+  timeZone,
   type Role,
   type Mutation,
   type Patch,
@@ -52,7 +53,7 @@ export type Ports = {
 const scopeSchema = z.object({
   shiftId: z.uuid(),
   module: moduleName,
-  timezone: z.string().regex(/^[A-Za-z][A-Za-z0-9_+./-]{0,63}$/),
+  timezone: timeZone,
 });
 type Scope = z.infer<typeof scopeSchema>;
 const observation = proofSchema.shape.runs.element.omit({
@@ -401,7 +402,6 @@ export async function investigate(
 ): Promise<Study | null> {
   const identity = scopeSchema.parse(scope);
   const { module, timezone } = identity;
-  new Intl.DateTimeFormat("en", { timeZone: timezone });
   const sessionId = fingerprint(identity);
   const active: Tasks = {
     read: (ref) => tasks.read(ref),

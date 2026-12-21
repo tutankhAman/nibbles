@@ -11,6 +11,18 @@ export {
 } from "./identity";
 export * from "./evidence";
 
+export const timeZone = z
+  .string()
+  .regex(/^[A-Za-z][A-Za-z0-9_+/-]{0,63}$/)
+  .refine((zone) => {
+    try {
+      const formatter = new Intl.DateTimeFormat("en", { timeZone: zone });
+      return Boolean(formatter.resolvedOptions().timeZone);
+    } catch {
+      return false;
+    }
+  }, "Unknown time zone");
+
 const shift = { version: z.literal(1), shiftId: z.uuid() };
 export const shiftSchema = z
   .strictObject({

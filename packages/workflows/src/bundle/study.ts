@@ -13,6 +13,7 @@ import {
   mutationSchema,
   proofSchema,
   shiftSchema,
+  timeZone,
   type Finding,
   type Mutation,
 } from "../../../contracts/src";
@@ -109,12 +110,6 @@ export const sampleSchema = z
   );
 export type Sample = z.infer<typeof sampleSchema>;
 
-function validZone(timeZone: string) {
-  if (timeZone.length > 128 || !/^[A-Za-z]/.test(timeZone)) return false;
-  new Intl.DateTimeFormat("en", { timeZone });
-  return true;
-}
-
 function matchesTest(
   { patch }: Finding,
   { proposal }: NonNullable<Study["proposal"]>,
@@ -191,7 +186,7 @@ const schema = z
     version: shiftSchema.shape.version,
     shiftId: shiftSchema.shape.shiftId,
     module: moduleName,
-    timezone: z.string().refine(validZone),
+    timezone: timeZone,
     focus: z.enum(["boundary", "calendar", "comparison", "conversion"]),
     signals: signalsSchema,
     baseline,

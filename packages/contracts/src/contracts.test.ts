@@ -176,3 +176,25 @@ test("source paths and evidence use stable UTF-16 order regardless of locale", (
     ),
   );
 });
+
+test("workflow and replay share named zones including offset aliases", () => {
+  for (const zone of [
+    "UTC",
+    "Asia/Kolkata",
+    "Etc/GMT+5",
+    "Australia/Lord_Howe",
+    "America/New_York",
+  ]) {
+    expect(c.timeZone.parse(zone)).toBe(zone);
+  }
+  for (const zone of [
+    "",
+    "+05:30",
+    "bad/TZ",
+    "../UTC",
+    "UTC\n",
+    "Z".repeat(80),
+  ]) {
+    expect(c.timeZone.safeParse(zone).success).toBe(false);
+  }
+});
