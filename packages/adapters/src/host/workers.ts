@@ -34,7 +34,7 @@ const identity =
   '{{json (index .Config.Labels "io.nibbles.worker")}}]';
 type CleanupOptions = { exec?: Execute; signal?: AbortSignal };
 type Docker = (...args: string[]) => Promise<Result>;
-type Scope = { owner: string; cache: string; name?: string };
+type Scope = { owner: string; cache: string; name?: string; legacy?: boolean };
 
 function check(condition: unknown): asserts condition {
   if (!condition) throw Error("Worker cleanup failed");
@@ -59,7 +59,7 @@ function docker(
     return result;
   };
 }
-async function candidates(run: Docker, { owner, cache, name }: Scope) {
+async function candidates(run: Docker, { owner, cache, name, legacy }: Scope) {
   const list = await run(
     "container",
     "ls",
@@ -68,8 +68,8 @@ async function candidates(run: Docker, { owner, cache, name }: Scope) {
     "--no-trunc",
     "--filter",
     "label=io.nibbles.owner=" + owner,
-    "--filter",
-    "label=io.nibbles.scope=" + cache,
+    // A legacy home has no trusted path binding. Look across scopes, then verify every candidate.
+    ...(legacy ? [] : ["--filter", "label=io.nibbles.scope=" + cache]),
     ...(name ? ["--filter", "label=io.nibbles.worker=" + name] : []),
   );
   check(list.code === 0);
@@ -121,7 +121,7 @@ async function removeOwned(run: Docker, scope: Scope) {
 export async function cleanupOwned(
   cacheRoot: string,
   owner: string,
-  options: CleanupOptions = {},
+  options: CleanupOptions & { legacy?: boolean } = {},
 ): Promise<number> {
   validateOwner(owner);
   try {
@@ -136,6 +136,7 @@ export async function cleanupOwned(
     return await removeOwned(docker(cwd, options), {
       owner,
       cache: digest(cwd),
+      legacy: options.legacy,
     });
   } catch {
     throw Error("Worker cleanup failed");

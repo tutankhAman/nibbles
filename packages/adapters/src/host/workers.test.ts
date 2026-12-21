@@ -211,3 +211,25 @@ test("rejects unexpected Docker replies, too many workers and aborted listings w
     expect(fixture.removed).toEqual([]);
   }
 });
+
+test("legacy discovery inspects every cache under this owner but never reaps a different cache", async () => {
+  const fixture = docker();
+  const exec: Execute = async (c) => {
+    if (
+      c.argv[2] === "ls" &&
+      c.argv.includes("label=io.nibbles.scope=" + digest(root))
+    )
+      return ok();
+    return fixture.exec(c);
+  };
+  fixture.active.get(id)![5] = digest(root + "-other");
+  await expect(
+    cleanupOwned(root, owner, { exec, legacy: true }),
+  ).rejects.toThrow();
+  expect(fixture.removed).toBeEmpty();
+  fixture.active.get(id)![5] = digest(root);
+  expect(await cleanupOwned(root, owner, { exec, legacy: true })).toBe(1);
+  expect(fixture.removed).toEqual([id]);
+  for (const { argv } of fixture.commands.filter((c) => c.argv[2] === "ls"))
+    expect(argv).toContain("label=io.nibbles.owner=" + owner);
+});
