@@ -23,6 +23,16 @@ const request = z
   );
 export type Expected = z.infer<typeof request>;
 export type Get = (suffix: string) => Promise<unknown>;
+export const state = z.enum([
+  "ready",
+  "missing",
+  "pending",
+  "stale",
+  "failed",
+  "unavailable",
+]);
+export type State = z.infer<typeof state>;
+export const fork = `https://github.com/${target.owner}/${target.repo}`;
 
 export function parseExpected(raw: unknown) {
   try {
