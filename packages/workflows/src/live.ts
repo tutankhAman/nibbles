@@ -32,6 +32,7 @@ import {
 import type { TrialTest } from "./proof";
 
 type LocalAdapters = {
+  owner?: string;
   lab?: Pick<Lab, "test" | "scan" | "property">;
   checkout?: typeof withWorktree;
   createPatch?: typeof createPatch;
@@ -79,7 +80,8 @@ function local(
   signal: AbortSignal | undefined,
   adapters: LocalAdapters,
 ) {
-  const lab = adapters.lab ?? new Lab(install, { timezone, signal });
+  const { owner } = adapters;
+  const lab = adapters.lab ?? new Lab(install, { timezone, signal, owner });
   async function run<T>(
     module: string,
     message: string,
@@ -104,7 +106,7 @@ function local(
         if (dirname(dir) !== install.root) throw Error();
         return operation(dir);
       },
-      { offline: true, signal, exec: offlineGit },
+      { offline: true, signal, exec: offlineGit, owner },
     );
   }
   const test: TrialTest = (module, options) =>

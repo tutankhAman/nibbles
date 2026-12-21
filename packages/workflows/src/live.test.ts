@@ -1,4 +1,4 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renderTest, type Proposal } from "../../adapters/src/engineer";
 import type { Command, withWorktree } from "../../adapters/src/host";
-import type { Lab } from "../../adapters/src/lab";
+import { Lab } from "../../adapters/src/lab";
 import { digest, makeMutation, type Patch } from "../../contracts/src";
 import { livePorts, replayPorts } from "./live";
 
@@ -78,7 +78,7 @@ afterEach(() => {
   for (const dir of roots.splice(0))
     rmSync(dir, { recursive: true, force: true });
 });
-function fixture(change?: (dir: string) => void) {
+function fixture(change?: (dir: string) => void, owner?: string) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "ports-")));
   roots.push(root);
   const install = {
@@ -92,6 +92,7 @@ function fixture(change?: (dir: string) => void) {
   const checkout: typeof withWorktree = async (installation, run, options) => {
     expect(installation).toEqual(install);
     expect(options?.offline).toBe(true);
+    expect(options?.owner).toBe(owner);
     expect(options?.signal).toBe(controller.signal);
     const dir = mkdtempSync(join(root, "trial-"));
     dirs.push(dir);
@@ -154,10 +155,11 @@ function fixture(change?: (dir: string) => void) {
       ncloc: null,
     };
   });
-  const deps = { lab, checkout, createPatch, exec, signals };
+  const deps = { owner, lab, checkout, createPatch, exec, signals };
   const args = [install, "Europe/Paris", controller.signal, deps] as const;
   return {
     dirs,
+    install,
     controller,
     ...deps,
     live: livePorts(...args),
@@ -274,4 +276,32 @@ test("cancellation blocks dispatch and discards late results without echoing rea
   );
   expect(dirs).toHaveLength(0);
   expect(exec).not.toHaveBeenCalled();
+});
+
+test("the runner generation reaches local worktrees and real Lab construction only", async () => {
+  const owner = digest("one runner generation");
+  const { live, replay, controller, exec, install } = fixture(undefined, owner);
+  const seen: Lab[] = [];
+  const scan = spyOn(Lab.prototype, "scan").mockImplementation(async function (
+    this: Lab,
+  ) {
+    seen.push(this);
+    return { mutations: [], reportDigest: digest("scan") };
+  });
+  try {
+    for (const ports of [livePorts, replayPorts]) {
+      await ports(install, "UTC", controller.signal, { owner }).scan(name);
+    }
+  } finally {
+    scan.mockRestore();
+  }
+  const expected = new Lab(install, {
+    owner,
+    timezone: "UTC",
+    signal: controller.signal,
+  });
+  expect(seen).toEqual([expected, expected]);
+  await live.generate(mutation);
+  await replay.patch(name, proposal);
+  expect(JSON.stringify(exec.mock.calls)).not.toContain(owner);
 });
