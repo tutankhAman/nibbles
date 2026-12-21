@@ -530,6 +530,7 @@ test("overlapping preparations cannot borrow another fetch's verified revision",
 
 const advertised = forkBase + "\trefs/heads/main\n";
 const dns = "Could not resolve host: github.com";
+const skipWait = async () => {};
 function inaccessible(reason: string, url = git.origin + "/") {
   return {
     code: 128,
@@ -537,6 +538,30 @@ function inaccessible(reason: string, url = git.origin + "/") {
     stderr: `fatal: unable to access '${url}': ${reason}\n`,
   };
 }
+
+test("a 21.4 second disconnect clears before the last pinned fork read", async () => {
+  let elapsed = 0;
+  const waits: number[] = [];
+  const reads: number[] = [];
+  await git.verifyForkTip(install, {
+    exec: async () => {
+      reads.push(elapsed);
+      return elapsed < 21400 ? inaccessible(dns) : ok(advertised);
+    },
+    waitForRetry: async (ms) => {
+      elapsed += ms;
+    },
+    onRetry: (attempt, ms) => {
+      expect(attempt).toBe(reads.length === 1 ? 2 : 3);
+      waits.push(ms);
+    },
+  });
+  expect(waits[0]).toBeGreaterThanOrEqual(7500);
+  expect(waits[0]).toBeLessThan(8000);
+  expect(waits[1]).toBeGreaterThanOrEqual(15000);
+  expect(waits[1]).toBeLessThan(16000);
+  expect(reads).toEqual([0, waits[0], waits[0] + waits[1]]);
+});
 
 test("fork tip retries opt in, wait, record each attempt, then repeat only ls-remote", async () => {
   const signal = new AbortController().signal;
@@ -563,25 +588,27 @@ test("fork tip retries opt in, wait, record each attempt, then repeat only ls-re
       return reads === 3 ? ok(advertised) : inaccessible(dns);
     },
     onRetry: async (...args) => {
-      expect(args).toEqual(reads === 1 ? [2, 300] : [3, 1000]);
+      expect(args[0]).toBe(reads === 1 ? 2 : 3);
+      expect(args[1]).toBeGreaterThanOrEqual(reads === 1 ? 7500 : 15000);
+      expect(args[1]).toBeLessThan(reads === 1 ? 8000 : 16000);
       expect(performance.now() - lastRead).toBeGreaterThanOrEqual(args[1] - 10);
       await Promise.resolve();
       order.push("record " + args[0]);
     },
   });
   expect(order).toEqual(["read 1", "record 2", "read 2", "record 3", "read 3"]);
-});
+}, 35_000);
 
 test("fork tip stops after two retries and reports no transport details", async () => {
   const onRetry = mock((_attempt: number, _delayMs: number) => {});
   const exec = mock(async () => inaccessible(dns));
-  await expect(git.verifyForkTip(install, { exec, onRetry })).rejects.toThrow(
-    /^Git command failed$/,
-  );
+  await expect(
+    git.verifyForkTip(install, { exec, onRetry, waitForRetry: skipWait }),
+  ).rejects.toThrow(/^Git command failed$/);
   expect(exec).toHaveBeenCalledTimes(3);
   expect(onRetry.mock.calls).toEqual([
-    [2, 300],
-    [3, 1000],
+    [2, expect.any(Number)],
+    [3, expect.any(Number)],
   ]);
 });
 
@@ -637,6 +664,7 @@ test("only recognized temporary transport failures retry", async () => {
       let reads = 0;
       await git.verifyForkTip(install, {
         exec: async () => (++reads === 1 ? failure : ok(advertised)),
+        waitForRetry: skipWait,
         onRetry: (attempt) => {
           expect(attempt).toBe(2);
         },
@@ -695,6 +723,7 @@ test("fork reads never retry drift or invalid evidence, even after a transport r
   let count = 0;
   await expect(
     git.verifyForkTip(install, {
+      waitForRetry: skipWait,
       exec: async () =>
         ++count === 1
           ? inaccessible(dns)
@@ -741,6 +770,7 @@ test("an interrupted retry cannot launch another read", async () => {
         notices = 0;
       const pending = git.verifyForkTip(install, {
         signal: controller.signal,
+        waitForRetry: point === "backoff" ? undefined : skipWait,
         exec: async () => {
           reads++;
           if (point === "backoff") setTimeout(() => controller.abort(), 5);

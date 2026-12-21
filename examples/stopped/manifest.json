@@ -1,0 +1,183 @@
+{
+  "version": 1,
+  "purpose": "Interrupted first attempt, excluded from the six-hour interval",
+  "shiftId": "8a6be5b0-5c44-417b-a771-6d50451c39c9",
+  "revision": "278a4730ac61411a2bed0a32f60bec6ebf8ddcdc",
+  "tree": "7d41a52c2143458d9ab3d4d1c1322956ba1b858a",
+  "createdUtc": "2026-12-21T19:53:36.019Z",
+  "endedUtc": "2026-12-21T20:00:09.518Z",
+  "inputs": {
+    "planDigest": "3925dd043545b29e391ef2c860c58ec75c6040cb4f773b8853082494df525918",
+    "planned": 966,
+    "durationSec": 24300,
+    "modules": 21,
+    "zones": 46,
+    "requestLimit": 2898,
+    "tokenLimit": 12000000,
+    "output": "local",
+    "prLimit": 0,
+    "target": {
+      "owner": "tutankhAman",
+      "repo": "date-fns",
+      "repoId": 1505279071,
+      "branch": "main",
+      "baseSha": "bc035107682cc34165ac243c7851834c92256c8c",
+      "sonarProject": "tutankhAman_date-fns"
+    },
+    "source": "a9739fb3e5384a810e90d7376446f6d84ecc5029",
+    "image": "node@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be",
+    "pins": {
+      "tree": "f077e7c6234676bdf2c9b4501459e8538823edd6d3dfe39f888dc0a9f5663652",
+      "targetLock": "6a067b89ea25bfd0ad9d9baba2cca00cf84cee3c8707042069720871fa8ec56f",
+      "toolsLock": "02dfa3ff44dc0fd181171621f216c28e7a5af43b6c5d5048c4fd8acbdf3e016f",
+      "toolsManifest": "a6df5b80547211fe4ea6e2a6b029278d3ae99eefa34d18d927a801c869df2a4f"
+    },
+    "workflow": "mutation-trial",
+    "graph": "bf75064fffd53068b8652d58f42cb613ef517644aa598f269504a8e62f792a43",
+    "version": "1"
+  },
+  "build": {
+    "bunLock": "ed07f22c16fdec4040492ccacfcaa1cf928952b241ff89cf4876521ad10b82c5",
+    "workflowSource": "d990ab02fb9b692dd8673c4a65e7e7e3d7836fa8671ebdf3965a6e86b2f0bb10",
+    "cli": "9da63fe9a90c7bde7a39bed5c0ddcbe917bf95f0a353191dc3cf4964965ef00a",
+    "distributionIndexSha256": "e63aafe730c9cacf2dc6d82532e70d3f32f872cb9033b9f591c8dfd582f4b0cb",
+    "runtimes": {
+      "bun": {
+        "version": "1.5.0",
+        "sha256": "323303f7f3d43ff465f76d452a6a3a4a95c1493f76a4441b3f819f9a4e197f63"
+      },
+      "node": {
+        "version": "26.15.1",
+        "sha256": "6ed25b3b5f44fc7cc4802bd4e71535b0a55a0b693f4d60c7f134b0ee06042a33"
+      },
+      "tirion": {
+        "sha256": "22a1619cc370d24c17693130c14bf692a53ee1a862beb4b0b7d73aa11a35b919"
+      }
+    }
+  },
+  "profiles": {
+    "omega": "1.9.0",
+    "planner": "muse-ember-1.1",
+    "investigator": "muse-ember-1.1",
+    "engineer": "gpt-6.3-astra",
+    "reasoning": "medium"
+  },
+  "schedule": "b21e95705955f0a3f129247a16bda5d5742f36b7bc697b8683cee1da46767439",
+  "preflight": {
+    "checkedUtc": "2026-12-21T19:53:15.864Z",
+    "github": {
+      "conclusion": "success",
+      "createdAt": "2026-12-21T19:49:31Z",
+      "databaseId": 50884634678,
+      "headSha": "278a4730ac61411a2bed0a32f60bec6ebf8ddcdc",
+      "status": "completed",
+      "updatedAt": "2026-12-21T19:52:21Z",
+      "url": "https://github.com/tutankhAman/nibbles/actions/runs/50884634678",
+      "workflowName": "Check Nibbles"
+    },
+    "sonar": {
+      "nibbles": {
+        "key": "8a4696b1-3736-4861-a80c-551f1b141fb4",
+        "revision": "278a4730ac61411a2bed0a32f60bec6ebf8ddcdc",
+        "date": "2026-12-21T19:51:23+0000",
+        "status": "OK",
+        "conditions": [
+          {
+            "metricKey": "new_reliability_rating",
+            "status": "OK",
+            "actualValue": "1",
+            "comparator": "GT",
+            "errorThreshold": "1"
+          },
+          {
+            "metricKey": "new_security_rating",
+            "status": "OK",
+            "actualValue": "1",
+            "comparator": "GT",
+            "errorThreshold": "1"
+          },
+          {
+            "metricKey": "new_maintainability_rating",
+            "status": "OK",
+            "actualValue": "1",
+            "comparator": "GT",
+            "errorThreshold": "1"
+          },
+          {
+            "metricKey": "new_coverage",
+            "status": "OK",
+            "actualValue": "95.0",
+            "comparator": "LT",
+            "errorThreshold": "80"
+          },
+          {
+            "metricKey": "new_duplicated_lines_density",
+            "status": "OK",
+            "actualValue": "0.0",
+            "comparator": "GT",
+            "errorThreshold": "3"
+          },
+          {
+            "metricKey": "new_security_hotspots_reviewed",
+            "status": "OK",
+            "actualValue": "100.0",
+            "comparator": "LT",
+            "errorThreshold": "100"
+          }
+        ]
+      },
+      "fork": {
+        "key": "cf060b96-eb77-40a2-bbf8-ed228d818b10",
+        "revision": "bc035107682cc34165ac243c7851834c92256c8c",
+        "date": "2026-12-21T11:46:52+0000",
+        "status": "OK",
+        "conditions": [
+          {
+            "metricKey": "new_reliability_rating",
+            "status": "OK",
+            "actualValue": "1",
+            "comparator": "GT",
+            "errorThreshold": "1"
+          },
+          {
+            "metricKey": "new_security_rating",
+            "status": "OK",
+            "actualValue": "1",
+            "comparator": "GT",
+            "errorThreshold": "1"
+          },
+          {
+            "metricKey": "new_maintainability_rating",
+            "status": "OK",
+            "actualValue": "1",
+            "comparator": "GT",
+            "errorThreshold": "1"
+          },
+          {
+            "metricKey": "new_duplicated_lines_density",
+            "status": "OK",
+            "actualValue": "0.0",
+            "comparator": "GT",
+            "errorThreshold": "3"
+          },
+          {
+            "metricKey": "new_security_hotspots_reviewed",
+            "status": "OK",
+            "actualValue": "100.0",
+            "comparator": "LT",
+            "errorThreshold": "100"
+          }
+        ]
+      }
+    }
+  },
+  "sha256": {
+    "status.json": "4abaaf3e622674dbd64840cf198ed2567dd9ed45a482589d93a0a630407476c5",
+    "events.jsonl": "1541b7ed8664d592e6019ce73de75781f786d6fed2dfa851e1e638b47029d8fa",
+    "launch.json": "b05081e509bd7727d52747d01d398f070e856ce7de382b6d11f910cc499f4b76",
+    "plan.json": "f3feab26fee51fc31e0bb017e92fe869e7588788c8d30bf2112aae545d86754c",
+    "report.md": "59749d2902b0da12bc2dae06c090e835109b9343b0595b83b291686baf7669ce",
+    "report.json": "a39bc769de1d647298e34fc946563dc5240e5dc4496e7a3e72f681aca69abe24",
+    "checks.json": "5934b41576730b42cf4ca8300ef77c59dc6cc602e8ea4c0eda4da4ef052b854b"
+  }
+}

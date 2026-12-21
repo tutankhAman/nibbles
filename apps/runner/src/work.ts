@@ -1,6 +1,7 @@
 import type { Signals } from "../../../packages/adapters/src/signals";
 import { AccountedRejection } from "../../../packages/contracts/src/rejection";
 import { modelReserve } from "../../../packages/contracts/src/model-window";
+import { validForkRetryDelay } from "../../../packages/contracts/src/fork-retry";
 import { scheduledWork } from "../../../packages/storage/src/shifts/schedule";
 import { fingerprint } from "../../../packages/contracts/src";
 import {
@@ -331,6 +332,7 @@ export class Work implements Tasks {
     attempt: 2 | 3,
     delayMs: number,
   ) {
+    if (!validForkRetryDelay(attempt, delayMs)) this.reject("preflight");
     try {
       const ready = this.queue.atomic(() => {
         this.assertActive(false);

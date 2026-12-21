@@ -425,13 +425,16 @@ test("live model preflight forwards transient fork reads for durable recording",
     stdout: forkBase + "\trefs/heads/main\n",
     stderr: "",
   });
-  const retry = mock(() => {
+  const retry = mock((attempt: number, ms: number) => {
     expect(exec).toHaveBeenCalledTimes(1);
+    expect(attempt).toBe(2);
+    expect(ms).toBeGreaterThanOrEqual(7500);
+    expect(ms).toBeLessThan(8000);
   });
   await live.verifyBase(retry);
-  expect(retry).toHaveBeenCalledWith(2, 300);
+  expect(retry).toHaveBeenCalledTimes(1);
   expect(exec).toHaveBeenCalledTimes(2);
-});
+}, 15_000);
 
 test("live work rechecks the advertised main tip and replay has no such network capability", async () => {
   const { live, replay, exec, controller } = fixture();

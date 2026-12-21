@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import {
   lstat,
   mkdtemp,
@@ -11,6 +12,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { execute, minimalEnv, type Execute, type Result } from "./execute";
 import { validateOwner } from "./workers";
 import { forkBase, target } from "../../../contracts/src";
+import { forkRetryDelay } from "../../../contracts/src/fork-retry";
 
 export type Installation = {
   root: string;
@@ -180,12 +182,9 @@ function transient({ code, stdout, stderr }: Result) {
   );
 }
 
-const retries = [
-  [2, 300],
-  [3, 1000],
-] as const;
 type ForkTipOptions = HostOptions & {
-  onRetry?: (attempt: 2 | 3, delayMs: 300 | 1000) => void | Promise<void>;
+  onRetry?: (attempt: 2 | 3, delayMs: number) => void | Promise<void>;
+  waitForRetry?: (ms: number) => Promise<void>;
 };
 
 // FETCH_HEAD is shared by all callers. Check main using this process's response.
@@ -209,9 +208,13 @@ export async function verifyForkTip(
   let tip = await read();
   // Only the pre-charge caller opts in by recording each retry before dispatch.
   if (onRetry) {
-    for (const [attempt, delayMs] of retries) {
+    const wait =
+      options.waitForRetry ??
+      ((ms: number) => delay(ms, undefined, { signal }));
+    for (const attempt of [2, 3] as const) {
       if (!transient(tip)) break;
-      await delay(delayMs, undefined, { signal });
+      const delayMs = forkRetryDelay(attempt, randomInt);
+      await wait(delayMs);
       signal?.throwIfAborted();
       await onRetry(attempt, delayMs);
       tip = await read();

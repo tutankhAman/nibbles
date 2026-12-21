@@ -452,13 +452,32 @@ test("the fork check runs outside the ledger only for fresh model work", async (
   });
 });
 
+test("a retry outside its delay window cannot reserve a model call", async () => {
+  const { work, q, id } = setup();
+  let sent = false;
+  await expect(
+    work.perform(
+      planner,
+      async () => {
+        sent = true;
+      },
+      async (retry) => retry!(2, 300),
+    ),
+  ).rejects.toThrow();
+  expect(sent).toBeFalse();
+  expect(q.ledger.intent(id, "0.planner")).toBeUndefined();
+  expect(
+    q.events(id).some((event) => event.jobId === "0.fork.planner.2"),
+  ).toBeFalse();
+});
+
 test("fork retries are committed before a single charge and never replayed for cached work", async () => {
   const { work, q, v, id } = setup();
   const run = async () => ({ usage: { totalTokens: 13 } });
   const result = await work.perform(planner, run, async (retry) => {
     for (const [attempt, delay] of [
-      [2, 300],
-      [3, 1000],
+      [2, 7534],
+      [3, 15999],
     ] as const) {
       await retry!(attempt, delay);
       expect(v.db.inTransaction).toBeFalse();
@@ -513,7 +532,7 @@ test.each(["pause", "deadline", "storage", "read failure"])(
             v.db.exec(
               `CREATE TEMP TRIGGER reject_read BEFORE INSERT ON shift_events BEGIN SELECT RAISE(ABORT, 'blocked'); END`,
             );
-          await retry!(2, 300);
+          await retry!(2, 7500);
           reads++;
         },
       ),
