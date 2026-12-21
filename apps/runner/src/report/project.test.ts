@@ -120,6 +120,47 @@ test("a settled study links the report, a page and one canonical proof", () => {
   expect(() => project.proof(0, page.items[0].mutationId)).toThrow(invalid);
 });
 
+test("only an accepted early preflight stop can retain its last slot before the plan ends", () => {
+  const { input, status, events } = recording();
+  const plan = {
+    ...status.plan,
+    mode: "shift" as const,
+    modules: [...status.plan.modules, "getMonth"],
+  };
+  const digest = fingerprint(plan);
+  const log = events.map((event) =>
+    event.inputDigest === status.digest
+      ? {
+          ...event,
+          inputDigest: digest,
+          message: event.message.replace(
+            "completed (scope)",
+            "partial (preflight)",
+          ),
+        }
+      : event,
+  );
+  const stopped = {
+    ...status,
+    plan,
+    digest,
+    planned: 2,
+    latest: log.at(-1)!,
+    state: "partial" as const,
+    reason: "preflight" as const,
+  };
+  expect(
+    projectReport({ ...input, status: stopped, events: log }).report,
+  ).toMatchObject({ accepted: 1, remaining: 1 });
+  expect(() =>
+    projectReport({
+      ...input,
+      status: { ...stopped, reason: "worker" },
+      events: log,
+    }),
+  ).toThrow(invalid);
+});
+
 test("blocked settlements remain explicit and uncommitted studies cannot be read", () => {
   const { input, result, status, events } = recording();
   const blocked = events.map((e) => {

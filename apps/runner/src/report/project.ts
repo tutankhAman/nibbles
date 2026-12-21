@@ -297,10 +297,16 @@ function complete(
 ): Projection {
   const { plan, planned, accepted, blocked } = status;
   const { count, refs, blockers, population } = index;
-  // On completion the queue keeps the final slot as the active index.
+  // Queue.settle keeps its current slot on completion and when it commits
+  // the last local proof before stopping at a failed fork preflight.
+  const keptProof =
+    status.desired === "end" &&
+    status.reason === "preflight" &&
+    status.slot === count - 1 &&
+    refs.has(status.slot);
   requireValid(
     count <= planned &&
-      Math.min(count, planned - 1) === status.slot &&
+      (Math.min(count, planned - 1) === status.slot || keptProof) &&
       count === accepted + blocked &&
       count === scopes.size &&
       refs.size === accepted &&
