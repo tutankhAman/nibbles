@@ -310,3 +310,44 @@ test("dispatch to a different job also marks expired external leases as uncertai
     unknown: 0,
   });
 });
+
+test("only a complete breakdown or provider total can reduce the model charge", () => {
+  for (const usage of [
+    { inputTokens: 12 },
+    { outputTokens: 0 },
+    { reasoningTokens: 2 },
+    { inputTokens: 0, reasoningTokens: 2 },
+    { outputTokens: 35, reasoningTokens: 4 },
+  ]) {
+    using db = new Database(":memory:");
+    const ledger = setup(db);
+    ledger.finish(claim(ledger, meta), now + 1, "response", usage);
+    expect(ledger.totals(shiftId)).toEqual({
+      ...zero,
+      requests: 1,
+      tokens: 700,
+    });
+    expect(ledger.begin({ ...tirion, maxTokens: 301 }).kind).toBe("limited");
+  }
+});
+
+test("reconciling partial usage keeps the reservation or the higher reported amount", () => {
+  for (const [usage, expected] of [
+    [{ inputTokens: 25 }, 700],
+    [{ inputTokens: 800 }, 800],
+    [{ inputTokens: 12, totalTokens: 20 }, 20],
+    [{ reasoningTokens: 0, totalTokens: 0 }, 0],
+    [{ inputTokens: 0, outputTokens: 3 }, 3],
+  ] as const) {
+    using db = new Database(":memory:");
+    const ledger = setup(db);
+    ledger.fail(claim(ledger, meta), now + 1);
+    ledger.reconcile(shiftId, meta.jobId, meta.digest, "confirmed", usage);
+    expect(ledger.totals(shiftId)).toEqual({
+      ...zero,
+      requests: 1,
+      tokens: expected,
+    });
+    expect(ledger.begin(meta).kind).toBe("cached");
+  }
+});

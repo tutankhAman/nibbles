@@ -21,3 +21,21 @@ test("report only the requested provider's known safe numeric usage", () => {
   expect(usageFor("meta", null)).toBeUndefined();
   expect(usageFor("tirion", {})).toBeUndefined();
 });
+
+test("null token counts stay absent while nullable cost fields remain visible", () => {
+  const usage = {
+    inputTokens: 3,
+    outputTokens: null,
+    reasoningTokens: null,
+    totalTokens: null,
+    coveredUsdMicros: null,
+    estimatedUsdMicros: null,
+  };
+  const visible = {
+    inputTokens: 3,
+    coveredUsdMicros: null,
+    estimatedUsdMicros: null,
+  };
+  expect(usageFor("meta", { usage })).toEqual(visible);
+  expect(usageFor("tirion", { proposal: { usage } })).toEqual(visible);
+});

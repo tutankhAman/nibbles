@@ -86,8 +86,14 @@ function actualTokens(maxTokens: number, usage: Usage) {
   parts.forEach(count);
   const sum = parts.reduce((a, b) => a + b, 0);
   count(sum);
-  if (usage.totalTokens !== undefined) count(usage.totalTokens);
-  return usage.totalTokens ?? (parts.length ? sum : maxTokens);
+  if (usage.totalTokens !== undefined) {
+    count(usage.totalTokens);
+    return usage.totalTokens;
+  }
+  if (usage.inputTokens !== undefined && usage.outputTokens !== undefined)
+    return sum;
+  // A partial breakdown gives a lower bound, never permission to spend the rest.
+  return Math.max(maxTokens, sum);
 }
 
 export function commitResult(

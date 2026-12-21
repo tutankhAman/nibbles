@@ -246,3 +246,29 @@ test("a database write failure is distinct from losing a lease", async () => {
   expect(work.failure).toBe("storage");
   expect(q.status(id)?.activeJob).toBe("0.scan");
 });
+
+test("a partial provider receipt preserves its evidence and cannot free a second call", async () => {
+  const { q, work, id } = setup({ tokenLimit: 10_000 });
+  let calls = 0;
+  const invoke = async () => {
+    calls++;
+    return {
+      usage: {
+        inputTokens: 8,
+        outputTokens: null,
+        totalTokens: null,
+        estimatedUsdMicros: null,
+      },
+    };
+  };
+  await work.perform(planner, invoke);
+  expect(q.status(id)?.totals).toMatchObject({ tokens: 8192, requests: 1 });
+  expect(q.events(id).at(-1)?.usage).toEqual({
+    inputTokens: 8,
+    estimatedUsdMicros: null,
+  });
+  await expect(
+    work.perform({ ...planner, key: "investigator" }, invoke),
+  ).rejects.toThrow("limited");
+  expect(calls).toBe(1);
+});
