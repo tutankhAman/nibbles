@@ -497,6 +497,19 @@ test.each([1, 2, 3])(
     const { code, result } = await json("trial", "--live");
     expect(code).toBe(1);
     expect(checks).toBe(at);
+    const role = ["planner", "investigator", "engineer"][at - 1];
+    const events = trace(result.runId);
+    expect(events.some((e) => e.jobId === role)).toBeFalse();
+    expect(events.at(-1)).toMatchObject({
+      jobId: "preflight." + role,
+      role: "verifier",
+      outcome: "failed",
+      message: "Fork base verification failed",
+    });
+    expect(result).toMatchObject({
+      step: "preflight." + role,
+      error: "Fork base verification failed",
+    });
     expect(generate).toHaveBeenCalledTimes(at - 1);
     expect(ports.generate).not.toHaveBeenCalled();
     expect(

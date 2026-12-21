@@ -104,3 +104,28 @@ test("unmetered steps still have a bounded, ordered log", async () => {
     ),
   ).rejects.toThrow();
 });
+
+test("a rejected fork check records no provider claim and preserves the trial allowance", async () => {
+  const log = new TrialLog(id);
+  const run = mock(async () => ({ content: "boundary" }));
+  const guard = Promise.withResolvers<void>();
+  const pending = log.perform(planner, run, () => guard.promise);
+  await expect(log.perform(planner, run)).rejects.toThrow("Unresolved");
+  expect(log.events).toBeEmpty();
+  guard.reject(Error("private"));
+  await expect(pending).rejects.toThrow("Fork base verification failed");
+  expect(run).not.toHaveBeenCalled();
+  expect(log.events).toHaveLength(1);
+  expect(log.events[0]).toMatchObject({
+    jobId: "preflight.planner",
+    role: "verifier",
+    outcome: "failed",
+  });
+  expect(JSON.stringify(log.events)).not.toContain("private");
+  await log.perform(planner, run, async () => {});
+  await log.perform(
+    { ...planner, key: "investigator", role: "investigator" },
+    run,
+  );
+  expect(run).toHaveBeenCalledTimes(2);
+});
