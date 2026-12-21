@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { target, planSchema, trialPlan, workAt, workCount } from "./index";
+import {
+  forkBase,
+  target,
+  planSchema,
+  trialPlan,
+  workAt,
+  workCount,
+} from "./index";
 
 test("a bounded trial needs one scope and no GitHub permissions", () => {
   const plan = trialPlan("isWithinInterval");
@@ -61,4 +68,22 @@ test("each calendar observation has a stable index and unrelated modules run onc
     module: "differenceInDays",
     timezone: "Australia/Lord_Howe",
   });
+});
+
+test("plans distinguish the fork workflow update from the immutable study source", () => {
+  expect(target.baseSha).toBe("a9739fb3e5384a810e90d7376446f6d84ecc5029");
+  const plan = trialPlan("isWithinInterval");
+  expect(forkBase).toBe("bc035107682cc34165ac243c7851834c92256c8c");
+  for (const baseSha of [target.baseSha, forkBase] as const) {
+    const record = { ...plan, target: { ...target, baseSha } };
+    const parsed = planSchema.parse(record);
+    expect(parsed).toEqual(record);
+    expect(JSON.stringify(parsed)).toBe(JSON.stringify(record));
+  }
+  expect(
+    planSchema.safeParse({
+      ...plan,
+      target: { ...target, baseSha: "a".repeat(40) },
+    }).success,
+  ).toBeFalse();
 });

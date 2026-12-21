@@ -55,7 +55,7 @@ test("the live interval draft links one ranked scope, proposal, verification and
   });
   const change = changeSchema.parse(read("change"));
   const proof = change.proofs[0];
-  expect(change.base).toBe(final.plan.target.baseSha);
+  expect(final.plan.target.baseSha).toBe(change.base);
   expect(change.head).toBe("898f5ab37c7282cf3f70aa6a878aaa82981d3e54");
   const finding = study.finding!;
   expect(finding.proof.verdict).toBe("verified");

@@ -1,6 +1,9 @@
 import { z } from "zod";
-import { hash, moduleName, target, targetSchema } from "./identity";
+import { baseSchema, hash, moduleName, target, targetSchema } from "./identity";
 export {
+  baseSchema,
+  forkBase,
+  type Base,
   canonicalJson,
   compareCanonical,
   digest,
@@ -28,7 +31,7 @@ const shift = { version: z.literal(1), shiftId: z.uuid() };
 const settings = z
   .strictObject({
     version: shift.version,
-    target: targetSchema,
+    target: z.strictObject({ ...targetSchema.shape, baseSha: baseSchema }),
     modules: z
       .array(moduleName)
       .min(1)
@@ -53,7 +56,10 @@ const settings = z
       (s.modules.length === 1 && s.output === "local" && s.durationSec <= 300),
     "Trials require one local module and at most 300 seconds",
   );
-export const shiftSchema = settings.safeExtend({ shiftId: shift.shiftId });
+export const shiftSchema = settings.safeExtend({
+  target: targetSchema,
+  shiftId: shift.shiftId,
+});
 export type Shift = z.infer<typeof shiftSchema>;
 
 const zones = z
