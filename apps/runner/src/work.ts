@@ -88,6 +88,20 @@ export class Work implements Tasks {
       this.lease.slot + "." + key,
     );
   }
+  stopForFork(now: number) {
+    const { queue, lease } = this;
+    queue.atomic(() => {
+      const ref = this.ref("publish");
+      if (!ref) throw Error("Missing committed study");
+      // Publication events are the exact proof of whether a write was attempted.
+      queue.append(lease, now, {
+        kind: "state",
+        outcome: "failed",
+        message: "Fork base verification failed, local proof retained",
+      });
+      queue.settle(lease, now, { ref, stop: "preflight" });
+    });
+  }
   read<T>(ref: string): T {
     try {
       return this.vault.read<T>(ref);

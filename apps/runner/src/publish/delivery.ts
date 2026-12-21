@@ -139,8 +139,11 @@ class Delivery {
       )
         throw Error("Publication changed");
       const now = options.now();
-      if (!seen || seen instanceof ForkBaseError)
-        return this.book.mark(lease, entry, now, { state: "blocked" });
+      if (!seen || seen instanceof ForkBaseError) {
+        const result = this.book.mark(lease, entry, now, { state: "blocked" });
+        if (seen instanceof ForkBaseError) work.stopForFork(now);
+        return result;
+      }
       if (!allowed(entry, method, seen))
         return this.book.mark(lease, entry, now, blocked(entry, seen));
       const admission = queue.ledger.begin({

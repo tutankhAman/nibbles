@@ -239,10 +239,34 @@ test("a delayed preflight error cannot hide another worker's admitted push", asy
   expect(remote.push).not.toHaveBeenCalled();
 });
 
+test("a failed fork stop rolls back the blocked marker when local proof is missing", async () => {
+  const { work, remote, change, current, queue, shiftId } = await sandbox();
+  const before = queue.events(shiftId);
+  remote.authorize.mockRejectedValueOnce(new ForkBaseError());
+  await expect(deliver(work, change, remote)).rejects.toThrow(
+    "Missing committed study",
+  );
+  expect(current().state).toBe("prepared");
+  expect(queue.events(shiftId)).toEqual(before);
+  expect(queue.results(shiftId)).toEqual([]);
+  expect(remote.push).not.toHaveBeenCalled();
+  expect(queue.ledger.intent(shiftId, "0.fork.0.push")).toBeUndefined();
+});
+
 test.each(["push", "pr"])(
   "the controller learns of a changed base before %s without reserving a write",
   async (method) => {
-    const { work, remote, change, current, queue, shiftId } = await sandbox();
+    const { work, remote, change, current, queue, shiftId, study } =
+      await sandbox();
+    await work.perform(
+      {
+        key: "publish",
+        role: "publisher",
+        summary: "Save local study",
+        input: {},
+      },
+      async () => study,
+    );
     if (method === "pr") remote.authorize.mockResolvedValueOnce(undefined);
     remote.authorize.mockRejectedValueOnce(new ForkBaseError());
     await expect(deliver(work, change, remote)).rejects.toThrow(ForkBaseError);
@@ -250,5 +274,19 @@ test.each(["push", "pr"])(
     expect(queue.ledger.intent(shiftId, "0.fork.0." + method)).toBeUndefined();
     expect(remote.push).toHaveBeenCalledTimes(method === "push" ? 0 : 1);
     expect(remote.create).not.toHaveBeenCalled();
+    // Restart before the controller gets a chance to handle the rejected delivery.
+    const stopped = queue.restart(1500);
+    expect(stopped).toMatchObject({
+      state: "draining",
+      reason: "preflight",
+      accepted: 1,
+    });
+    expect(queue.results(shiftId).map((result) => result.ref)).toEqual([
+      fingerprint(study),
+    ]);
+    expect(queue.move(shiftId, "finish", 1510).state).toBe("partial");
+    expect(
+      queue.events(shiftId).filter((e) => e.kind === "scope"),
+    ).toHaveLength(1);
   },
 );

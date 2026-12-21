@@ -452,19 +452,7 @@ export class Engine {
     } catch (error) {
       if (!this.mayPublish(id)) return false;
       if (error instanceof ForkBaseError || work.failure === "preflight") {
-        const now = this.clock.now();
-        this.queue.atomic(() => {
-          // Publication events are the exact proof of whether a write was attempted.
-          this.queue.append(lease, now, {
-            kind: "state",
-            outcome: "failed",
-            message: "Fork base verification failed, local proof retained",
-          });
-          this.queue.settle(lease, now, {
-            ref: fingerprint(study),
-            stop: "preflight",
-          });
-        });
+        work.stopForFork(this.clock.now());
         return false;
       }
       if (!work.failure) {
