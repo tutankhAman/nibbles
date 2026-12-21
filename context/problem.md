@@ -37,6 +37,6 @@ The organizers award 25 points for Tirion and SonarQube, 25 for Omega, 20 for in
 
 ## Where to continue
 
-Read the [architecture](<architecture and technicalities.md>) for technical boundaries, the [UI and UX flow](<ui-and-ux flow.md>) for the journeys and the implementation plan for phase deliverables, tests and PR requirements.
+Read the [architecture](<architecture and technicalities.md>) for technical boundaries, the [UI and UX flow](<ui-and-ux flow.md>) for the journeys and the [implementation plan](<implementation plan.md>) for phase deliverables, tests and PR requirements.
 
 Official sources · [Challenge](https://www.wemakedevs.org/hackathons/nightshift#challenge) · [Rules](https://www.wemakedevs.org/hackathons/nightshift/rules) · [Schedule](https://www.wemakedevs.org/hackathons/nightshift/schedule) · [Judging](https://www.wemakedevs.org/hackathons/nightshift#judging) · [FAQ](https://www.wemakedevs.org/hackathons/nightshift#faq)
