@@ -74,6 +74,18 @@ export class Engine {
           .run(origin, id);
     });
   }
+  private requestBackup(shiftId: string) {
+    this.vault.db
+      .query("INSERT OR IGNORE INTO pending_backups VALUES(?)")
+      .run(shiftId);
+  }
+  private flushBackups() {
+    const db = this.vault.db;
+    if (!db.query("SELECT 1 FROM pending_backups LIMIT 1").get()) return;
+    // The snapshot includes its obligation. A crash before acknowledgement can leave an extra safe copy.
+    this.vault.backup();
+    db.run("DELETE FROM pending_backups");
+  }
   private async retryCleanup() {
     const active = this.queue.active();
     const pending = this.vault.db
@@ -89,13 +101,14 @@ export class Engine {
         this.vault.db
           .query("DELETE FROM shift_cleanup WHERE shiftId=?")
           .run(shiftId);
+        this.requestBackup(shiftId);
         this.queue.append(shift, this.clock.now(), {
           kind: "recovery",
           message: "Cleanup verified after restart",
         });
       });
     }
-    if (pending.length) this.vault.backup();
+    this.flushBackups();
   }
   async boot() {
     if (this.started || this.closed) throw Error("Runner already booted");
@@ -245,6 +258,7 @@ export class Engine {
         this.clock.now(),
         failed,
       );
+      this.requestBackup(s.shiftId);
       if (failed) {
         this.vault.db
           .query("INSERT INTO shift_cleanup(shiftId) VALUES(?)")
@@ -256,7 +270,7 @@ export class Engine {
         });
       }
     });
-    this.vault.backup();
+    this.flushBackups();
     if (failed) this.fault();
   }
   private async setup(s: Snapshot) {

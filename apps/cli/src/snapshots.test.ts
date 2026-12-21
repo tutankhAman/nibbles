@@ -310,7 +310,7 @@ function schemaVersion(directory: string) {
   }
 }
 
-test.each([4, 5, 6])(
+test.each([4, 5, 6, 7])(
   "a closed runner snapshot from schema %d upgrades only in the staging copy",
   async (version) => {
     const old = openVault(state, migrations.slice(0, version));
