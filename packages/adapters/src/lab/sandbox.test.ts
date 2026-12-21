@@ -405,3 +405,9 @@ test("quality requires tsc then oxlint before Vitest", () => {
     });
   }
 });
+
+test("accepts the same named time zone with a numeric offset as the workflow", async () => {
+  const { calls, exec } = record();
+  await runSandbox(mountFixture(), { exec, timezone: "Etc/GMT+5" }, job);
+  expect(calls[0].argv).toContain("TZ=Etc/GMT+5");
+});

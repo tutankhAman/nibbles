@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isAbsolute, join } from "node:path";
-import { moduleName } from "../../../contracts/src";
+import { moduleName, timeZone } from "../../../contracts/src";
 import {
   type Installation,
   type Execute,
@@ -60,13 +60,8 @@ function validate(job: Job, zone: string) {
     (job.kind === "property" && job.module !== "isWithinInterval")
   )
     throw Error("Invalid sandbox job");
-  try {
-    if (typeof zone !== "string" || !/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(zone))
-      throw Error();
-    new Intl.DateTimeFormat("en", { timeZone: zone });
-  } catch {
+  if (!timeZone.safeParse(zone).success)
     throw Error("Invalid sandbox timezone");
-  }
 }
 
 export async function runSandbox(
