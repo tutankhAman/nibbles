@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { digest, trialPlan, target } from "../../../contracts/src";
+import {
+  digest,
+  trialPlan,
+  target,
+  forkBase,
+  type Base,
+} from "../../../contracts/src";
 import { ledgerSql } from "../ledger";
 import { shiftSql } from "./registry";
 import { Queue, resultSql } from "./queue";
@@ -25,7 +31,11 @@ const change = {
   studyRef: digest("study"),
   changeRef: digest("diff"),
 };
-function fixture(local = false, prLimit = 1) {
+function fixture(
+  local = false,
+  prLimit = 1,
+  baseSha: Base = plan.target.baseSha,
+) {
   const db = new Database(":memory:", { strict: true });
   db.exec(
     ledgerSql +
@@ -38,7 +48,9 @@ function fixture(local = false, prLimit = 1) {
   const q = new Queue(db);
   const { shiftId } = q.start(
     "test",
-    local ? trialPlan("isWithinInterval") : { ...plan, prLimit },
+    local
+      ? trialPlan("isWithinInterval")
+      : { ...plan, prLimit, target: { ...target, baseSha } },
     1000,
     true,
   );
@@ -315,3 +327,55 @@ test.each(["missing", "extra", "unrelated"])(
     }
   },
 );
+
+test("the journal checks the initial parent against the persisted base on both write and recovery", () => {
+  const { s, lease, shiftId, db } = fixture(false, 1, forkBase);
+  try {
+    const current = { ...change, parent: forkBase };
+    expect(() =>
+      s.pin(lease, { ...current, parent: target.baseSha }, 1200),
+    ).toThrow();
+    expect(() =>
+      s.pin(lease, { ...current, head: target.baseSha }, 1200),
+    ).toThrow();
+    const first = s.pin(lease, current, 1200);
+    expect(s.entries(shiftId)).toEqual([first]);
+    db.query("UPDATE publications SET parent=?").run(target.baseSha);
+    expect(() => s.entries(shiftId)).toThrow("Invalid publication");
+  } finally {
+    db.close();
+  }
+});
+
+test("reloading a repair requires the exact previous failed head, key and PR", () => {
+  const { s, lease, shiftId, db } = fixture(false, 1, forkBase);
+  try {
+    const first = s.pin(lease, { ...change, parent: forkBase }, 1200);
+    s.mark(lease, first, 1201, {
+      state: "failed",
+      pr: 7,
+      gateRef: digest("gate"),
+    });
+    const next = s.pin(
+      lease,
+      { ...change, parent: first.head, head: "e".repeat(40), round: 1 },
+      1202,
+    );
+    expect(s.entries(shiftId)[1]).toEqual(next);
+    for (const [key, value] of [
+      ["parent", "b".repeat(40)],
+      ["parent", target.baseSha],
+      ["key", digest("other")],
+      ["pr", 8],
+    ] as const) {
+      const update = db.query(
+        "UPDATE publications SET " + key + "=? WHERE round=1",
+      );
+      update.run(value);
+      expect(() => s.entries(shiftId)).toThrow("Invalid publication");
+      update.run(next[key]);
+    }
+  } finally {
+    db.close();
+  }
+});

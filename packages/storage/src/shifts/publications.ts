@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { fingerprint, hash, target } from "../../../contracts/src/identity";
+import {
+  fingerprint,
+  hash,
+  baseSchema,
+  headSchema,
+  type Base,
+} from "../../../contracts/src/identity";
 import type { Snapshot } from "./registry";
 import type { Queue } from "./queue";
 
@@ -74,15 +80,11 @@ CREATE TRIGGER reserve_publication BEFORE INSERT ON publications
  BEGIN SELECT RAISE(ABORT,'Publication key reserved'); END;
 `;
 
-const sha = z
-  .string()
-  .regex(/^[a-f0-9]{40}$/)
-  .refine((s) => s !== "0".repeat(40));
 const pinSchema = z.strictObject({
   key: hash,
   round: z.int().min(0).max(2),
-  head: sha.refine((s) => s !== target.baseSha),
-  parent: sha,
+  head: headSchema,
+  parent: headSchema.or(baseSchema),
   changeRef: hash,
   studyRef: hash,
 });
@@ -125,7 +127,7 @@ type Update = {
 function check(ok: unknown): asserts ok {
   if (!ok) throw Error("Invalid publication transition");
 }
-function consistent(value: Entry) {
+function consistent(value: Entry, base: Base) {
   const gate = checked.safeParse(value.state).success;
   check(gate === !!value.gateRef);
   if (
@@ -136,7 +138,9 @@ function consistent(value: Entry) {
     check(value.pr);
   check(
     value.head !== value.parent &&
-      (value.round === 0) === (value.parent === target.baseSha),
+      (value.round === 0
+        ? value.parent === base
+        : headSchema.safeParse(value.parent).success),
   );
   return value;
 }
@@ -147,7 +151,23 @@ export class Publications {
     const data = this.queue.db
       .query("SELECT * FROM publications WHERE shiftId=? ORDER BY slot,round")
       .all(shiftId);
-    return z.array(row).max(15).parse(data).map(consistent);
+    const base = this.queue.get(shiftId).plan.target.baseSha;
+    const entries = z.array(row).max(15).parse(data);
+    for (const [i, entry] of entries.entries()) {
+      consistent(entry, base);
+      if (!entry.round) continue;
+      const previous = entries[i - 1];
+      check(
+        previous?.state === "failed" &&
+          previous.slot === entry.slot &&
+          previous.round + 1 === entry.round &&
+          previous.key === entry.key &&
+          previous.pr === entry.pr &&
+          previous.head === entry.parent &&
+          previous.updated <= entry.updated,
+      );
+    }
+    return entries;
   }
   current(s: Snapshot) {
     return this.entries(s.shiftId).findLast((r) => r.slot === s.slot);
@@ -210,6 +230,7 @@ export class Publications {
           state: "prepared",
           gateRef: null,
         }),
+        s.plan.target.baseSha,
       );
       this.queue.db
         .query(
@@ -254,6 +275,7 @@ export class Publications {
           pr: update.pr ?? current.pr,
           gateRef: update.gateRef ?? null,
         }),
+        s.plan.target.baseSha,
       );
       this.queue.db
         .query(

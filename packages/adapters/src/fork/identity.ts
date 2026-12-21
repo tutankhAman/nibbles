@@ -3,17 +3,11 @@ import {
   type Base,
   baseSchema,
   fingerprint,
-  forkBase,
   hash,
   target,
 } from "../../../contracts/src/identity";
 
-export const headSchema = z
-  .string()
-  .regex(/^[a-f0-9]{40}$/)
-  .refine(
-    (s) => s !== target.baseSha && s !== forkBase && s !== "0".repeat(40),
-  );
+export { headSchema } from "../../../contracts/src/identity";
 export const branchSchema = z.string().regex(/^nibbles\/[a-f0-9]{64}$/);
 const mutations = z
   .array(hash)

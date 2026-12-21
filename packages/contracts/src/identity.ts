@@ -78,6 +78,13 @@ export const forkBase = "bc035107682cc34165ac243c7851834c92256c8c";
 export const baseSchema = z.literal([target.baseSha, forkBase]);
 export type Base = z.infer<typeof baseSchema>;
 
+export const headSchema = z
+  .string()
+  .regex(/^[a-f0-9]{40}$/)
+  .refine(
+    (s) => s !== target.baseSha && s !== forkBase && s !== "0".repeat(40),
+  );
+
 export const targetSchema = z.strictObject({
   owner: z.literal(target.owner),
   repo: z.literal(target.repo),
