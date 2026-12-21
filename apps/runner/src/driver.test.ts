@@ -4,13 +4,18 @@ import {
   existsSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
+  renameSync,
   realpathSync,
   rmSync,
   statSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import type { Command } from "../../../packages/adapters/src/host";
+import { Lab } from "../../../packages/adapters/src/lab";
 import { digest, trialPlan } from "../../../packages/contracts/src";
 import { openVault, type Vault } from "../../../packages/storage/src/vault";
 import { Queue } from "../../../packages/storage/src/shifts/queue";
@@ -23,6 +28,9 @@ import { driver } from "./driver";
 
 const owner = digest("controller");
 const key = "test-provider-key";
+const first = "b317e23a-4647-46c1-834d-5ff584a4567a";
+const second = "ac98f532-1330-4e60-a36b-aefd55028496";
+const endpoint = "unix:///var/run/docker.sock";
 let root: string, home: string;
 let vault: Vault;
 beforeEach(() => {
@@ -75,7 +83,13 @@ function fixture() {
   };
   const install = { root: home, gitDir: home, targetDir: home, toolsDir: home };
   let i = 0;
+  const server = { id: first, endpoint };
   const deps = {
+    exec: mock(async ({ argv }: Command) => ({
+      code: 0,
+      stderr: "",
+      stdout: argv[1] === "context" ? server.endpoint : server.id,
+    })),
     cleanupOwned: mock(async () => 2),
     prepare: mock(async () => install),
     livePorts: mock(() => ports),
@@ -94,8 +108,18 @@ function fixture() {
       }),
     ),
   };
-  const runtime = driver(home, "toolchain", key, deps);
-  return { deps, work, controller, runtime, install, shiftId, queue };
+  const reopen = () => driver(home, "toolchain", key, deps);
+  return {
+    deps,
+    work,
+    controller,
+    runtime: reopen(),
+    install,
+    shiftId,
+    queue,
+    server,
+    reopen,
+  };
 }
 
 test("first reap and preparation share private cache and owner, then run and save one checkpointed scope", async () => {
@@ -105,10 +129,12 @@ test("first reap and preparation share private cache and owner, then run and sav
   expect(await runtime.reap(owner)).toBe(2);
   expect(deps.cleanupOwned).toHaveBeenCalledWith(cache, owner, {
     legacy: false,
+    exec: expect.any(Function),
   });
   expect(await runtime.reap(owner, true)).toBe(2);
   expect(deps.cleanupOwned).toHaveBeenCalledWith(cache, owner, {
     legacy: true,
+    exec: expect.any(Function),
   });
   for (const dir of [home, cache])
     expect(statSync(dir).mode & 0o777).toBe(0o700);
@@ -117,6 +143,7 @@ test("first reap and preparation share private cache and owner, then run and sav
   expect(deps.prepare).toHaveBeenCalledWith(cache, "toolchain", {
     owner,
     signal,
+    exec: expect.any(Function),
   });
   const study = await session(work, new AbortController().signal);
   expect(study).toMatchObject({
@@ -128,7 +155,7 @@ test("first reap and preparation share private cache and owner, then run and sav
     install,
     "Asia/Kolkata",
     controller.signal,
-    { owner },
+    { owner, lab: expect.any(Lab) },
   );
   expect(deps.transport).toHaveBeenCalledTimes(2);
   expect(queue.ledger.totals(shiftId).requests).toBe(2);
@@ -154,6 +181,7 @@ test("preflight cancellation and invalid owners stop before any adapter call", a
   expect(deps.cleanupOwned).not.toHaveBeenCalled();
   expect(deps.prepare).not.toHaveBeenCalled();
   expect(existsSync(home)).toBe(false);
+  expect(deps.exec).not.toHaveBeenCalled();
 });
 
 test("draining before the first Omega node pauses without sending a model request", async () => {
@@ -197,4 +225,140 @@ test("unsafe or linked cache and output paths fail closed", async () => {
   symlinkSync(join(home, "cache"), join(home, "runs"));
   await expect(runtime.save(study)).rejects.toThrow();
   expect(readdirSync(join(home, "cache"))).toEqual([]);
+});
+
+function identity() {
+  return join(home, "worker-daemons", owner, "identity");
+}
+
+function interrupt(at: "info" | "prepare") {
+  const script = `
+    import { writeSync } from "node:fs";
+    import { driver } from ${JSON.stringify(import.meta.resolve("./driver"))};
+    function stop(step) {
+      if (step === ${JSON.stringify(at)}) {
+        writeSync(1, step);
+        process.kill(process.pid, "SIGKILL");
+      }
+    }
+    const runtime = driver(${JSON.stringify(home)}, "toolchain", "", {
+      exec: async ({argv}) => {
+        if (argv.includes("info")) stop("info");
+        return { code: 0, stderr: "", stdout: argv[1] === "context" ? "${endpoint}" : "${first}" };
+      },
+      prepare: async () => stop("prepare")
+    });
+    await runtime.prepare("${owner}", new AbortController().signal);`;
+  const child = Bun.spawnSync(
+    [process.execPath, "--no-env-file", "--no-install", "-e", script],
+    { env: {}, timeout: 4000, stderr: "inherit" },
+  );
+  expect(child.signalCode).toBe("SIGKILL");
+  expect(child.stdout.toString()).toBe(at);
+}
+
+test("SIGKILL during preparation leaves a durable daemon binding before the first launch", async () => {
+  const { deps, server, reopen } = fixture();
+  interrupt("prepare");
+  const file = identity();
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+  expect(readFileSync(file, "utf8")).toMatch(/^[0-9a-f]{64}$/);
+  server.id = second;
+  await expect(reopen().reap(owner)).rejects.toThrow(
+    "Original Docker daemon required",
+  );
+  await expect(
+    reopen().prepare(owner, new AbortController().signal),
+  ).rejects.toThrow("Original Docker daemon required");
+  expect(deps.prepare).not.toHaveBeenCalled();
+  expect(deps.cleanupOwned).not.toHaveBeenCalled();
+  server.id = first;
+  server.endpoint = "unix:///run/user/docker.sock";
+  expect(await reopen().reap(owner)).toBe(2);
+});
+
+test("death before the identity probe commits leaves no binding or work to recover", async () => {
+  const { deps, server, reopen } = fixture();
+  interrupt("info");
+  deps.exec.mockRejectedValueOnce(Error(key));
+  await expect(reopen().reap(owner)).rejects.toThrow(
+    /^Docker daemon unavailable$/,
+  );
+  expect(existsSync(identity())).toBe(false);
+  expect(deps.cleanupOwned).not.toHaveBeenCalled();
+  server.id = second;
+  expect(await reopen().reap(owner)).toBe(2);
+});
+
+test("legacy adoption enforces the first observed daemon on subsequent cleanup", async () => {
+  const { server, runtime, reopen, deps } = fixture();
+  expect(await runtime.reap(owner, true)).toBe(2);
+  server.id = second;
+  await expect(reopen().reap(owner, true)).rejects.toThrow(
+    "Original Docker daemon required",
+  );
+  expect(deps.cleanupOwned).toHaveBeenCalledTimes(1);
+  expect(await reopen().reap(digest("another-owner"))).toBe(2);
+});
+
+test("an empty inventory from a swapped socket cannot discharge cleanup", async () => {
+  const { server, runtime, reopen, deps } = fixture();
+  deps.cleanupOwned.mockImplementationOnce(async () => {
+    server.id = second;
+    return 0;
+  });
+  await expect(runtime.reap(owner)).rejects.toThrow(
+    "Original Docker daemon required",
+  );
+  server.id = first;
+  expect(await reopen().reap(owner)).toBe(2);
+});
+
+test("a daemon swap after preparation stops the scope before model or lab use", async () => {
+  const { runtime, server, deps, work } = fixture();
+  const session = await runtime.prepare(owner, new AbortController().signal);
+  server.id = second;
+  await expect(session(work, new AbortController().signal)).rejects.toThrow(
+    "Original Docker daemon required",
+  );
+  expect(deps.livePorts).not.toHaveBeenCalled();
+  expect(deps.transport).not.toHaveBeenCalled();
+});
+
+test("missing, unsafe, linked or corrupt identity cannot be rebound as a new owner", async () => {
+  const { runtime, reopen, deps } = fixture();
+  await runtime.reap(owner);
+  const path = identity();
+  chmodSync(path, 0o644);
+  await expect(reopen().reap(owner)).rejects.toThrow(
+    /^Invalid worker binding$/,
+  );
+  chmodSync(path, 0o600);
+  writeFileSync(path, "invalid");
+  await expect(reopen().reap(owner)).rejects.toThrow();
+  rmSync(path);
+  await expect(reopen().reap(owner)).rejects.toThrow(
+    /^Invalid worker binding$/,
+  );
+  symlinkSync(join(root, "missing"), path);
+  await expect(reopen().reap(owner)).rejects.toThrow(
+    /^Invalid worker binding$/,
+  );
+  expect(deps.cleanupOwned).toHaveBeenCalledTimes(1);
+});
+
+test("copying the binding to a different owner or data root cannot transfer authority", async () => {
+  const { runtime, deps } = fixture();
+  await runtime.reap(owner);
+  const dir = join(home, "worker-daemons");
+  const other = digest("another-owner");
+  renameSync(join(dir, owner), join(dir, other));
+  await expect(runtime.reap(other)).rejects.toThrow();
+  renameSync(join(dir, other), join(dir, owner));
+  const moved = join(root, "moved");
+  renameSync(home, moved);
+  await expect(
+    driver(moved, "toolchain", key, deps).reap(owner),
+  ).rejects.toThrow();
+  expect(deps.cleanupOwned).toHaveBeenCalledTimes(1);
 });

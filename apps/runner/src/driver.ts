@@ -1,12 +1,26 @@
+import { lstatSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import {
   cleanupOwned,
+  dockerDaemon,
+  execute,
   prepare,
+  type Execute,
   type Installation,
 } from "../../../packages/adapters/src/host";
 import { validateOwner } from "../../../packages/adapters/src/host/workers";
-import { shiftSchema } from "../../../packages/contracts/src";
-import { ensureDirectory, location } from "../../../packages/storage/src/owner";
+import { Lab } from "../../../packages/adapters/src/lab";
+import { fingerprint, shiftSchema } from "../../../packages/contracts/src";
+import {
+  check,
+  ensureDirectory,
+  guard,
+  location,
+  persist,
+  privateDirectory,
+  publish,
+  readPrivate,
+} from "../../../packages/storage/src/owner";
 import { saveStudy, type Study } from "../../../packages/workflows/src/bundle";
 import type { Ports } from "../../../packages/workflows/src/investigate";
 import { livePorts } from "../../../packages/workflows/src/live";
@@ -25,17 +39,19 @@ export type Runtime = {
 };
 
 type Dependencies = {
+  exec: Execute;
   cleanupOwned: typeof cleanupOwned;
   prepare: typeof prepare;
   livePorts: (
     install: Installation,
     timezone: string,
     signal: AbortSignal | undefined,
-    options: { owner: string },
+    options: { owner: string; lab: Lab },
   ) => Ports;
   transport: Transport;
 };
 const defaults: Dependencies = {
+  exec: execute,
   cleanupOwned,
   prepare,
   livePorts,
@@ -60,35 +76,70 @@ export function driver(
   deps: Dependencies = defaults,
 ): Runtime {
   const root = location(home);
-  function directory(name: "cache" | "runs") {
+  function directory(name: "cache" | "runs" | "worker-daemons") {
     ensureDirectory(root);
     const path = join(root, name);
     ensureDirectory(path);
     return path;
   }
+
+  async function bind(owner: string, signal?: AbortSignal) {
+    validateOwner(owner);
+    signal?.throwIfAborted();
+    const cache = directory("cache");
+    const daemon = await dockerDaemon(cache, deps.exec, signal);
+    signal?.throwIfAborted();
+    guard("Invalid worker binding", () => {
+      const parent = directory("worker-daemons");
+      const marker = join(parent, owner);
+      const expected = fingerprint({ owner, cache, daemon: daemon.id });
+      if (!lstatSync(marker, { throwIfNoEntry: false })) {
+        // Publish both together so a lost identity cannot trigger first-use adoption.
+        const stage = mkdtempSync(join(parent, ".binding-"));
+        persist(join(stage, "identity"), expected);
+        publish(stage, marker);
+      }
+      privateDirectory(marker);
+      check(
+        readPrivate(join(marker, "identity"), 64) === expected,
+        "Original Docker daemon required",
+      );
+    });
+    return { cache, daemon };
+  }
   return {
     async reap(owner, legacy = false) {
-      validateOwner(owner);
-      return deps.cleanupOwned(directory("cache"), owner, { legacy });
+      const { cache, daemon } = await bind(owner);
+      const count = await deps.cleanupOwned(cache, owner, {
+        legacy,
+        exec: daemon.exec,
+      });
+      await daemon.verify();
+      return count;
     },
     async prepare(owner, signal) {
-      validateOwner(owner);
-      signal.throwIfAborted();
-      const install = await deps.prepare(directory("cache"), toolchain, {
+      const { cache, daemon } = await bind(owner, signal);
+      const install = await deps.prepare(cache, toolchain, {
         owner,
         signal,
+        exec: daemon.exec,
       });
       signal.throwIfAborted();
       return async (work, drain) => {
         const active = work.options.signal;
-        active?.throwIfAborted();
+        await daemon.verify(active);
         const provider = createMetaProvider(
           apiKey,
           scopedTransport(deps.transport, active),
         );
-        const ports = deps.livePorts(install, work.scope.timezone, active, {
+        const { timezone } = work.scope;
+        const lab = new Lab(install, {
+          timezone,
           owner,
+          signal: active,
+          exec: daemon.exec,
         });
+        const ports = deps.livePorts(install, timezone, active, { owner, lab });
         return runScope(work, provider, ports, { drain });
       };
     },
