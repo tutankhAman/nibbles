@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import { observe } from "../../adapters/src/lab/observations";
 import {
   digest,
   findingSchema,
@@ -280,6 +281,42 @@ test("rejects unknown, conflicting and forged evidence even on retries", async (
   expect(() =>
     summarize([survivor], [finding, { ...finding, id: digest("") }]),
   ).toThrow();
+});
+
+test("a reported Vitest timeout cannot reject a survivor or count as a detected holdout", async () => {
+  const file = `src/${moduleName}/test.ts`;
+  const report = JSON.stringify({
+    numTotalTests: 1,
+    numPassedTests: 0,
+    numFailedTests: 1,
+    numPendingTests: 0,
+    numTodoTests: 0,
+    numFailedTestSuites: 1,
+    success: false,
+    testResults: [
+      {
+        name: `/workspace/test/${file}`,
+        status: "failed",
+        message: "",
+        assertionResults: [
+          {
+            title: "existing test",
+            status: "failed",
+            failureMessages: ["Error: Test timed out in 5000ms."],
+          },
+        ],
+      },
+    ],
+  });
+  const timeout = observe(report, 1, { module: moduleName, files: [file] });
+  const baseline = { ...pass, passed: 1, skipped: 0 };
+  const { proof } = await verify(runner(baseline, timeout));
+  const hidden = await holdout(runner(timeout), survivor, patch, source);
+  expect([proof.verdict, proof.reason, hidden]).toEqual([
+    "inconclusive",
+    "survivor: timeout",
+    "inconclusive",
+  ]);
 });
 
 test("holdout checks original survival first and requires one intended assertion", async () => {

@@ -82,6 +82,18 @@ function reconcile(
   check(report.success === (failed === 0) && code === (failed === 0 ? 0 : 1));
   return { passed, failed, skipped: pending + todo };
 }
+function timedOut({ failure }: Assertion) {
+  if (!failure) return false;
+  const [header] = failure.split(/\r?\n/, 1);
+  return (
+    /^(?:Error: )?(?:Test|Hook) timed out in \d+(?:\.\d+)?ms(?: while waiting for .+)?\.$/.test(
+      header,
+    ) ||
+    /^(?:(?:Error|AroundHookSetupError|AroundHookTeardownError): )?The (?:setup|teardown) phase of "around(?:Each|All)" hook timed out after \d+(?:\.\d+)?ms\.$/.test(
+      header,
+    )
+  );
+}
 function intendedFailure(
   message: string,
   { firstAddedLine: first, lastAddedLine: last }: Expectation,
@@ -169,11 +181,15 @@ export function observe(
     const report = record(JSON.parse(raw));
     const target = `${root}src/${moduleName.parse(expectation.module)}/test.ts`;
     const suites = collect(report.testResults, expectation.files, target);
-    const counts = reconcile(
-      report,
-      suites.flatMap((s) => s.assertions),
-      code,
-    );
+    const assertions = suites.flatMap((s) => s.assertions);
+    const counts = reconcile(report, assertions, code);
+    if (assertions.some(timedOut))
+      return {
+        ...counts,
+        reportDigest,
+        outcome: "timeout",
+        detail: "Tests timed out",
+      };
     const result = classify(expectation, target, suites, counts.failed);
     const verdict: Pick<Observation, "outcome" | "detail"> =
       typeof result === "string"

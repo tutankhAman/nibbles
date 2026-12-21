@@ -95,6 +95,62 @@ test("counts only the intended failing assertion, not its ancestor suites", () =
   for (const firstAddedLine of [undefined, 0, 127, 1.5])
     reject(red, 1, { ...proof, firstAddedLine });
 });
+function withFailure(failure: string) {
+  const assertion = { ...failed, failureMessages: [failure] };
+  return {
+    ...red,
+    testResults: [other, { ...broken, assertionResults: [assertion] }],
+  };
+}
+
+test.each([
+  "Error: Test timed out in 5000ms.",
+  "Hook timed out in 10000ms.",
+  "Error: Hook timed out in 12.5ms while waiting for private.",
+  'Error: The setup phase of "aroundEach" hook timed out after 50ms.',
+  'AroundHookTeardownError: The teardown phase of "aroundAll" hook timed out after 100ms.',
+])("keeps a Vitest timeout inconclusive for any title (%s)", (header) => {
+  const raw = JSON.stringify(withFailure(`${header}\r\nprivate\r\n${frame}`));
+  for (const expected of [baseline, proof, { ...proof, title: "missing" }]) {
+    expect(observe(raw, 1, expected)).toEqual({
+      outcome: "timeout",
+      detail: "Tests timed out",
+      passed: 1,
+      failed: 1,
+      skipped: 3,
+      reportDigest: digest(raw),
+    });
+  }
+});
+
+test("checks report consistency before recognizing a timeout", () => {
+  const timeout = withFailure("Error: Test timed out in 5000ms.");
+  for (const [report, code] of [
+    [timeout, 0],
+    [{ ...timeout, numFailedTests: 0 }, 1],
+    [{ ...timeout, success: true }, 1],
+  ] as const)
+    expect(observe(JSON.stringify(report), code, proof).outcome).toBe(
+      "invalid",
+    );
+});
+
+test("does not interpret assertion text or stack frames as timeouts", () => {
+  for (const header of [
+    "AssertionError: expected timeout to be false",
+    "Error: Test timed out in 5000ms. is the wrong message",
+    "Error: Timeout while opening a file",
+    "Error: failed\nError: Hook timed out in 10000ms.",
+  ]) {
+    const raw = JSON.stringify(withFailure(`${header}\n${frame}`));
+    expect(observe(raw, 1, baseline).outcome).toBe("failed");
+  }
+  const raw = JSON.stringify(
+    withFailure(`${message}\nError: Test timed out in 1ms.`),
+  );
+  expect(observe(raw, 1, proof).outcome).toBe("assertion");
+});
+
 test("requires the exact file set and nonempty suites", () => {
   for (const list of [
     [],
