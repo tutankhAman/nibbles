@@ -35,7 +35,7 @@ Each invocation takes one module in UTC and has a five-minute deadline. The defa
 4. The verifier repeats the original-code check, tests the exact mutation and runs the full core suite, plus TypeScript and lint on the proposed test. Test containers have no network, read-only inputs, a scratch area, two CPUs and 2 GiB of memory.
 5. The publisher saves `events.jsonl` and a fingerprinted `study.json` under `.nibbles/runs/<run-id>/`. Only verified studies get a `test.patch`. A zero-survivor study records the scan without calling Tirion. Replay requires a verified finding.
 
-Set `NIBBLES_HOME` to choose a private local data directory. The default is `.nibbles` in the checkout. Keep its cache, logs and live results private. The public example contains reviewed, sanitized evidence.
+Set `NIBBLES_HOME` to choose a private local data directory. The default is `.nibbles` in the checkout. Use a direct path without symlinks, commas, quotes or control characters. Let Nibbles create the directory or supply an empty directory you own with mode `0700`. Keep its cache, logs and live results private. The public example contains reviewed, sanitized evidence.
 
 ## Verify the workspace
 
