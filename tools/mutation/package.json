@@ -1,0 +1,8 @@
+{
+  "dependencies": {
+    "@stryker-mutator/core": "10.2.0",
+    "@stryker-mutator/vitest-runner": "10.2.0",
+    "fast-check": "5.0.0",
+    "vitest": "5.0.1"
+  }
+}
