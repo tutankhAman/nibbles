@@ -242,10 +242,14 @@ export async function refreshChecks(
   const report: RefreshedChecks = parsed.data;
   // Each gate already fans out to individual workflows. Process drafts serially.
   for (const [i, row] of report.publications.entries()) {
+    if (!row.pr || (!row.gate && row.state !== "draft")) continue;
+    // A staged or preflight-blocked repair leaves its parent eligible for
+    // a fresh head check. An uncertain push needs reconciliation first.
+    const next = report.publications[i + 1];
     if (
-      !row.pr ||
-      report.publications[i + 1]?.slot === row.slot ||
-      (!row.gate && row.state !== "draft")
+      next?.slot === row.slot &&
+      next.state !== "prepared" &&
+      next.state !== "blocked"
     )
       continue;
     const { pr, branch, marker, head, path } = row;

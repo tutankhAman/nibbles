@@ -152,17 +152,22 @@ test("storage mismatches cannot claim a passing result from another PR or a diff
   expect(read(s).publications[0].gate?.status).toBe("ready");
 });
 
-function repair(s: Scene) {
-  const parent = s.change.head,
-    head = "e".repeat(40);
-  const { studyRef, key } = s.current();
+function pinRepair(s: Scene) {
+  const { studyRef, key, head: parent, round, updated } = s.current();
+  const head = (round === 0 ? "e" : "f").repeat(40);
   const changeRef = s.vault.write({ ...s.change, parent, head });
-  s.book.pin(
+  return s.book.pin(
     s.work.lease,
-    { key, parent, head, changeRef, studyRef, round: 1 },
-    1600,
+    { key, parent, head, changeRef, studyRef, round: round + 1 },
+    updated + 100,
   );
-  s.book.mark(s.work.lease, s.current(), 1610, { state: "draft", pr: 1 });
+}
+function repair(s: Scene) {
+  const row = pinRepair(s);
+  return s.book.mark(s.work.lease, row, row.updated + 10, {
+    state: "draft",
+    pr: 1,
+  });
 }
 test("preserve failed attempts and bind a gate-less repair to its original shift, head and evidence", async () => {
   const { s } = await fixture("failed");
@@ -257,6 +262,72 @@ test.each([
   expect(api.gh.requests).toEqual([]);
   expect(api.cloud.requests).toEqual([]);
 });
+
+test.each(["prepared", "blocked"] as const)(
+  "a %s repair refreshes its confirmed draft parent with a fresh head check",
+  async (state) => {
+    const { s, gate } = await fixture("failed");
+    const row = pinRepair(s);
+    if (state === "blocked")
+      s.book.mark(s.work.lease, row, row.updated + 1, { state });
+    const saved = read(s);
+    const api = remote(s, s.change.head);
+    const result = await refreshChecks(saved, api);
+    expect(result.publications[0].current).toMatchObject({
+      head: s.change.head,
+      status: "ready",
+    });
+    expect(result.publications[0].gate).toEqual(gate);
+    expect(result.publications[1]).toEqual(saved.publications[1]);
+    expect(api.gh.requests.filter((p) => p === "pulls/1")).toHaveLength(2);
+    const moved = remote(s);
+    const stale = await refreshChecks(saved, moved);
+    expect(stale.publications[0].current?.status).toBe("stale");
+    expect(stale.publications[1].current).toBeUndefined();
+    expect(moved.cloud.requests).toEqual([]);
+    expect(read(s)).toEqual(saved);
+  },
+);
+
+test("a blocked second repair refreshes only the first published repair", async () => {
+  const { s, gate } = await fixture("failed");
+  const first = repair(s);
+  const head = first.head;
+  const gateRef = s.vault.write({
+    ...gate,
+    head,
+    sonar: { ...gate.sonar, revision: head },
+  });
+  s.book.mark(s.work.lease, first, first.updated + 1, {
+    state: "failed",
+    gateRef,
+  });
+  const next = pinRepair(s);
+  s.book.mark(s.work.lease, next, next.updated + 1, { state: "blocked" });
+  const api = remote(s, first.head);
+  const result = await refreshChecks(read(s), api);
+  expect(result.publications.map((r) => r.current?.head)).toEqual([
+    undefined,
+    first.head,
+    undefined,
+  ]);
+  expect(result.publications[1].current?.status).toBe("ready");
+  expect(api.gh.requests.filter((p) => p === "pulls/1")).toHaveLength(2);
+});
+
+test.each(["uncertain", "closed", "merged", "human", "conflict"] as const)(
+  "a repair marked %s cannot fall back to an earlier gate",
+  async (state) => {
+    const { s } = await fixture("failed");
+    const row = pinRepair(s);
+    s.book.mark(s.work.lease, row, row.updated + 1, { state });
+    const api = remote(s, s.change.head);
+    const saved = read(s);
+    expect(await refreshChecks(saved, api)).toEqual(saved);
+    expect(api.gh.requests).toEqual([]);
+    expect(api.cloud.requests).toEqual([]);
+  },
+);
 
 test("cancelled and tampered requests stop before any API read", async () => {
   const { s } = await fixture();
