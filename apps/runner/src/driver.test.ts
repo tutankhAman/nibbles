@@ -410,3 +410,46 @@ test("legacy probes defer binding until the controller accepts every owner", asy
   expect(staged).toHaveBeenCalledTimes(1);
   expect(existsSync(identity())).toBeFalse();
 });
+
+test("an Omega planner response at its length cap settles its tokens and blocks dispatch on replay", async () => {
+  const { deps, runtime, queue, shiftId, work } = fixture();
+  deps.transport.mockResolvedValueOnce(
+    Response.json({
+      choices: [
+        {
+          message: { role: "assistant", content: "" },
+          finish_reason: "length",
+        },
+      ],
+      usage: {
+        prompt_tokens: 79,
+        completion_tokens: 256,
+        completion_tokens_details: { reasoning_tokens: 256 },
+        total_tokens: 335,
+      },
+    }),
+  );
+  const signal = new AbortController().signal;
+  const session = await runtime.prepare(owner, signal);
+  await expect(session(work, signal)).rejects.toThrow();
+  expect(work.failure).toBe("rejected");
+  expect(queue.ledger.totals(shiftId)).toMatchObject({
+    requests: 1,
+    unknown: 0,
+    tokens: 335,
+    reservedTokens: 0,
+  });
+  queue.restart(1200);
+  const restarted = new Work(
+    queue,
+    vault,
+    queue.move(shiftId, "prepared", 1210),
+    { now: () => 1300, signal },
+  );
+  await expect(session(restarted, signal)).rejects.toThrow();
+  expect(restarted.failure).toBe("rejected");
+  expect(deps.transport).toHaveBeenCalledTimes(1);
+  expect(
+    queue.events(shiftId).filter((e) => e.outcome === "rejected"),
+  ).toHaveLength(1);
+});
