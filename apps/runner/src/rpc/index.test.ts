@@ -78,11 +78,7 @@ test("client does not follow redirects or leak an aborted request to another ser
     fetch: () => Response.redirect(target.url, 307),
   });
   try {
-    writeFileSync(
-      file,
-      JSON.stringify({ port: redirect.port, token: "f".repeat(64) }),
-      { mode: 0o600 },
-    );
+    pointAt(redirect.port, "f".repeat(64));
     await expect(sendRunner(root, { op: "health" })).rejects.toThrow(
       RunnerError,
     );
@@ -118,9 +114,7 @@ test("a stale port receives no capability or command and cannot spoof success", 
     },
   });
   try {
-    writeFileSync(file, JSON.stringify({ port: stale.port, token }), {
-      mode: 0o600,
-    });
+    pointAt(stale.port, token);
     const outcome = await sendRunner(root, {
       op: "pause",
       shiftId,
@@ -162,9 +156,7 @@ test("the client verifies the command reply even after a successful probe", asyn
     },
   });
   try {
-    writeFileSync(file, JSON.stringify({ port: peer.port, token }), {
-      mode: 0o600,
-    });
+    pointAt(peer.port, token);
     await expect(sendRunner(root, { op: "health" })).rejects.toThrow(
       "Runner unavailable",
     );
@@ -198,7 +190,13 @@ afterEach(async () => {
   server = undefined;
   rmSync(root, { recursive: true, force: true });
 });
-function descriptor(): { port: number; token: string } {
+function pointAt(port: number | undefined, token: string) {
+  if (!port) throw Error("Missing test server port");
+  writeFileSync(file, JSON.stringify({ version: 2, port, token }), {
+    mode: 0o600,
+  });
+}
+function descriptor(): { version: number; port: number; token: string } {
   return JSON.parse(readFileSync(file, "utf8"));
 }
 
@@ -311,6 +309,32 @@ test("the loopback server uses a private rotating capability and cleans up only 
   writeFileSync(file, JSON.stringify(old));
   await server.close();
   expect(descriptor()).toEqual(old);
+});
+
+test("legacy descriptors are replaced on restart without contacting the old port", async () => {
+  const called = mock(() => Response.json(health));
+  const previous = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: called });
+  const old = { port: previous.port, token: "e".repeat(64) };
+  try {
+    writeFileSync(file, JSON.stringify(old), { mode: 0o600 });
+    await expect(sendRunner(root, { op: "health" })).rejects.toThrow(
+      "Runner unavailable",
+    );
+    expect(called).not.toHaveBeenCalled();
+    server = serveRunner(root, () => health);
+    expect(descriptor().version).toBe(2);
+    expect(descriptor().token).not.toBe(old.token);
+    expect(await sendRunner(root, { op: "health" })).toEqual(health);
+    await server.close();
+    expect(existsSync(file)).toBeFalse();
+    server = undefined;
+    const future = JSON.stringify({ ...old, version: 3 });
+    writeFileSync(file, future, { mode: 0o600 });
+    expect(() => serveRunner(root, () => health)).toThrow(RunnerError);
+    expect(readFileSync(file, "utf8")).toBe(future);
+  } finally {
+    await previous.stop(true);
+  }
 });
 
 test("links, unsafe permissions and unrelated files fail closed", async () => {

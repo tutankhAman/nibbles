@@ -13,17 +13,18 @@ import {
   syncDirectory,
 } from "../../../../packages/storage/src/owner";
 
-const descriptor = z.strictObject({
+const legacy = z.strictObject({
   port: runnerPort,
   token: z.string().regex(/^[a-f0-9]{64}$/),
 });
-function read(path: string) {
-  return descriptor.parse(JSON.parse(readPrivate(path, 512)));
+const descriptor = legacy.extend({ version: z.literal(2) });
+function read(path: string): unknown {
+  return JSON.parse(readPrivate(path, 512));
 }
 export function discover(home: string) {
   const root = location(home);
   privateDirectory(root);
-  return read(join(root, "runner.json"));
+  return descriptor.parse(read(join(root, "runner.json")));
 }
 
 // The runner holds the sole owner lock for this directory until close.
@@ -39,10 +40,14 @@ export function advertisement(home: string) {
   function publish(port: number) {
     if (!stillOwned()) throw Error();
     if (lstatSync(path, { throwIfNoEntry: false })) {
-      read(path);
+      // Only the lock holder may replace a stale, unversioned descriptor.
+      z.union([descriptor, legacy]).parse(read(path));
       unlinkSync(path);
     }
-    persist(path, JSON.stringify(descriptor.parse({ port, token })));
+    persist(
+      path,
+      JSON.stringify(descriptor.parse({ version: 2, port, token })),
+    );
     const original = privateFile(path);
     return () => {
       if (!stillOwned() || !lstatSync(path, { throwIfNoEntry: false })) return;
@@ -50,7 +55,7 @@ export function advertisement(home: string) {
       if (
         current.dev !== original.dev ||
         current.ino !== original.ino ||
-        read(path).token !== token
+        descriptor.parse(read(path)).token !== token
       )
         return;
       unlinkSync(path);
