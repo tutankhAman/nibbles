@@ -1232,35 +1232,50 @@ test.each([
 );
 
 test("a successful fork check after the monotonic deadline cannot reserve a push", async () => {
-  const { q, e, ahead } = withDraft(
-    attemptDraft(async () => ahead(300000), "absent"),
-  );
+  let beforeCatch;
+  const { q, e, ahead } = withDraft(async (work, study, drain) => {
+    try {
+      await attemptDraft(async () => ahead(300000), "absent")(
+        work,
+        study,
+        drain,
+      );
+    } finally {
+      beforeCatch = q.get(work.lease.shiftId);
+    }
+  });
   await e.boot();
   const { shiftId } = e.start("late-push", draftPlan);
   await e.idle();
   expect(q.get(shiftId)).toMatchObject({ reason: "deadline", accepted: 0 });
+  expect(beforeCatch).toMatchObject({ state: "draining", reason: "deadline" });
   expect(q.ledger.intent(shiftId, "0.fork.0.push")).toBeUndefined();
   expect(new Publications(q).entries(shiftId)[0].state).toBe("prepared");
 });
 
 test("a successful fork check after the monotonic deadline cannot spend a model request", async () => {
+  let beforeCatch;
   let calls = 0;
   const { q, e, ahead } = fixture({
     prepare: async () => async (work) => {
-      await work.perform(
-        {
-          key: "planner",
-          role: "planner",
-          summary: "Select scope",
-          input: {},
-          charge: "meta",
-        },
-        async () => {
-          calls++;
-          return { content: "boundary", usage: { totalTokens: 110 } };
-        },
-        async () => ahead(300000),
-      );
+      try {
+        await work.perform(
+          {
+            key: "planner",
+            role: "planner",
+            summary: "Select scope",
+            input: {},
+            charge: "meta",
+          },
+          async () => {
+            calls++;
+            return { content: "boundary", usage: { totalTokens: 110 } };
+          },
+          async () => ahead(300000),
+        );
+      } finally {
+        beforeCatch = q.get(work.lease.shiftId);
+      }
       return null;
     },
   });
@@ -1268,6 +1283,7 @@ test("a successful fork check after the monotonic deadline cannot spend a model 
   const { shiftId } = e.start("late-spend", plan);
   await e.idle();
   expect(q.get(shiftId)).toMatchObject({ reason: "deadline", accepted: 0 });
+  expect(beforeCatch).toMatchObject({ state: "draining", reason: "deadline" });
   expect(calls).toBe(0);
   expect(q.ledger.intent(shiftId, "0.planner")).toBeUndefined();
 });

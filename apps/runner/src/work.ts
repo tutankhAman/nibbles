@@ -89,13 +89,13 @@ export class Work implements Tasks {
       this.lease.slot + "." + key,
     );
   }
-  assertDispatch() {
-    if (this.options.mayDispatch?.() === false) throw new TransitionError();
+  mayDispatch() {
+    return this.options.mayDispatch?.() ?? true;
   }
   stopForFork(now: number) {
     const { queue, lease } = this;
     queue.atomic(() => {
-      if (this.options.mayDispatch?.() === false) return;
+      if (!this.mayDispatch()) return;
       const ref = this.ref("publish");
       if (!ref) throw Error("Missing committed study");
       // Publication events are the exact proof of whether a write was attempted.
@@ -148,7 +148,7 @@ export class Work implements Tasks {
   private begin(step: Step) {
     const { queue, lease: s } = this;
     const digest = fingerprint({ input: this.inputDigest, step });
-    return queue.atomic(() => {
+    const decision = queue.atomic(() => {
       const node = verifyTasks.has(step.key) ? "verify" : step.key;
       this.assertActive(!step.charge && this.node === node);
       this.node = node;
@@ -157,7 +157,8 @@ export class Work implements Tasks {
       const { ledger } = queue;
       if (step.charge && !this.ref(step.key)) {
         if (ledger.heldModel(s.shiftId)) return { kind: "held" as const };
-        this.assertDispatch();
+        // Commit the deadline transition before throwing.
+        if (!this.mayDispatch()) return null;
       }
       const admission = ledger.begin({
         shiftId: s.shiftId,
@@ -184,6 +185,8 @@ export class Work implements Tasks {
       queue.append(s, now, { ...details(active), outcome: "started" });
       return { kind: "claimed" as const, active };
     });
+    if (decision === null) throw new TransitionError();
+    return decision;
   }
   private settle(
     job: Active,

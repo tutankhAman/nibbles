@@ -6,6 +6,7 @@ import {
 import type { Observation } from "../../../../packages/adapters/src/fork/observe";
 import type { Draft } from "../../../../packages/adapters/src/fork/transport";
 import { fingerprint } from "../../../../packages/contracts/src";
+import { TransitionError } from "../../../../packages/storage/src/shifts/lifecycle";
 import {
   Publications,
   type Entry,
@@ -146,7 +147,8 @@ class Delivery {
       }
       if (!allowed(entry, method, seen))
         return this.book.mark(lease, entry, now, blocked(entry, seen));
-      work.assertDispatch();
+      // Commit the deadline transition before throwing.
+      if (!work.mayDispatch()) return null;
       const admission = queue.ledger.begin({
         ...request,
         now,
@@ -168,6 +170,7 @@ class Delivery {
       });
       return admission.claim;
     });
+    if (claim === null) throw new TransitionError();
     if (seen instanceof ForkBaseError) throw seen;
     if ("state" in claim) return claim;
     return work.external(claim, async () => {
