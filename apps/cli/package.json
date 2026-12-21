@@ -1,0 +1,5 @@
+{
+  "name": "@nibbles/cli",
+  "private": true,
+  "type": "module"
+}
