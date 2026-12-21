@@ -31,7 +31,8 @@ const raw = { parse: "none" } as const;
 
 export function createApi(sessions: Sessions, bridge: DashboardBridge) {
   const streams = new EventStreams();
-  const account = async ({ request }: { request: Request }) =>
+  // Eden decodes the response body. A transport Response is not its data type.
+  const account = async ({ request }: { request: Request }): Promise<unknown> =>
     (await sessions.route(request)) ?? failure(400, "invalid");
 
   async function authenticated(
@@ -49,7 +50,11 @@ export function createApi(sessions: Sessions, bridge: DashboardBridge) {
     }
   }
 
-  function execute(request: Request, build: () => unknown, paged = false) {
+  function execute(
+    request: Request,
+    build: () => unknown,
+    paged = false,
+  ): Promise<unknown> {
     return authenticated(request, async (active) => {
       if (!paged) noQuery(request);
       const action = await build();
@@ -61,7 +66,7 @@ export function createApi(sessions: Sessions, bridge: DashboardBridge) {
   }
 
   return new Elysia({ strictPath: true })
-    .onError(({ code }) =>
+    .onError(({ code }): unknown =>
       code === "NOT_FOUND"
         ? failure(404, "not_found")
         : failure(503, "unavailable"),

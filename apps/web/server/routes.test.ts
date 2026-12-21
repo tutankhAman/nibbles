@@ -254,3 +254,33 @@ test("rejected requests do not create readers or reveal route or parser details"
   expect(seen).toEqual([]);
   expect(reads).toEqual([]);
 });
+
+test("logout during an upload stops the command before dispatch", async () => {
+  const { raw, auth, post, seen } = await app();
+  const pulling = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        pulling.resolve();
+        await finish.promise;
+        controller.enqueue(new TextEncoder().encode("{}"));
+        controller.close();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const upload = raw(
+    new Request(origin + "/v1/setup", {
+      headers: { host, ...postHeaders, ...auth },
+      method: "POST",
+      body,
+    }),
+  );
+  await pulling.promise;
+  expect((await post("/v1/logout", {})).status).toBe(204);
+  finish.resolve();
+  const result = await upload;
+  expect(result.status).toBe(401);
+  expect(seen).toEqual([]);
+});
