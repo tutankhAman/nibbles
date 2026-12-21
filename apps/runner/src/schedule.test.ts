@@ -190,3 +190,20 @@ test("the next planner includes unresolved evidence from a completed draft shift
     isWithinInterval: 1,
   });
 });
+
+test("the latest survivor count follows the unchanged study source across the fork update", async () => {
+  const { study } = await example();
+  await save([study]);
+  const id = await save([{ ...study, proposal: null, finding: null }], true);
+  const historical = { ...q.get(id).plan, target };
+  const digest = fingerprint(historical);
+  vault.db
+    .query("UPDATE shifts SET plan=?, digest=? WHERE shiftId=?")
+    .run(JSON.stringify(historical), digest, id);
+  const current = start();
+  expect(current.plan.target.baseSha).toBe(forkBase);
+  expect(await priorSurvivors(vault, q, current)).toEqual({
+    isWithinInterval: 1,
+  });
+  expect(q.get(id)).toMatchObject({ plan: historical, digest });
+});

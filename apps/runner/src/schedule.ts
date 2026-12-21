@@ -3,6 +3,7 @@ import {
   rankingSchema,
   type Ranking,
 } from "../../../packages/adapters/src/ranking";
+import { forkBase, target } from "../../../packages/contracts/src";
 import type { Queue } from "../../../packages/storage/src/shifts/queue";
 import type { Snapshot } from "../../../packages/storage/src/shifts/registry";
 import { scheduledWork } from "../../../packages/storage/src/shifts/schedule";
@@ -49,13 +50,14 @@ export async function priorSurvivors(
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
+  // Both reviewed plan bases run mutations against the same source tree.
   const earlier = vault.db
-    .query<{ shiftId: string }, [string, number, string]>(
+    .query<{ shiftId: string }, [string, number, string, string]>(
       `SELECT shiftId FROM shifts WHERE shiftId<>? AND ended<=? AND accepted>0
-       AND json_extract(plan,'$.target.baseSha')=?
+       AND json_extract(plan,'$.target.baseSha') IN (?,?)
        ORDER BY created DESC,rowid DESC LIMIT 12`,
     )
-    .all(current.shiftId, current.created, current.plan.target.baseSha);
+    .all(current.shiftId, current.created, target.baseSha, forkBase);
   const results = vault.db.query<Result, [string]>(
     `SELECT slot,ref,bytes FROM shift_results JOIN artifacts ON digest=ref
        WHERE shiftId=? ORDER BY slot LIMIT 600`,
