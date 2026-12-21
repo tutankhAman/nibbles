@@ -6,6 +6,7 @@ import { openVault } from "../../../packages/storage/src/vault";
 import { ledgerSql } from "../../../packages/storage/src/ledger";
 import { shiftSql } from "../../../packages/storage/src/shifts/registry";
 import { Queue, resultSql } from "../../../packages/storage/src/shifts/queue";
+import { AccountedRejection } from "../../../packages/contracts/src/rejection";
 import { Work } from "./work";
 const planner = {
   role: "planner",
@@ -271,4 +272,74 @@ test("a partial provider receipt preserves its evidence and cannot free a second
     work.perform({ ...planner, key: "investigator" }, invoke),
   ).rejects.toThrow("limited");
   expect(calls).toBe(1);
+});
+
+test.each(["meta", "tirion"] as const)(
+  "a rejected %s response settles once across interrupted scope completion",
+  async (provider) => {
+    const { q, v, id, work } = setup();
+    const step =
+      provider === "meta"
+        ? planner
+        : {
+            ...planner,
+            key: "generate",
+            role: "engineer" as const,
+            charge: provider,
+          };
+    const usage = {
+      inputTokens: 79,
+      outputTokens: 0,
+      reasoningTokens: 256,
+      totalTokens: 335,
+    };
+    let calls = 0;
+    const dispatch = async () => {
+      calls++;
+      const failure = new AccountedRejection(provider, usage);
+      failure.message = "private input";
+      throw failure;
+    };
+    await expect(work.perform(step, dispatch)).rejects.toThrow("rejected");
+    const ref = work.ref(step.key)!;
+    expect(v.read(ref)).toEqual({
+      kind: "rejected-model-response",
+      provider,
+      usage,
+    });
+    expect(q.events(id).at(-1)).toMatchObject({
+      outcome: "rejected",
+      resultRef: ref,
+      usage,
+    });
+    q.restart(5040);
+    const next = new Work(q, v, q.move(id, "prepared", 5050), {
+      now: () => 5060,
+    });
+    await expect(next.perform(step, dispatch)).rejects.toThrow("rejected");
+    expect(next.failure).toBe("rejected");
+    expect(calls).toBe(1);
+    expect(q.status()?.totals).toMatchObject({
+      requests: 1,
+      tokens: 335,
+      unknown: 0,
+      reservedRequests: 0,
+      reservedTokens: 0,
+    });
+    expect(JSON.stringify(q.events(id))).not.toContain("private");
+  },
+);
+
+test("a receipt from a different provider cannot release an unknown charge", async () => {
+  const { q, work } = setup();
+  await expect(
+    work.perform(planner, async () => {
+      throw new AccountedRejection("tirion", { totalTokens: 30 });
+    }),
+  ).rejects.toThrow("held");
+  expect(q.status()?.totals).toMatchObject({
+    requests: 0,
+    unknown: 1,
+    reservedTokens: 8192,
+  });
 });

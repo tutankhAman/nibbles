@@ -1,3 +1,4 @@
+import { AccountedRejection } from "../../../packages/contracts/src/rejection";
 import { fingerprint, workAt } from "../../../packages/contracts/src";
 import {
   LeaseLostError,
@@ -11,7 +12,13 @@ import type { Step, Tasks } from "../../../packages/workflows/src/investigate";
 import { usageFor } from "../../../packages/workflows/src/usage";
 
 type Failure =
-  "limited" | "expired" | "busy" | "held" | "exhausted" | "storage";
+  | "limited"
+  | "expired"
+  | "busy"
+  | "held"
+  | "rejected"
+  | "exhausted"
+  | "storage";
 export type WorkOptions = {
   now: () => number;
   signal?: AbortSignal;
@@ -136,7 +143,11 @@ export class Work implements Tasks {
   }
   private settle(
     job: Active,
-    result?: { ref: string; usage: ReturnType<typeof usageFor> },
+    result?: {
+      ref: string;
+      usage: ReturnType<typeof usageFor>;
+      rejected?: boolean;
+    },
   ) {
     const { queue, options, lease } = this;
     const lost = queue.atomic(() => {
@@ -155,7 +166,11 @@ export class Work implements Tasks {
         ...details(job),
         durationMs: now - job.start,
         ...(result
-          ? { outcome: "succeeded", resultRef: result.ref, usage: result.usage }
+          ? {
+              outcome: result.rejected ? "rejected" : "succeeded",
+              resultRef: result.ref,
+              usage: result.usage,
+            }
           : { outcome: job.step.charge ? "inconclusive" : "failed" }),
       });
       if (result) options.boundary?.("before-result", job.step.key);
@@ -174,13 +189,44 @@ export class Work implements Tasks {
     this.options.boundary?.("after-result", job.step.key);
     return this.read<T>(ref);
   }
+  private saveRejection(
+    job: Active,
+    { provider, usage }: AccountedRejection,
+  ): never {
+    this.assertActive();
+    const ref = this.vault.write({
+      kind: "rejected-model-response",
+      provider,
+      usage,
+    });
+    this.settle(job, { ref, usage, rejected: true });
+    this.options.boundary?.("after-result", job.step.key);
+    return this.reject("rejected");
+  }
+  private cached<T>(step: Step, ref: string): T {
+    const value = this.read<T>(ref);
+    if (
+      step.charge &&
+      typeof value === "object" &&
+      value &&
+      "kind" in value &&
+      value.kind === "rejected-model-response"
+    )
+      this.reject("rejected");
+    return value;
+  }
   private async attempt<T>(job: Active, run: () => Promise<T>) {
     this.live = job.claim;
     try {
       let value: T;
       try {
         value = await run();
-      } catch {
+      } catch (error) {
+        if (
+          error instanceof AccountedRejection &&
+          error.provider === job.step.charge
+        )
+          this.saveRejection(job, error);
         this.settle(job);
         if (job.step.charge) this.reject("held");
         if (job.claim.attempt === 3) this.reject("exhausted");
@@ -196,7 +242,8 @@ export class Work implements Tasks {
     try {
       for (;;) {
         const decision = this.begin(step);
-        if (decision.kind === "cached") return this.read<T>(decision.ref);
+        if (decision.kind === "cached")
+          return this.cached<T>(step, decision.ref);
         if (decision.kind !== "claimed") this.reject(decision.kind);
         const result = await this.attempt(decision.active, run);
         if (!result.retry) return result.value;
