@@ -29,7 +29,11 @@ function conflict(value: unknown) {
 
 const raw = { parse: "none" } as const;
 
-export function createApi(sessions: Sessions, bridge: DashboardBridge) {
+export function createApi(
+  sessions: Sessions,
+  bridge: DashboardBridge,
+  onProbe?: (request: Request) => void,
+) {
   const streams = new EventStreams();
   // Eden decodes the response body. A transport Response is not its data type.
   const account = async ({ request }: { request: Request }): Promise<unknown> =>
@@ -141,7 +145,13 @@ export function createApi(sessions: Sessions, bridge: DashboardBridge) {
     )
     .post(
       "/v1/setup",
-      ({ request }) => execute(request, () => write(request, "setup")),
+      ({ request }) =>
+        execute(request, async () => {
+          const action = await write(request, "setup");
+          const type = action.body?.action;
+          if (type === "check" || type === "preflight") onProbe?.(request);
+          return action;
+        }),
       raw,
     );
 }

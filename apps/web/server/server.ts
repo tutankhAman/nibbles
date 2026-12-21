@@ -83,7 +83,8 @@ export function startDashboard(options: DashboardOptions) {
   try {
     if (!bound) throw new Error("Missing port");
     sessions = new Sessions(bound);
-    api = createApi(sessions, options);
+    // The baseline alone can take a minute. Each probe has its own deadline.
+    api = createApi(sessions, options, (request) => server.timeout(request, 0));
   } catch {
     void server.stop(true);
     throw new Error("Dashboard unavailable");

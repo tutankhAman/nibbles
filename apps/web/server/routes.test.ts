@@ -19,23 +19,32 @@ function request(path: string, headers: Record<string, string>, body?: string) {
 
 async function app(
   dispatch: DashboardBridge["dispatch"] = async (input) => input,
+  onProbe?: (request: Request) => void,
 ) {
   const sessions = new Sessions(3757);
   const seen: unknown[] = [];
   const reads: string[] = [];
-  const api = createApi(sessions, {
-    async dispatch(input, signal, active) {
-      seen.push(input);
-      return dispatch(input, signal, active);
+  const api = createApi(
+    sessions,
+    {
+      async dispatch(input, signal, active) {
+        seen.push(input);
+        return dispatch(input, signal, active);
+      },
+      reader(id) {
+        reads.push(id);
+        return {
+          status: async () => ({
+            shiftId,
+            ended: 1,
+            latest: recording.at(-1)!,
+          }),
+          events: async (after, limit) => recording.slice(after, after + limit),
+        };
+      },
     },
-    reader(id) {
-      reads.push(id);
-      return {
-        status: async () => ({ shiftId, ended: 1, latest: recording.at(-1)! }),
-        events: async (after, limit) => recording.slice(after, after + limit),
-      };
-    },
-  });
+    onProbe,
+  );
   const raw = async (req: Request) => api.fetch(req);
   const code = sessions.issue();
   const pair = () =>
@@ -61,6 +70,30 @@ async function app(
     );
   return { seen, reads, raw, pair, auth, get, post };
 }
+
+test("extend the connection only for authorized setup probes with a parsed body", async () => {
+  const probes: Request[] = [];
+  const { get, post } = await app(undefined, (req) => probes.push(req));
+  const path = "/v1/setup";
+  const check = { action: "check" };
+  expect((await post(path, check, { origin: "null" })).status).toBe(403);
+  expect((await post(path + "?bad", check)).status).toBe(400);
+  expect((await post(path, null)).status).toBe(400);
+  expect((await post(path, { action: "account" })).status).toBe(200);
+  expect((await get("/v1/status")).status).toBe(200);
+  expect(
+    (await post("/v1/shifts", { key: "request-123", settings: {} })).status,
+  ).toBe(200);
+  expect(probes).toHaveLength(0);
+  for (const action of ["check", "preflight"]) {
+    expect((await post(path, { action })).status).toBe(200);
+    expect(probes).toHaveLength(1);
+    const req = probes.pop()!;
+    expect(req.url).toBe(origin + path);
+    expect(req.method).toBe("POST");
+    expect(req.bodyUsed).toBe(true);
+  }
+});
 
 test("translate all read endpoints to exact RPC operations", async () => {
   const { get, seen } = await app();
