@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { fingerprint } from "../../../../packages/contracts/src";
-import { deliver } from "./delivery";
+import { deliver, job } from "./delivery";
 import { sandbox } from "./sandbox";
 
 test("dispatch only after durable intent and pin the exact witnessed PR", async () => {
@@ -194,4 +194,46 @@ test("a failed intent transaction cannot dispatch and a changed head between pus
     state: "conflict",
   });
   expect(remote.create).not.toHaveBeenCalled();
+});
+
+test("a delayed preflight cannot dispatch once another worker blocks the same publication", async () => {
+  const { work, remote, change, queue, shiftId } = await sandbox();
+  const entered = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  remote.inspect.mockImplementationOnce(async () => {
+    entered.resolve();
+    await finish.promise;
+    return { state: "absent" as const };
+  });
+  const pending = deliver(work, change, remote);
+  await entered.promise;
+  remote.authorize.mockRejectedValueOnce(Error("private"));
+  expect(await deliver(work, change, remote)).toMatchObject({
+    state: "blocked",
+  });
+  finish.resolve();
+  await expect(pending).rejects.toThrow("Publication changed");
+  expect(queue.ledger.intent(shiftId, "0.fork.0.push")).toBeUndefined();
+  expect(remote.push).not.toHaveBeenCalled();
+});
+
+test("a delayed preflight error cannot hide another worker's admitted push", async () => {
+  const { work, remote, change, current, queue } = await sandbox();
+  const entered = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<never>();
+  remote.inspect.mockImplementationOnce(() => {
+    entered.resolve();
+    return finish.promise;
+  });
+  const pending = deliver(work, change, remote);
+  await entered.promise;
+  const intent = job(current(), "push");
+  expect(
+    queue.ledger.begin({ ...intent, now: 1400, deadline: work.lease.deadline })
+      .kind,
+  ).toBe("claimed");
+  finish.reject(Error("private"));
+  await expect(pending).rejects.toThrow("Publication changed");
+  expect(current().state).toBe("prepared");
+  expect(remote.push).not.toHaveBeenCalled();
 });

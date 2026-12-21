@@ -126,13 +126,18 @@ class Delivery {
       return this.settle(entry, method, seen);
     }
     const seen = await this.witness().catch(() => undefined);
-    work.assertActive(false);
-    if (!seen)
-      return this.book.mark(lease, entry, options.now(), { state: "blocked" });
-    if (!allowed(entry, method, seen))
-      return this.book.mark(lease, entry, options.now(), blocked(entry, seen));
     const claim = queue.atomic(() => {
+      const current = this.book.current(work.assertActive(false));
+      if (
+        !current ||
+        fingerprint(current) !== fingerprint(entry) ||
+        queue.ledger.intent(entry.shiftId, request.jobId)
+      )
+        throw Error("Publication changed");
       const now = options.now();
+      if (!seen) return this.book.mark(lease, entry, now, { state: "blocked" });
+      if (!allowed(entry, method, seen))
+        return this.book.mark(lease, entry, now, blocked(entry, seen));
       const admission = queue.ledger.begin({
         ...request,
         now,
@@ -154,6 +159,7 @@ class Delivery {
       });
       return admission.claim;
     });
+    if ("state" in claim) return claim;
     return work.external(claim, async () => {
       try {
         if (method === "push") await remote.push(this.change, this.id);
