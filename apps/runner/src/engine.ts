@@ -358,6 +358,10 @@ export class Engine {
       return;
     }
     if (current.desired === "pause") return;
+    if (failure === "rejected") {
+      this.queue.settle(lease, now, { reason: "model" });
+      return;
+    }
     if (error instanceof DurableStateError) {
       this.queue.move(id, "incompatible", now);
       return;

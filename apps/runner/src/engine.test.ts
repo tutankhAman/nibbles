@@ -7,6 +7,7 @@ import { openVault } from "../../../packages/storage/src/vault";
 import { example } from "../../../packages/workflows/src/bundle/example";
 import { DurableStateError } from "../../../packages/workflows/src/durable";
 import { migrations } from "./scope";
+import { AccountedRejection } from "../../../packages/contracts/src/rejection";
 import { Engine, type Machine, type Unit } from "./engine";
 
 const teardown = new Set<() => Promise<void>>();
@@ -651,4 +652,42 @@ test("a stopped worker cannot trigger an additional recovery on late failure", a
   expect(q.get(shiftId)).toMatchObject({ state: "partial", reason: "user" });
   expect(reaps).toBe(1);
   expect(q.events(shiftId).some((e) => e.kind === "recovery")).toBeFalse();
+});
+
+test("one accounted model rejection blocks only its own scope", async () => {
+  const { q, e } = fixture({
+    async prepare() {
+      return async (work, drain) => {
+        await work.perform(
+          {
+            key: "planner",
+            role: "planner",
+            summary: "Choose ranking focus",
+            input: {},
+            charge: "meta",
+          },
+          async () => {
+            if (work.scope.module === "isLeapYear")
+              throw new AccountedRejection("meta", { totalTokens: 335 });
+            return { content: "boundary", usage: { totalTokens: 199 } };
+          },
+        );
+        return recorded(work, drain);
+      };
+    },
+  });
+  await e.boot();
+  const { shiftId: id } = e.start("go", {
+    ...plan,
+    mode: "shift",
+    modules: ["isLeapYear", "isWithinInterval"],
+  });
+  await e.idle();
+  expect(q.status(id)).toMatchObject({
+    state: "partial",
+    accepted: 1,
+    blocked: 1,
+    totals: { requests: 2, tokens: 534, unknown: 0 },
+  });
+  expect(q.results(id)[0]).toMatchObject({ reason: "model" });
 });
