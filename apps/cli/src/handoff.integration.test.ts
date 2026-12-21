@@ -69,6 +69,15 @@ for (const [name, response] of Object.entries({
   redirect: () => new Response(null, { status: 302 }),
   oversized: () => reply("isAfter" + " ".repeat(70000)),
   malformed: () => reply({ text: key }),
+  refused: () =>
+    Response.json({
+      choices: [
+        {
+          message: { role: "assistant", content: "isAfter", refusal: "" },
+          finish_reason: "stop",
+        },
+      ],
+    }),
   truncated: () => reply("isAfter", "length"),
   error: () => new Response(key, { status: 429 }),
   thrown: () => {

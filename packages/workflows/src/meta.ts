@@ -89,11 +89,18 @@ export function createMetaProvider(
     supports: ["text"],
     async generate(request) {
       try {
-        const { content, usage } = await provider.generate({
-          ...request,
-          maxOutputTokens: Math.min(request.maxOutputTokens ?? 256, 256),
-        });
-        if (typeof content !== "string" || content.includes(key))
+        const { content, usage, decline, truncation } = await provider.generate(
+          {
+            ...request,
+            maxOutputTokens: Math.min(request.maxOutputTokens ?? 256, 256),
+          },
+        );
+        if (
+          decline ||
+          truncation ||
+          typeof content !== "string" ||
+          content.includes(key)
+        )
           throw new Error("Unsafe content");
         return { content, usage };
       } catch {
