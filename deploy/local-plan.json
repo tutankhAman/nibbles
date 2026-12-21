@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "target": {
+    "owner": "tutankhAman",
+    "repo": "date-fns",
+    "repoId": 1505279071,
+    "branch": "main",
+    "baseSha": "a9739fb3e5384a810e90d7376446f6d84ecc5029",
+    "sonarProject": "tutankhAman_date-fns"
+  },
+  "modules": [
+    "isWithinInterval",
+    "differenceInDays"
+  ],
+  "mode": "shift",
+  "output": "local",
+  "durationSec": 600,
+  "requestLimit": 6,
+  "prLimit": 0,
+  "timezones": [
+    "UTC"
+  ],
+  "tokenLimit": 512000
+}

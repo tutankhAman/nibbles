@@ -30,6 +30,8 @@ The [first check](recorded.json) came before SonarQube populated the commit and 
 
 **Needs review.** The workflow failure blocked readiness. It supplied no actionable issue on the new lines, so the runner issued no repair request. Check the latest head on GitHub before reviewing any later revision.
 
+An independent Chromium run used the project's Playwright 1.60.0, Vitest 5.0.1 and the official Ubuntu 24.04 ARM64 Playwright image (`mcr.microsoft.com/playwright@sha256:9bd26ad900bb5e0f4dee75839e957a89ae89c2b7ab1e76050e559790e946b948`). All 253 test files passed with networking disabled outside the container. The base passed 3,149 tests and the draft passed 3,150, with 18 skipped in each. This separate check did not clear the failed hosted job.
+
 ## Reproduce the proof
 
 Verify the evidence chain without network access after the frozen install. Then [prepare the cache](../../README.md#replay-without-api-keys) for the Docker replay.
