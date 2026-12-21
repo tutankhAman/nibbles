@@ -14,6 +14,7 @@ const clients = new Set([
   "pause",
   "resume",
   "end",
+  "checks",
   "events",
   "export",
 ]);

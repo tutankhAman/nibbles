@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { checksSchema } from "../publish/summary";
 import {
   canonicalJson,
   eventSchema,
@@ -44,6 +45,7 @@ const commands = z.enum(["pause", "resume", "end"]);
 const request = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("health") }),
   z.strictObject({ op: z.literal("status"), shiftId: shiftId.optional() }),
+  z.strictObject({ op: z.literal("checks"), shiftId }),
   z.strictObject({ op: z.literal("history"), offset: count, limit }),
   z.strictObject({ op: z.literal("events"), shiftId, after: count, limit }),
   z.strictObject({ op: z.literal("start"), plan: planSchema, key }),
@@ -158,6 +160,7 @@ const replies = {
     pid: z.int().positive(),
   }),
   status: status.nullable(),
+  checks: checksSchema,
   history: z.array(snapshot).max(300),
   events: z.array(timeline).max(300),
   start: receipt,

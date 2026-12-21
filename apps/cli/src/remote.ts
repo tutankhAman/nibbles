@@ -1,3 +1,5 @@
+import type { Gate } from "../../../packages/adapters/src/gate";
+import type { Checks } from "../../runner/src/publish/summary";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import {
   eventSchema,
@@ -25,6 +27,7 @@ export const remoteHelp = [
   "  health | status [id] | history",
   "  start --live [--module name | --plan path] [--key k]",
   "  pause|resume|end <id> [--revision n] [--key k]",
+  "  checks <id>",
   "  events <id> [--after n] [--limit n]",
   "  export <id>   (JSONL)",
   "  Add --json for machine-readable output.",
@@ -138,6 +141,9 @@ async function parse(io: Io, argv: string[]): Promise<RequestData> {
     case "resume":
     case "end":
       return control(io, op, args);
+    case "checks":
+      requireValid(args.length === 1);
+      return { op, shiftId };
     case "events": {
       const options = flags(args.slice(1), ["--after", "--limit"]);
       return {
@@ -176,6 +182,31 @@ async function exportEvents(io: Io, argv: string[]) {
   return 0;
 }
 
+function gateLines(label: string, gate: Gate) {
+  return [
+    label + " · " + gate.status,
+    ...gate.checks.map((check) => "  " + check.name + " · " + check.status),
+    "  SonarQube · " + gate.sonar.status + " · " + gate.sonar.url,
+  ];
+}
+function publications({ shiftId, output, publications }: Checks) {
+  if (!publications.length)
+    return [
+      shiftId +
+        " · " +
+        (output === "local" ? "Local-only shift" : "No drafts recorded"),
+    ];
+  return publications.flatMap((row) => [
+    [row.module, row.timezone, "Revision " + (row.round + 1), row.head].join(
+      " · ",
+    ),
+    ...(row.url ? [row.url] : []),
+    ...(row.gate
+      ? gateLines("Recorded", row.gate)
+      : ["Recorded · " + row.state]),
+  ]);
+}
+
 type Result = Reply<RequestData>;
 function lines(data: Result): string[] {
   if (!data) return ["No shifts yet"];
@@ -187,6 +218,7 @@ function lines(data: Result): string[] {
         : `${item.shiftId} · ${item.state} · ${item.accepted}/${item.planned} scopes accepted`,
     );
   }
+  if ("publications" in data) return publications(data);
   if ("pid" in data)
     return [
       `Runner · PID ${data.pid} · ${data.live ? "live" : "stopped"} · ${data.ready ? "ready" : "not ready"}`,
