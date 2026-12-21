@@ -42,57 +42,66 @@ function waitForRetry(signal: AbortSignal, ms: number): Promise<void> {
   });
 }
 
-function createBatch(options: WatchOptions) {
-  const { signal, batchMs = 70 } = options;
+function createBatch(options: WatchOptions, after: number) {
+  const { signal, batchMs = 70, retryMs = 1000 } = options;
+  let target = after;
+  let closed = signal.aborted;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let running: Promise<void> | undefined;
-  let queued = false;
-  let closed = false;
+  let active: Promise<void> | undefined;
 
-  async function drain(): Promise<void> {
-    try {
-      do {
-        queued = false;
-        await refreshOnce(options);
-      } while (queued && !closed && !signal.aborted);
-    } finally {
-      running = undefined;
-    }
-  }
-
-  function commit(): void {
-    if (closed || signal.aborted) return;
-    if (running) {
-      queued = true;
-      return;
-    }
-    if (timer !== undefined) return;
+  function schedule(delay: number) {
     timer = setTimeout(() => {
       timer = undefined;
-      if (!closed && !signal.aborted) running = drain();
-    }, batchMs);
+      if (!closed) active = Promise.resolve().then(run);
+    }, delay);
   }
 
-  function close(): void {
+  async function run() {
+    try {
+      while (!closed) {
+        const minimum = target;
+        const cursor = await refreshOnce(options, minimum);
+        if (closed) return;
+        // Commits can advance the target while refreshOnce is pending.
+        if (cursor === undefined) {
+          if (target > minimum) continue;
+          schedule(retryMs);
+          return;
+        }
+        if (cursor >= target) {
+          target = cursor;
+          return;
+        }
+      }
+    } finally {
+      active = undefined;
+    }
+  }
+
+  function commit(cursor: number) {
+    if (closed || cursor <= target) return;
+    target = cursor;
+    if (!active && timer === undefined) schedule(batchMs);
+  }
+
+  function close() {
     closed = true;
-    queued = false;
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
     signal.removeEventListener("abort", close);
   }
 
-  signal.addEventListener("abort", close, { once: true });
-  return {
-    commit,
-    async stop(): Promise<void> {
-      close();
-      await running;
-    },
-  };
+  async function stop() {
+    close();
+    await active;
+  }
+
+  if (!closed) signal.addEventListener("abort", close, { once: true });
+  return { commit, stop };
 }
 
 async function followOnce(options: WatchOptions, after: number) {
-  const batch = createBatch(options);
+  const batch = createBatch(options, after);
   try {
     return await options.follow(
       options.id,

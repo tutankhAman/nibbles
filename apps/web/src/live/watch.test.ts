@@ -280,6 +280,86 @@ for (const reason of ["resync", "disconnected"] as const) {
   }
 }
 
+for (const failure of ["throws", "undefined", "stale"] as const) {
+  test(`commit refresh retries while the stream stays open after ${failure}`, async () => {
+    const finish = deferred<void>();
+    const recovered = deferred<void>();
+    let reads = 0;
+    const { controller, run, refreshes, follows, states } = setup({
+      follow: async (_id, _after, _signal, commit) => {
+        commit(51);
+        commit(52);
+        await finish.promise;
+        return { reason: "expired", cursor: 52 };
+      },
+      refresh: async () => {
+        if (++reads === 1) {
+          if (failure === "throws") throw new Error("refresh failed");
+          return failure === "stale" ? 51 : undefined;
+        }
+        recovered.resolve();
+        return 52;
+      },
+      retryMs: 1,
+      batchMs: 1,
+    });
+    const running = run();
+    try {
+      await Promise.race([
+        recovered.promise,
+        delay(1000).then(() => {
+          throw new Error("commit refresh was not retried");
+        }),
+      ]);
+      await delay(10);
+      expect(states).toEqual(["stale", "connected"]);
+      expect(follows()).toBe(1);
+      expect(refreshes()).toBe(2);
+    } finally {
+      controller.abort();
+      finish.resolve();
+      await running;
+    }
+  });
+}
+
+test("expired stream clears a scheduled commit refresh retry", async () => {
+  const finish = deferred<void>();
+  const failed = deferred<void>();
+  const { controller, run, refreshes, follows } = setup({
+    follow: async (_id, _after, _signal, commit) => {
+      commit(52);
+      await finish.promise;
+      return { reason: "expired", cursor: 52 };
+    },
+    refresh: async () => {
+      failed.resolve();
+      throw new Error("refresh failed");
+    },
+    retryMs: 30,
+    batchMs: 1,
+  });
+  const running = run();
+  try {
+    await Promise.race([
+      failed.promise,
+      delay(1000).then(() => {
+        throw new Error("commit refresh did not run");
+      }),
+    ]);
+    await Promise.resolve();
+    finish.resolve();
+    await running;
+    await delay(60);
+    expect(follows()).toBe(1);
+    expect(refreshes()).toBe(1);
+  } finally {
+    controller.abort();
+    finish.resolve();
+    await running;
+  }
+});
+
 test("abort after commit cancels the pending debounce and all future refreshes", async () => {
   const watcher = setup({
     follow: async (_, __, ___, commit) => {
