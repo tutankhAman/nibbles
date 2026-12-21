@@ -1207,3 +1207,39 @@ test("a blocked fork check before any write allows a fresh approved shift to ret
       ),
   ).toBeTrue();
 });
+
+test("historical paused shifts reject resume idempotently but allow explicit end", () => {
+  const { q, v } = fixture();
+  const { shiftId, revision } = q.start("original", plan, 100000);
+  const original = { ...plan, target };
+  const digest = fingerprint(original);
+  v.db
+    .query("UPDATE shifts SET plan=?, digest=? WHERE shiftId=?")
+    .run(JSON.stringify(original), digest, shiftId);
+  q.act("pause", shiftId, "pause", revision, 100001);
+  q.move(shiftId, "boundary", 100002);
+  q.restart(100003);
+
+  const paused = q.get(shiftId);
+  expect(paused).toMatchObject({ state: "paused", digest });
+  const before = q.events(shiftId);
+  const resume = (at: number) =>
+    q.act("resume", shiftId, "resume", paused.revision, at);
+  const conflict = resume(100004);
+  expect(conflict).toEqual({
+    kind: "conflict",
+    shiftId,
+    state: "paused",
+    revision: paused.revision,
+  });
+  expect(q.get(shiftId)).toEqual(paused);
+  expect(q.events(shiftId)).toEqual(before);
+
+  q.act("end", shiftId, "end", paused.revision, 100005);
+  const ended = q.move(shiftId, "finish", 100006);
+  expect(ended).toMatchObject({ state: "partial", reason: "user" });
+  const after = q.events(shiftId);
+  expect(resume(100007)).toEqual(conflict);
+  expect(q.get(shiftId)).toEqual(ended);
+  expect(q.events(shiftId)).toEqual(after);
+});
