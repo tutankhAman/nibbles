@@ -92,3 +92,50 @@ test("rejects repeated titles and validates the actual Git context lines", async
   );
   expect(() => regenerate(entries, originalTest, source)).toThrow();
 });
+
+test("the fork formatter can move a trailing comma from the call to the interval literal", async () => {
+  const diff = await Bun.file(
+    new URL("../../../../examples/interval/test.patch", import.meta.url),
+  ).text();
+  const before = parseAppend(
+    diff,
+    "pkgs/core/src/isWithinInterval/test.ts",
+  )!.block;
+  const after = before.replace(
+    `isWithinInterval(
+      1704067201001,
+      { start: 1704067200000, end: 1704067201000 },
+    ),`,
+    `isWithinInterval(1704067201001, {
+      start: 1704067200000,
+      end: 1704067201000,
+    }),`,
+  );
+  expect(before).not.toBe(after);
+  expect(() => checkFormat("", before, after)).not.toThrow();
+  for (const bad of [
+    after.replace("1000,", "1000,,"),
+    after.replace("1001,", "1001"),
+    after.replace("false);", "false, ,);"),
+    after.replace("() =>", "(,) =>"),
+    after.replace("1001,", "1002,"),
+  ])
+    expect(() => checkFormat("", before, bad)).toThrow();
+});
+
+test("formatting cannot add or remove a sparse array hole or change expression syntax", () => {
+  const block = "expect(f([1, 2], [])).toBe(true);\n";
+  expect(() =>
+    checkFormat("", block, block.replace("2]", "2,]")),
+  ).not.toThrow();
+  for (const bad of [
+    block.replace("2]", "2,,]"),
+    block.replace("[]", "[,]"),
+    block.replace("1,", "1,,"),
+    block.replace("2]", ",]"),
+    block.replace("true", "tr ue"),
+  ]) {
+    expect(() => checkFormat("", block, bad)).toThrow();
+    expect(() => checkFormat("", bad, block)).toThrow();
+  }
+});

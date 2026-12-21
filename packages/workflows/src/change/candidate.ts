@@ -64,9 +64,18 @@ export function regenerate(entries: Entry[], original: string, source: string) {
   return candidate;
 }
 
-// Quoted titles must be byte identical, including spaces inside the string.
+const parser = new Bun.Transpiler({ loader: "ts" });
 function tokens(block: string) {
-  return JSON.stringify(block.match(/"[^"\n\r]*"|[A-Za-z0-9_$]+|=>|\S/g));
+  parser.scan(block);
+  // Preserve string literals and array holes. Only a single comma after a
+  // rendered value immediately before a closing delimiter is optional.
+  const parts = block.match(/"[^"\n\r]*"|[A-Za-z0-9_$]+|=>|\S/g) ?? [];
+  return JSON.stringify(
+    parts.filter((token, i) => {
+      if (token !== "," || ![")", "]", "}"].includes(parts[i + 1])) return true;
+      return !/^(?:\d+|true|false|[)\]}])$/.test(parts[i - 1]);
+    }),
+  );
 }
 export function checkFormat(
   original: string,
