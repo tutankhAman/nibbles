@@ -16,6 +16,7 @@ function entry(raw: unknown) {
     study,
     mutation: finding.mutation,
     patch: finding.patch,
+    proof: finding.proof,
     proposal: proposal.proposal,
   };
 }

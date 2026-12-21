@@ -14,6 +14,7 @@ export const sha = z.string().regex(/^[a-f0-9]{40}$/);
 const proof = z.strictObject({
   mutationId: hash,
   studyDigest: hash,
+  proofDigest: hash,
   patchId: hash,
   testId: hash,
   proposal: proposalSchema,
@@ -42,7 +43,7 @@ const record = z.strictObject({
 });
 export type Change = z.infer<typeof record>;
 
-function safeDetail(module: string, detail: string) {
+export function safeDetail(module: string, detail: string) {
   if (detail === "Added assertion failed") return true;
   const frame = /^src\/(\w+)\/test\.ts:[1-9]\d*:[1-9]\d* · (.+)$/.exec(detail);
   if (!frame || frame[1] !== module) return false;

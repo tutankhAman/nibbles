@@ -25,6 +25,7 @@ async function exampleChange(): Promise<Change> {
     proofs: entries.map(({ study, mutation, patch, proposal }) => ({
       mutationId: mutation.id,
       studyDigest: fingerprint(study),
+      proofDigest: fingerprint(study.finding!.proof),
       patchId: patch.id,
       testId: patch.testId,
       proposal,
