@@ -1,0 +1,64 @@
+import { expect, test } from "bun:test";
+import { target, planSchema, trialPlan, workAt, workCount } from "./index";
+
+test("a bounded trial needs one scope and no GitHub permissions", () => {
+  const plan = trialPlan("isWithinInterval");
+  expect(plan).toMatchObject({
+    mode: "trial",
+    output: "local",
+    target,
+    timezones: ["UTC"],
+    durationSec: 300,
+    requestLimit: 3,
+    prLimit: 0,
+  });
+  expect(workCount(plan)).toBe(1);
+  for (const change of [
+    { timezones: [] },
+    { timezones: ["UTC", "Pacific/Apia"] },
+    { output: "draft", prLimit: 1 },
+    { durationSec: 301 },
+    { tokenLimit: 0 },
+    { requestLimit: 4 },
+    { shiftId: crypto.randomUUID() },
+    { extra: true },
+  ])
+    expect(planSchema.safeParse({ ...plan, ...change }).success).toBe(false);
+});
+
+test("each calendar observation has a stable index and unrelated modules run once", () => {
+  const plan = planSchema.parse({
+    ...trialPlan("add"),
+    mode: "shift",
+    modules: ["add", "isAfter", "differenceInDays"],
+    timezones: ["UTC", "America/New_York", "Australia/Lord_Howe"],
+    regionalModules: ["differenceInDays", "add"],
+  });
+  expect(workCount(plan)).toBe(7);
+  expect(workAt(plan, 1)).toEqual({ module: "isAfter", timezone: "UTC" });
+  expect(workAt(plan, 3)).toEqual({
+    module: "differenceInDays",
+    timezone: "America/New_York",
+  });
+  expect(workAt(plan, 6)).toEqual({
+    module: "add",
+    timezone: "Australia/Lord_Howe",
+  });
+  for (const slot of [7, -1, NaN, 1.1])
+    expect(() => workAt(plan, slot)).toThrow();
+  for (const change of [
+    { timezones: ["UTC", "utc"] },
+    { timezones: ["bad/timezone"] },
+    { regionalModules: ["unknown"] },
+    { regionalModules: [] },
+    { regionalModules: ["add", "add"] },
+    { output: "draft", prLimit: 0 },
+  ])
+    expect(planSchema.safeParse({ ...plan, ...change }).success).toBe(false);
+  const all = planSchema.parse({ ...plan, regionalModules: undefined });
+  expect(workCount(all)).toBe(9);
+  expect(workAt(all, 8)).toEqual({
+    module: "differenceInDays",
+    timezone: "Australia/Lord_Howe",
+  });
+});
