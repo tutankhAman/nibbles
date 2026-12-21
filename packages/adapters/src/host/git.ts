@@ -7,7 +7,8 @@ import {
   readFile,
 } from "node:fs/promises";
 import { dirname, resolve, join } from "node:path";
-import { execute, minimalEnv, type Execute } from "./execute";
+import { setTimeout as delay } from "node:timers/promises";
+import { execute, minimalEnv, type Execute, type Result } from "./execute";
 import { validateOwner } from "./workers";
 import { forkBase, target } from "../../../contracts/src";
 
@@ -71,7 +72,7 @@ async function checkRepo(install: Installation) {
   await checkMetadata(install.gitDir);
 }
 
-async function run(
+async function invoke(
   { root, gitDir }: Installation,
   { signal, exec = execute }: HostOptions,
   ...args: string[]
@@ -113,8 +114,20 @@ async function run(
     timeoutMs: 120_000,
   });
   signal?.throwIfAborted();
+  return result;
+}
+
+function output(result: Result, raw = false) {
   if (result.code !== 0) throw new Error("Git command failed");
-  return args.includes("-z") ? result.stdout : result.stdout.trim();
+  return raw ? result.stdout : result.stdout.trim();
+}
+
+async function run(
+  install: Installation,
+  options: HostOptions,
+  ...args: string[]
+) {
+  return output(await invoke(install, options, ...args), args.includes("-z"));
 }
 
 export async function verifyTarget(
@@ -136,23 +149,75 @@ export async function verifyTarget(
     throw new Error("Git verification failed");
 }
 
+const accessPrefixes = [origin, origin + "/"].map(
+  (url) => `fatal: unable to access '${url}': `,
+);
+const transportErrors = new Set([
+  "Could not resolve host: github.com",
+  "Recv failure: Connection reset by peer",
+  "Connection timed out",
+  "The requested URL returned error: 502",
+  "The requested URL returned error: 503",
+  "The requested URL returned error: 504",
+  "GnuTLS recv error (-110): The TLS connection was non-properly terminated.",
+  "gnutls_handshake() failed: The TLS connection was non-properly terminated.",
+]);
+
+// A single Git HTTPS diagnostic for the configured origin, with no partial refs.
+function transient({ code, stdout, stderr }: Result) {
+  if (code !== 128 || stdout !== "" || typeof stderr !== "string") return false;
+  const prefix = accessPrefixes.find((start) => stderr.startsWith(start));
+  if (!prefix) return false;
+  const reason = stderr.slice(prefix.length).replace(/\r?\n$/, "");
+  return (
+    transportErrors.has(reason) ||
+    /^(?:Connection|Operation) timed out after \d{1,9} milliseconds(?: with 0 bytes received)?$/.test(
+      reason,
+    ) ||
+    /^Failed to connect to github\.com port 443(?: after \d{1,9} ms)?: Connection timed out$/.test(
+      reason,
+    )
+  );
+}
+
+const retries = [
+  [2, 300],
+  [3, 1000],
+] as const;
+type ForkTipOptions = HostOptions & {
+  onRetry?: (attempt: 2 | 3, delayMs: 300 | 1000) => void | Promise<void>;
+};
+
 // FETCH_HEAD is shared by all callers. Check main using this process's response.
 export async function verifyForkTip(
   install: Installation,
-  options: HostOptions,
+  options: ForkTipOptions,
 ) {
   if (options.offline) throw Error("Git offline");
+  const { onRetry, signal } = options;
   const branch = "refs/heads/main";
-  const tip = await run(
-    install,
-    options,
-    "ls-remote",
-    "--exit-code",
-    "--refs",
-    origin,
-    branch,
-  );
-  if (tip !== `${forkBase}\t${branch}`) invalid();
+  const read = () =>
+    invoke(
+      install,
+      options,
+      "ls-remote",
+      "--exit-code",
+      "--refs",
+      origin,
+      branch,
+    );
+  let tip = await read();
+  // Only the pre-charge caller opts in by recording each retry before dispatch.
+  if (onRetry) {
+    for (const [attempt, delayMs] of retries) {
+      if (!transient(tip)) break;
+      await delay(delayMs, undefined, { signal });
+      signal?.throwIfAborted();
+      await onRetry(attempt, delayMs);
+      tip = await read();
+    }
+  }
+  if (output(tip) !== `${forkBase}\t${branch}`) invalid();
 }
 
 // The reviewed blobs differ only at line 7 (ubuntu-latest → ubuntu-24.04).
