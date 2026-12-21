@@ -128,3 +128,30 @@ test("pending, missing and stale evidence remain individually visible", async ()
   ports.cloud.row.commit.sha = merge;
   expect((await readGate(expected, ports)).status).toBe("stale");
 });
+
+test("computing a merge for an unchanged draft defers the gate for a fresh read", async () => {
+  const ports = fixture();
+  let calls = 0;
+  const github = async (path: string) => {
+    const data = await ports.github(path);
+    if (path === "pulls/1" && calls++ === 0)
+      return { ...ports.gh.pull, merge_commit_sha: null };
+    return data;
+  };
+  const result = await readGate(expected, { ...ports, github });
+  expect(result.status).toBe("missing");
+  expect(result.sonar.findings).toEqual([]);
+  expect((await readGate(expected, { ...ports, github })).status).toBe("ready");
+});
+test("a new merge does not make a moved draft retryable", async () => {
+  const ports = fixture();
+  Object.assign(ports.gh.pull, { merge_commit_sha: null });
+  const sonar = async (path: string) => {
+    Object.assign(ports.gh.pull, {
+      merge_commit_sha: merge,
+      head: { ...ports.gh.pull.head, sha: "a".repeat(40) },
+    });
+    return ports.sonar(path);
+  };
+  expect((await readGate(expected, { ...ports, sonar })).status).toBe("stale");
+});

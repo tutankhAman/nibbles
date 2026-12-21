@@ -119,7 +119,10 @@ export async function readGate(
       checked(ports.sonar),
       ready ? lines : undefined,
     ).catch(() => empty("unavailable"));
-    if (snapshot(await github(path), e) !== merge) return blocked("stale");
+    const current = snapshot(await github(path), e);
+    // GitHub can finish computing the merge during this read. Fetch its checks on the next poll.
+    if (merge === null && current) return blocked("missing");
+    if (current !== merge) return blocked("stale");
     return report(result.checks, sonar);
   } catch {
     return blocked("unavailable");
