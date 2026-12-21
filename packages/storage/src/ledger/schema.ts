@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS ledger_attempts (
   estimated_micros INTEGER,
   covered_micros INTEGER,
   UNIQUE(shift_id, job_id, attempt),
+  CHECK((coalesce(charge IN ('meta','tirion'),0)) = (max_tokens > 0)),
   CHECK(started_at <= seen AND started_at < expires AND expires <= deadline),
   CHECK((state = 'done') = (ref IS NOT NULL)),
   CHECK(state != 'held' OR charge IS NOT NULL),
@@ -35,6 +36,8 @@ CREATE TABLE IF NOT EXISTS ledger_attempts (
 
 CREATE UNIQUE INDEX IF NOT EXISTS ledger_one_live_job
   ON ledger_attempts(shift_id, job_id) WHERE state != 'failed';
+CREATE INDEX IF NOT EXISTS ledger_reservations
+  ON ledger_attempts(shift_id) WHERE charge IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ledger_leases
   ON ledger_attempts(shift_id, expires) WHERE state = 'active';
 `;

@@ -1,7 +1,18 @@
 import type { Database } from "bun:sqlite";
+import {
+  allowed,
+  balance,
+  commitResult,
+  count,
+  reservation,
+  type Charge,
+  type Limits,
+  type Reservation,
+  type Totals,
+  type Usage,
+} from "./budget";
 export { ledgerSql } from "./schema";
-
-export type Limits = { requests: number; tokens: number; prs: number };
+export type { Charge, Limits, Totals, Usage } from "./budget";
 export type Claim = {
   shiftId: string;
   jobId: string;
@@ -13,13 +24,15 @@ type Input = {
   jobId: string;
   digest: string;
   now: number;
+  charge?: Charge;
+  maxTokens?: number;
   deadline: number;
 };
 type Admission =
   | { kind: "claimed"; claim: Claim }
   | { kind: "cached"; ref: string }
   | { kind: "busy" | "held" | "exhausted" | "expired" | "limited" };
-type Attempt = {
+type Attempt = Reservation & {
   generation: number;
   attempt: number;
   digest: string;
@@ -39,14 +52,23 @@ function text(value: string) {
   )
     throw Error("Invalid ledger identifier");
 }
-function count(value: number) {
-  if (!Number.isSafeInteger(value) || value < 0)
-    throw Error("Invalid ledger count");
-}
 function time(value: number) {
   count(value);
   if (value > 8_640_000_000_000_000) throw Error("Invalid ledger timestamp");
 }
+function sameJob(previous: Attempt, input: Input, cost: Reservation) {
+  if (
+    previous.digest !== input.digest ||
+    previous.deadline !== input.deadline ||
+    previous.charge !== cost.charge ||
+    previous.maxTokens !== cost.maxTokens
+  )
+    throw Error("Job identity changed");
+}
+
+const releaseSql =
+  "UPDATE ledger_attempts SET state=CASE WHEN charge IS NULL THEN 'failed' ELSE 'held' END,seen=MAX(seen,?)";
+
 function expiry(now: number, deadline: number) {
   return Math.min(now + 30_000, deadline);
 }
@@ -93,7 +115,7 @@ export class Ledger {
     return this.db
       .query<Attempt, [string, string]>(
         `
-      SELECT generation,attempt,digest,state,deadline,seen,expires,ref
+      SELECT generation,attempt,digest,state,deadline,seen,expires,ref,charge,max_tokens AS maxTokens
       FROM ledger_attempts WHERE shift_id=? AND job_id=? ORDER BY attempt DESC LIMIT 1
     `,
       )
@@ -105,31 +127,44 @@ export class Ledger {
     return this.latest(shiftId, jobId)?.ref ?? undefined;
   }
 
+  totals(shiftId: string): Totals {
+    this.limits(shiftId);
+    const { overrun: _, ...totals } = balance(this.db, shiftId);
+    return totals;
+  }
+
+  private prior(input: Input, cost: Reservation): Admission | number {
+    const { shiftId, jobId, now, deadline } = input;
+    const previous = this.latest(shiftId, jobId);
+    if (!previous) return now >= deadline ? { kind: "expired" } : 1;
+    sameJob(previous, input, cost);
+    if (previous.ref) return { kind: "cached", ref: previous.ref };
+    if (previous.state === "active") {
+      if (now < previous.expires) return { kind: "busy" };
+      this.release(previous.generation, now);
+    }
+    if (previous.charge) return { kind: "held" };
+    if (now >= deadline) return { kind: "expired" };
+    if (previous.attempt >= 3) return { kind: "exhausted" };
+    return previous.attempt + 1;
+  }
+
   begin(input: Input): Admission {
     const { shiftId, jobId, digest, now, deadline } = input;
     [shiftId, jobId, digest].forEach(text);
     time(now);
     time(deadline);
+    const cost = reservation(input.charge, input.maxTokens);
     return this.write<Admission>(() => {
-      this.limits(shiftId);
-      const previous = this.latest(shiftId, jobId);
-      if (
-        previous &&
-        (previous.digest !== digest || previous.deadline !== deadline)
-      )
-        throw Error("Job identity changed");
-      if (previous?.ref) return { kind: "cached", ref: previous.ref };
-      if (previous?.state === "active" && now >= previous.expires)
-        this.release(previous.generation, now);
-      else if (previous?.state === "active") return { kind: "busy" };
-      if (now >= deadline) return { kind: "expired" };
-      const attempt = (previous?.attempt ?? 0) + 1;
-      if (attempt > 3) return { kind: "exhausted" };
+      const limits = this.limits(shiftId);
+      const attempt = this.prior(input, cost);
+      if (typeof attempt !== "number") return attempt;
+      if (!allowed(this.db, shiftId, cost, limits)) return { kind: "limited" };
       const result = this.db
         .query(
           `
-        INSERT INTO ledger_attempts(shift_id,job_id,digest,attempt,state,started_at,seen,expires,deadline)
-        VALUES(?,?,?,?,'active',?,?,?,?)
+        INSERT INTO ledger_attempts(shift_id,job_id,digest,attempt,state,started_at,seen,expires,deadline,charge,max_tokens)
+        VALUES(?,?,?,?,'active',?,?,?,?,?,?)
       `,
         )
         .run(
@@ -141,6 +176,8 @@ export class Ledger {
           now,
           expiry(now, deadline),
           deadline,
+          cost.charge,
+          cost.maxTokens,
         );
       const generation = Number(result.lastInsertRowid);
       count(generation);
@@ -188,23 +225,31 @@ export class Ledger {
     if (!accepted) throw Error("Inactive or expired claim");
   }
 
-  finish(claim: Claim, now: number, ref: string): void {
+  finish(claim: Claim, now: number, ref: string, usage?: Usage): void {
     text(ref);
-    this.settle(claim, now, (row) => {
-      this.db
-        .query(
-          "UPDATE ledger_attempts SET state='done',seen=?,ref=? WHERE generation=?",
-        )
-        .run(now, ref, row.generation);
+    this.settle(claim, now, (row) =>
+      commitResult(this.db, row, ref, now, usage),
+    );
+  }
+
+  reconcile(
+    shiftId: string,
+    jobId: string,
+    digest: string,
+    ref: string,
+    usage?: Usage,
+  ): void {
+    [shiftId, jobId, digest, ref].forEach(text);
+    this.write(() => {
+      const row = this.latest(shiftId, jobId);
+      if (row?.state !== "held" || row.digest !== digest)
+        throw Error("No matching held operation");
+      commitResult(this.db, row, ref, null, usage);
     });
   }
 
   private release(generation: number, now: number) {
-    this.db
-      .query(
-        "UPDATE ledger_attempts SET state='failed',seen=? WHERE generation=?",
-      )
-      .run(now, generation);
+    this.db.query(releaseSql + " WHERE generation=?").run(now, generation);
   }
 
   fail(claim: Claim, now: number): void {
@@ -217,12 +262,7 @@ export class Ledger {
     return this.write(
       () =>
         this.db
-          .query(
-            `
-      UPDATE ledger_attempts SET state='failed',seen=MAX(seen,?)
-      WHERE shift_id=? AND state='active'
-    `,
-          )
+          .query(releaseSql + " WHERE shift_id=? AND state='active'")
           .run(now, shiftId).changes,
     );
   }
