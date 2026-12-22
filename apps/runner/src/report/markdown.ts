@@ -128,8 +128,12 @@ function overview(report: Report, out: Output) {
     item(
       `Local scans ${scans.studies} · Controls ${scans.controls} · Survivors ${scans.survivors} · Unconfirmed ${scans.unconfirmed}`,
     );
+    if (!totals.unknown)
+      item(
+        "The fork read failed before a model request. The runner stopped all later model calls.",
+      );
     item(
-      "After the missing receipt, Omega ran the original suite and rechecked mutations locally. These rechecks add no tests or detections.",
+      "Omega ran the original suite and rechecked mutations locally. These rechecks add no tests or detections.",
     );
   }
 

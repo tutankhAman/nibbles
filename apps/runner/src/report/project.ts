@@ -191,7 +191,7 @@ export class SettlementIndex {
   readonly refs = new Map<number, Reference>();
   readonly blockers: Report["blockers"] = [];
   readonly population = new Population();
-  private afterHold = false;
+  private localOnly = false;
   private cached?: ReturnType<Population["finish"]>;
 
   add(
@@ -229,7 +229,7 @@ export class SettlementIndex {
       );
       const expected = { ref, ...work };
       const study = readStudy(read, status.shiftId, expected);
-      requireValid(!!study.localScan === this.afterHold);
+      requireValid(!!study.localScan === this.localOnly);
       const review = reviewFor(study, ref, entries);
 
       this.population.add(slot, study, review);
@@ -243,14 +243,19 @@ export class SettlementIndex {
           entries.length === 0 &&
           this.count - this.refs.size < status.blocked,
       );
-      if (reason === "uncertain" && status.plan.onUncertainModel === "scan") {
+      if (
+        reason === "offline" ||
+        (reason === "uncertain" && status.plan.onUncertainModel)
+      ) {
+        const expected = reason === "offline" ? 0 : 1;
         requireValid(
-          !this.afterHold &&
+          !this.localOnly &&
             !!status.schedule &&
-            status.totals.unknown === 1 &&
-            status.totals.reservedRequests === 1,
+            (reason !== "offline" || status.plan.onForkUnavailable) &&
+            status.totals.unknown === expected &&
+            status.totals.reservedRequests === expected,
         );
-        this.afterHold = true;
+        this.localOnly = true;
       }
       if (this.blockers.length < 10) {
         this.blockers.push({ slot, ...work, reason });

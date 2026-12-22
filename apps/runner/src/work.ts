@@ -1,4 +1,6 @@
 import type { Signals } from "../../../packages/adapters/src/signals";
+import { ForkReadUnavailable } from "../../../packages/adapters/src/host/git";
+import { modelRoute } from "../../../packages/storage/src/shifts/model-hold";
 import { AccountedRejection } from "../../../packages/contracts/src/rejection";
 import { modelReserve } from "../../../packages/contracts/src/model-window";
 import { validForkRetryDelay } from "../../../packages/contracts/src/fork-retry";
@@ -63,6 +65,7 @@ export class Work implements Tasks {
   readonly runId: string;
   readonly inputDigest: string;
   failure?: Failure;
+  offlineKey?: string;
   private live?: Claim;
   private checking = false;
   private interrupted = false;
@@ -150,6 +153,14 @@ export class Work implements Tasks {
     this.options.onLeaseLost?.();
     throw error;
   }
+  private checkModelAccess() {
+    if (this.queue.ledger.heldModel(this.lease.shiftId)) this.reject("held");
+    if (
+      this.lease.plan.onForkUnavailable &&
+      modelRoute(this.queue, this.lease) !== "normal"
+    )
+      this.reject("preflight");
+  }
   private begin(step: Step) {
     const { queue, lease: s } = this;
     const digest = fingerprint({ input: this.inputDigest, step });
@@ -161,7 +172,7 @@ export class Work implements Tasks {
         jobId = s.slot + "." + step.key;
       const { ledger } = queue;
       if (step.charge && !this.ref(step.key)) {
-        if (ledger.heldModel(s.shiftId)) return { kind: "held" as const };
+        this.checkModelAccess();
         // Commit the deadline transition before throwing.
         if (!this.mayDispatch(step.charge)) return null;
       }
@@ -305,16 +316,18 @@ export class Work implements Tasks {
     this.assertActive(false);
     const { ledger } = this.queue;
     const { shiftId } = this.lease;
-    if (ledger.heldModel(shiftId)) this.reject("held");
+    this.checkModelAccess();
     if (!ledger.canReserveModel(shiftId, charge, modelReserve[charge]))
       this.reject("limited");
     // Skip a needless fork read. The reservation transaction checks again after I/O.
     if (!this.queue.atomic(() => this.mayDispatch(charge)))
       throw new TransitionError();
+    let retries = 0;
     try {
-      await verifyBase((attempt, delayMs) =>
-        this.beforeRetry(key, charge, attempt, delayMs),
-      );
+      await verifyBase((attempt, delayMs) => {
+        this.beforeRetry(key, charge, attempt, delayMs);
+        retries++;
+      });
     } catch (error) {
       if (
         error instanceof TransitionError ||
@@ -322,6 +335,12 @@ export class Work implements Tasks {
         this.options.signal?.aborted
       )
         throw error;
+      if (
+        error instanceof ForkReadUnavailable &&
+        retries === 2 &&
+        this.lease.plan.onForkUnavailable
+      )
+        this.offlineKey = key;
       this.interrupted = true;
       this.reject("preflight");
     }

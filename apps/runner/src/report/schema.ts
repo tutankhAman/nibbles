@@ -230,11 +230,15 @@ export const reportSchema = z
   .refine(
     (r) =>
       !r.localScans ||
-      (r.plan.onUncertainModel === "scan" &&
-        r.blocked > 0 &&
-        r.totals.unknown === 1 &&
-        r.totals.reservedRequests === 1 &&
-        r.localScans.studies <= r.accepted),
+      (r.blocked > 0 &&
+        r.localScans.studies <= r.accepted &&
+        ((r.plan.onUncertainModel === "scan" &&
+          r.totals.unknown === 1 &&
+          r.totals.reservedRequests === 1) ||
+          (r.plan.onForkUnavailable === "scan" &&
+            r.totals.unknown === 0 &&
+            r.totals.reservedRequests === 0 &&
+            r.totals.reservedTokens === 0))),
   )
   .refine(
     (r) =>

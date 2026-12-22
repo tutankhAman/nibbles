@@ -13,6 +13,7 @@ import { Queue } from "../../../packages/storage/src/shifts/queue";
 import {
   modelRoute,
   blockHeldSlot,
+  blockOfflineSlot,
 } from "../../../packages/storage/src/shifts/model-hold";
 import { Publications } from "../../../packages/storage/src/shifts/publications";
 import type { Snapshot } from "../../../packages/storage/src/shifts/registry";
@@ -378,7 +379,10 @@ export class Engine {
       if (s.plan.output === "draft" && !execute.publish)
         throw Error("Publisher unavailable");
       const ranking = await this.ranking(s, this.abort.signal);
-      if (s.plan.onUncertainModel && (!ranking || !execute.scan))
+      if (
+        (s.plan.onUncertainModel || s.plan.onForkUnavailable) &&
+        (!ranking || !execute.scan)
+      )
         throw Error("Local scan unavailable");
       if (this.preparing(s)) this.readySession(s, ranking, execute);
     } catch {
@@ -425,6 +429,10 @@ export class Engine {
     if (current.desired === "end") return;
     if (failure === "held" && modelRoute(this.queue, current) === "block") {
       blockHeldSlot(this.queue, lease, now);
+      return;
+    }
+    if (failure === "preflight" && work.offlineKey) {
+      blockOfflineSlot(this.queue, lease, now, work.offlineKey);
       return;
     }
     if (failure === "held" || failure === "limited") {

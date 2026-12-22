@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { orderModules } from "../../../packages/adapters/src/ranking";
 import type { readSignals } from "../../../packages/adapters/src/signals";
 import type { Command } from "../../../packages/adapters/src/host";
+import { origin, verifyForkTip } from "../../../packages/adapters/src/host/git";
 import { Lab } from "../../../packages/adapters/src/lab";
 import { digest, forkBase, trialPlan } from "../../../packages/contracts/src";
 import { openVault, type Vault } from "../../../packages/storage/src/vault";
@@ -30,6 +31,7 @@ import { driver } from "./driver";
 import { Engine } from "./engine";
 import { createReportReader } from "./report/reader";
 import { reportSchema, proofSchema } from "./report/schema";
+import { markdown } from "./report/markdown";
 
 const fixed = {
   status: "available",
@@ -757,6 +759,114 @@ async function heldDriver(role: "planner" | "engineer") {
   const engine = new Engine(state, runtime);
   return { engine, state, deps, generate, verifyBase };
 }
+
+test.each(["offline", "pause", "drift", "disabled"] as const)(
+  "three pinned reads before a model charge handle %s without paying twice",
+  async (kind) => {
+    const { engine, state, deps, generate } = await heldDriver("engineer");
+    const original = deps.livePorts.getMockImplementation()!;
+    let checks = 0,
+      reads = 0;
+    const q = engine.queue;
+    let id: string;
+    deps.livePorts.mockImplementation((...args) => {
+      const verifyBase: Ports["verifyBase"] = async (onRetry) => {
+        if (++checks === 1) return;
+        await verifyForkTip(
+          { root: home, gitDir: home, toolsDir: home, targetDir: home },
+          {
+            onRetry,
+            waitForRetry: async () => {},
+            exec: async () => {
+              if (++reads === 3) {
+                if (kind === "pause")
+                  engine.act("pause", id, "pause", q.get(id).revision);
+                if (kind === "drift")
+                  return {
+                    code: 0,
+                    stdout: "a".repeat(40) + "\trefs/heads/main\n",
+                    stderr: "",
+                  };
+              }
+              return {
+                code: 128,
+                stdout: "",
+                stderr:
+                  "fatal: unable to access '" +
+                  origin +
+                  "/': Could not resolve host: github.com\n",
+              };
+            },
+          },
+        );
+      };
+      return { ...original(...args), verifyBase };
+    });
+    try {
+      await engine.boot();
+      const { onUncertainModel, ...common } = scanPlan;
+      id = engine.start("offline", {
+        ...common,
+        ...(kind !== "disabled" && { onForkUnavailable: "scan" }),
+        ...(kind !== "offline" && { onUncertainModel }),
+      }).shiftId;
+      await engine.idle();
+      if (kind === "pause") {
+        expect(q.get(id)).toMatchObject({ state: "paused", slot: 1 });
+        engine.act("resume", id, "resume", q.get(id).revision);
+        await engine.idle();
+      }
+      const offline = kind === "offline" || kind === "pause";
+      const s = q.status(id);
+      expect(s).toMatchObject({
+        state: offline ? "partial" : "failed",
+        reason: offline ? "scope" : "preflight",
+        accepted: offline ? 2 : 0,
+        blocked: offline ? 1 : 0,
+        totals: {
+          requests: 1,
+          tokens: 5,
+          reservedRequests: 0,
+          reservedTokens: 0,
+          unknown: 0,
+        },
+      });
+      expect(reads).toBe(3);
+      expect(checks).toBe(2);
+      expect(deps.transport).toHaveBeenCalledTimes(1);
+      expect(generate).not.toHaveBeenCalled();
+      expect(q.ledger.intent(id, "0.investigator")).toBeUndefined();
+      const events = q.events(id, 0, 300);
+      expect(events.filter((e) => e.jobId === "0.offline")).toHaveLength(
+        Number(offline),
+      );
+      expect(events.filter((e) => e.jobId === "0.hold")).toBeEmpty();
+      expect(JSON.stringify(events)).not.toContain("github.com");
+      if (offline) {
+        const { report } = await createReportReader(q, state)(id);
+        expect(report.localScans).toEqual({
+          studies: 2,
+          controls: 2,
+          survivors: 2,
+          unconfirmed: 0,
+        });
+        expect(markdown(report)).toContain(
+          "The fork read failed before a model request",
+        );
+        expect(markdown(report)).not.toContain("missing receipt");
+        expect(
+          reportSchema.safeParse({
+            ...report,
+            plan: { ...report.plan, onForkUnavailable: undefined },
+          }).success,
+        ).toBeFalse();
+      }
+    } finally {
+      await engine.close();
+      state.close();
+    }
+  },
+);
 
 test.each(["planner", "engineer"] as const)(
   "held %s keeps the reservation while Omega rechecks only later scopes locally",
