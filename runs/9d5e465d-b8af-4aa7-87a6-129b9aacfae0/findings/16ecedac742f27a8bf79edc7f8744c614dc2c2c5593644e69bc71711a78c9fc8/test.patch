@@ -1,0 +1,12 @@
+diff --git a/pkgs/core/src/differenceInMonths/test.ts b/pkgs/core/src/differenceInMonths/test.ts
+index c80783433824080266c58f5b93d1182704c858c0..32cbae121be93b7040cdf41db2c7ac670b87c412 100644
+--- a/pkgs/core/src/differenceInMonths/test.ts
++++ b/pkgs/core/src/differenceInMonths/test.ts
+@@ -186,3 +186,7 @@ describe("differenceInMonths", () => {
+     });
+   });
+ });
++
++it("February 27 is less than a full month after January 28", () => {
++  expect(differenceInMonths(1614384000000, 1611792000000)).toBe(0);
++});

@@ -1,0 +1,132 @@
+{
+  "shiftId": "9d5e465d-b8af-4aa7-87a6-129b9aacfae0",
+  "mode": "shift",
+  "state": "failed",
+  "reason": "deadline",
+  "events": 32800,
+  "terminalSeq": 32799,
+  "cleanup": {
+    "pending": {
+      "seq": 32800,
+      "at": "2026-12-22T07:15:28.245Z"
+    }
+  },
+  "created": "2026-12-22T00:30:27.926Z",
+  "ended": "2026-12-22T07:15:28.241Z",
+  "runtime": {
+    "elapsedMs": 24300315,
+    "longestMs": 24300315,
+    "gapMs": 0,
+    "interruptions": 0,
+    "interventions": 0,
+    "recoveries": 0
+  },
+  "work": {
+    "first": "2026-12-22T00:30:32.246Z",
+    "last": "2026-12-22T07:15:26.563Z",
+    "heartbeats": 4857,
+    "heartbeatSpanMs": 24292749,
+    "maxHeartbeatGapMs": 5175,
+    "maxControllerGapMs": 5175,
+    "observationMs": 30000,
+    "spanMs": 24294317,
+    "busyMs": 22958346,
+    "uncertainMs": 2166,
+    "failedMs": 0,
+    "rejectedMs": 1062880,
+    "handoffMs": 1258979,
+    "internalGapMs": 76992,
+    "longestWorkMs": 11949504,
+    "busyInLongestMs": 11854348,
+    "retries": 0,
+    "unfinished": {
+      "jobId": "1309.control",
+      "slot": 1309,
+      "startedSeq": 32797,
+      "startedAt": "2026-12-22T07:15:26.574Z"
+    },
+    "reused": 0,
+    "abandoned": 1,
+    "inconclusive": 1,
+    "outcomes": {
+      "succeeded": 8621,
+      "failed": 0,
+      "rejected": 74
+    },
+    "blocks": {
+      "baseline": 0,
+      "model": 74,
+      "worker": 0,
+      "uncertain": 1,
+      "offline": 0
+    },
+    "heldRequest": {
+      "slot": 584,
+      "provider": "meta",
+      "startedSeq": 17575,
+      "scanSeq": 17577
+    },
+    "guard": null,
+    "forkRetries": 0,
+    "earlyDrainMs": 0
+  },
+  "requiresReview": true,
+  "reviewReason": "missing_model_receipt",
+  "planned": 1623,
+  "accepted": 1234,
+  "blocked": 75,
+  "remaining": 314,
+  "pins": {
+    "plan": "390cc6dec285d4d9f8aa7aad5ce2b4f93b8b9883ebc91f618575c270c6578c9e",
+    "base": "bc035107682cc34165ac243c7851834c92256c8c",
+    "schedule": "9c24367fdf918a79cb37b4e570830b3301a04be97365a7b6398d5ddac39f6a37"
+  },
+  "limits": {
+    "requests": 4869,
+    "tokens": 12000000
+  },
+  "overBudget": false,
+  "totals": {
+    "requests": 1377,
+    "tokens": 1551124,
+    "prs": 0,
+    "reservedRequests": 1,
+    "reservedTokens": 8192,
+    "reservedPrs": 0,
+    "unknown": 1,
+    "estimatedUsdMicros": 7868440,
+    "coveredUsdMicros": 7868440
+  },
+  "pricing": {
+    "pricedRequests": 209,
+    "coveredRequests": 209,
+    "unpricedRequests": 1168
+  },
+  "summary": {
+    "total": 448,
+    "killed": 388,
+    "survived": 51,
+    "uncovered": 0,
+    "timeout": 4,
+    "invalid": 0,
+    "ignored": 0,
+    "detected": 4,
+    "testsAdded": 16,
+    "remaining": 47,
+    "before": 88.38268792710706,
+    "after": 89.29384965831436,
+    "mixed": 5,
+    "eligible": 439,
+    "needsReview": 57
+  },
+  "localScans": {
+    "studies": 724,
+    "controls": 724,
+    "survivors": 256,
+    "unconfirmed": 64
+  },
+  "assertions": {
+    "verified": 20,
+    "distinct": 11
+  }
+}

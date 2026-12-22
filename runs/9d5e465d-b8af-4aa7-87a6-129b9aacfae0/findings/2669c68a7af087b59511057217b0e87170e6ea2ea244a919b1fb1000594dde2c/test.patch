@@ -1,0 +1,12 @@
+diff --git a/pkgs/core/src/differenceInCalendarISOWeeks/test.ts b/pkgs/core/src/differenceInCalendarISOWeeks/test.ts
+index f2f761117480152918be76416e0a10eee1efb36b..b08f9fe617da1c029b18596e5338b844406eae10 100644
+--- a/pkgs/core/src/differenceInCalendarISOWeeks/test.ts
++++ b/pkgs/core/src/differenceInCalendarISOWeeks/test.ts
+@@ -149,3 +149,7 @@ describe("differenceInCalendarISOWeeks", () => {
+     });
+   });
+ });
++
++it("Returns positive zero for dates in the same week in 1970", () => {
++  expect(differenceInCalendarISOWeeks(86400000, 0)).toBe(0);
++});

@@ -1,0 +1,50 @@
+[
+  {
+    "slot": 0,
+    "module": "closestIndexTo",
+    "timezone": "UTC",
+    "mutationId": "9ca9654a25893189d3e1c0d3f0876b27bb5219e5570ae82d3b85becfe0b35a16",
+    "study": "findings/ecd8e45909fe504c44d21da5f128ce5efe363ee577d7f47da3a30b6a4a5815c2/study.json",
+    "completedUtc": "2026-12-22T07:40:15.225Z",
+    "exitCode": 0,
+    "binarySha256": "c186ff28cabddad154a9c8398afc997a4aaca1c8eca8868451f4ccd6967d8035",
+    "output": "slot-0.txt",
+    "sha256": "2555a34c6019d7320f6abc55d1b59c4558cfe4d8a89060132021b2f10acb9cee"
+  },
+  {
+    "slot": 4,
+    "module": "differenceInMonths",
+    "timezone": "UTC",
+    "mutationId": "774c03dc0b21c6962c2c3294225dd1785a20f0767120d5579b9776a0ce5a6c32",
+    "study": "findings/6028ebb5bd378108af99dd6510d518f91af657aaae53f8f8b8410b6ef6c8c2d9/study.json",
+    "completedUtc": "2026-12-22T07:41:45.416Z",
+    "exitCode": 0,
+    "binarySha256": "c186ff28cabddad154a9c8398afc997a4aaca1c8eca8868451f4ccd6967d8035",
+    "output": "slot-4.txt",
+    "sha256": "0043d09fac83b601787e5378f333cd6a4bc4b9fdfd2bc50e72eb54bd3c1ce323"
+  },
+  {
+    "slot": 6,
+    "module": "areIntervalsOverlapping",
+    "timezone": "UTC",
+    "mutationId": "d81eef4163ef1a9298707e9fa6ae131bb0016d35524143f4f332fd8d7e712efd",
+    "study": "findings/64a2ab753554234114bd844a46f6ca2ef349da3c0edbee12e3d8463056fe5c1c/study.json",
+    "completedUtc": "2026-12-22T07:42:33.012Z",
+    "exitCode": 0,
+    "binarySha256": "c186ff28cabddad154a9c8398afc997a4aaca1c8eca8868451f4ccd6967d8035",
+    "output": "slot-6.txt",
+    "sha256": "33c7bd9180e1df55e86880041d4d19ef05786d721bfaa15f602b775a97b4e224"
+  },
+  {
+    "slot": 113,
+    "module": "differenceInMonths",
+    "timezone": "America/Denver",
+    "mutationId": "f81683eadc7068e014b49f74df3158cad1caa5908e78be359f16e58710013510",
+    "study": "findings/e587ec759342c4a6ad40806447b29a19e834bb4e3126fed43f6074bf1a48f8b9/study.json",
+    "completedUtc": "2026-12-22T07:43:25.037Z",
+    "exitCode": 0,
+    "binarySha256": "c186ff28cabddad154a9c8398afc997a4aaca1c8eca8868451f4ccd6967d8035",
+    "output": "slot-113.txt",
+    "sha256": "fc0a26316582a0653471250cb4967c9097babb628029a73b0c8d63a1bf63e9d8"
+  }
+]
