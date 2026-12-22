@@ -216,8 +216,11 @@ export function inspect(s: Status, lines: Iterable<unknown>) {
   const states = new Map<string, Transition>([
     ["Shift running", "prepared"],
     ["Shift paused", "boundary"],
-    ["Shift draining (" + s.reason + ")", s.reason],
   ]);
+  // Control.act records a user stop as a command. Accepting an equivalent
+  // state row would remove that intervention from the runtime calculation.
+  if (s.reason !== "user")
+    states.set("Shift draining (" + s.reason + ")", s.reason);
   // The pending receipt is in the same transaction as the failed verdict.
   // A later boot can reclaim workers before recording its confirmation.
   function afterClose({ kind, message, outcome, seq, at }: Event) {
@@ -440,9 +443,15 @@ export function inspect(s: Status, lines: Iterable<unknown>) {
     const running = phase.state === "running";
     const notice = notes.record(e, at, phase.state);
     if (schedule) continue;
+    // The end command commits before aborting the tool. Only its failed
+    // receipt can still settle. record() binds it to the existing live claim.
+    const cancelled =
+      phase.state === "draining" &&
+      kind === "step" &&
+      (e.outcome === "failed" || e.outcome === "inconclusive");
     if (kind === "step" || kind === "scope" || kind === "checkpoint")
       check(
-        (running || phase.state === "pausing") &&
+        (running || phase.state === "pausing" || cancelled) &&
           (s.plan.mode === "trial" || ranked) &&
           slot === settled,
         "workflow_state",

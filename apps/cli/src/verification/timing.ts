@@ -14,10 +14,24 @@ export function timing(created: number, until: number) {
     uncertainMs = 0,
     maxControllerGapMs = 0;
   let paused: number | undefined;
+  let gap: Event | undefined;
   function observe(e: Event, at: number) {
     const { kind, jobId, message } = e;
     const restart =
       kind === "recovery" && message.startsWith("Controller restarted, ");
+    // Control.restart writes a gap and the restart atomically. A clock
+    // or deadline drain can be committed between them at the same instant.
+    const followsGap = gap?.seq === e.seq - 1 && gap.at === e.at;
+    if (restart) check(followsGap, "restart_gap", e.seq);
+    if (
+      kind === "interruption" ||
+      (followsGap &&
+        gap?.kind === "interruption" &&
+        kind === "state" &&
+        (message === "Shift draining (deadline)" ||
+          message === "Shift draining (clock)"))
+    )
+      gap = e;
     if (kind === "interruption") {
       check(e.gapMs === at - pulse, "interruption_duration", e.seq);
       cuts.push({ start: pulse, end: at });

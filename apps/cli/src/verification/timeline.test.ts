@@ -10,6 +10,140 @@ import { timing } from "./timing";
 const { events, status } = recording();
 const utc = (at: number) => new Date(at).toISOString();
 const controller = events[1];
+
+// Control.act commits the command before the aborted tool settles its claim.
+function cancel(
+  model: boolean,
+  change: Partial<Event> = {},
+  fakeDrain = false,
+) {
+  const prefix = events.slice(0, model ? 9 : 3);
+  const start = prefix.at(-1)!;
+  const ended = Date.parse(start.at) + 1;
+  const at = utc(ended);
+  const end: Event = {
+    ...controller,
+    at,
+    kind: "command",
+    message: "End requested",
+  };
+  const drain: Event = { ...controller, at, message: "Shift draining (user)" };
+  const receipt: Event = {
+    ...start,
+    at,
+    durationMs: 1,
+    outcome: model ? "inconclusive" : "failed",
+    ...change,
+  };
+  const latest = { ...controller, at, message: "Shift partial (user)" };
+  const rows = [...prefix, fakeDrain ? drain : end, receipt, latest].map(
+    (e, i) => ({ ...e, seq: i + 1 }),
+  );
+  return inspect(
+    {
+      ...status,
+      ended,
+      updated: ended,
+      heartbeat: ended,
+      state: "partial",
+      reason: "user",
+      accepted: 0,
+      blocked: 0,
+      epoch: 1,
+      revision: 4,
+      checkpoint: Number(model),
+      latest: rows.at(-1)!,
+      totals: {
+        ...status.totals,
+        requests: 0,
+        tokens: 0,
+        estimatedUsdMicros: 0,
+        coveredUsdMicros: 0,
+        reservedRequests: Number(model),
+        unknown: Number(model),
+        reservedTokens: model ? modelReserve.meta : 0,
+      },
+    },
+    rows,
+  );
+}
+test("a user stop cancels live work but preserves the outstanding model allowance", () => {
+  const local = cancel(false);
+  expect(local.activity.runtime.interventions).toBe(1);
+  expect(local.work.outcomes.failed).toBe(1);
+  expect(local.work.heldRequest).toBeUndefined();
+  const model = cancel(true);
+  expect(model.work).toMatchObject({
+    inconclusive: 1,
+    uncertainMs: 1,
+    heldRequest: { slot: 0, provider: "meta", startedSeq: 9 },
+  });
+  expect(() => cancel(true, { durationMs: 0 })).toThrow("attempt_receipt");
+  expect(() => cancel(false, { outcome: "inconclusive" })).toThrow(
+    "failed_attempt",
+  );
+  for (const outcome of [
+    "started",
+    "succeeded",
+    "skipped",
+    "rejected",
+  ] as const)
+    expect(() => cancel(true, { outcome })).toThrow("workflow_state");
+});
+test("a synthetic drain cannot hide a user stop", () => {
+  expect(() => cancel(false, {}, true)).toThrow("transition");
+});
+test("a restart cannot silently drop the controller's observation gap", () => {
+  const rows = events
+    .filter((e) => e.kind !== "interruption")
+    .map((e, i) => ({ ...e, seq: i + 1 }));
+  expect(() =>
+    inspect(
+      {
+        ...status,
+        latest: rows.at(-1)!,
+        ended: status.ended!,
+        reason: status.reason!,
+      },
+      rows,
+    ),
+  ).toThrow("restart_gap");
+});
+test.each(["deadline", "clock"])(
+  "a %s drain may separate the gap and restart",
+  (reason) => {
+    const at = Date.parse(controller.at);
+    const gap: Event = {
+      ...controller,
+      seq: 3,
+      kind: "interruption",
+      gapMs: 0,
+      message: "Observation gap",
+      outcome: "inconclusive",
+    };
+    const drain: Event = {
+      ...controller,
+      seq: 4,
+      message: `Shift draining (${reason})`,
+    };
+    const restart: Event = {
+      ...controller,
+      seq: 5,
+      kind: "recovery",
+      message: `Controller restarted, draining (${reason})`,
+    };
+    const clock = timing(at, at + 1);
+    clock.observe(gap, at);
+    clock.observe(drain, at);
+    clock.observe(restart, at);
+    expect(() => clock.observe({ ...restart, seq: 6 }, at)).toThrow(
+      "restart_gap",
+    );
+    expect(() =>
+      clock.observe({ ...restart, at: utc(at + 1) }, at + 1),
+    ).toThrow("restart_gap");
+  },
+);
 test.each([29999, 30000])(
   "raw heartbeats continue during a %i ms handoff",
   (wait) => {
