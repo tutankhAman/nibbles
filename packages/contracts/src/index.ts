@@ -85,10 +85,11 @@ export const planSchema = settings
     zoneModules: z.record(z.string(), settings.shape.modules).optional(),
     tokenLimit: z.int().min(1).max(1_000_000_000),
     onUncertainModel: z.literal("scan").optional(),
+    onForkUnavailable: z.literal("scan").optional(),
   })
   .refine(
     (plan) =>
-      !plan.onUncertainModel ||
+      (!plan.onUncertainModel && !plan.onForkUnavailable) ||
       (plan.mode === "shift" &&
         plan.output === "local" &&
         plan.target.baseSha === forkBase),

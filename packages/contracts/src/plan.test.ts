@@ -58,6 +58,25 @@ test("an explicit regional subset can shrink in selected zones without repeating
     expect(planSchema.safeParse({ ...plan, ...overrides }).success).toBeFalse();
 });
 
+test("an exhausted fork read and an uncertain model request need independent opt-ins", () => {
+  const plan = {
+    ...trialPlan("addDays"),
+    mode: "shift",
+    onForkUnavailable: "scan",
+  } as const;
+  expect(planSchema.parse(plan)).toEqual(plan);
+  const both = { ...plan, onUncertainModel: "scan" } as const;
+  expect(planSchema.parse(both)).toEqual(both);
+  for (const change of [
+    { mode: "trial" },
+    { target },
+    { output: "draft", prLimit: 1 },
+    { onForkUnavailable: "retry" },
+    { onForkUnavailable: null },
+  ])
+    expect(planSchema.safeParse({ ...plan, ...change }).success).toBeFalse();
+});
+
 test("a local schedule must opt in to scanning after an uncertain model call", () => {
   const initial = { ...trialPlan("addDays"), mode: "shift" as const };
   const candidate = { ...initial, onUncertainModel: "scan" as const };
