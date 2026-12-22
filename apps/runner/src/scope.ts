@@ -11,6 +11,7 @@ import { scheduleSql } from "../../../packages/storage/src/shifts/schedule";
 import { resultSql } from "../../../packages/storage/src/shifts/queue";
 import {
   modelHoldSql,
+  offlineScanSql,
   modelRoute,
 } from "../../../packages/storage/src/shifts/model-hold";
 import {
@@ -50,6 +51,8 @@ export const migrations = [
   "SELECT 1;",
   // Readers before schema 15 cannot interpret scan-enabled plans and studies.
   modelHoldSql,
+  // Persist the new offline reason without invalidating schema 15 backups.
+  offlineScanSql,
 ] as const;
 export async function runScope(
   work: Work,

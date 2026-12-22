@@ -7,6 +7,11 @@ import type { Queue } from "./queue";
 // Both lookups run before each slot, including long shifts with thousands of receipts.
 export const modelHoldSql = `
 CREATE INDEX held_by_shift ON ledger_attempts(shift_id) WHERE state='held';
+CREATE INDEX uncertain_by_shift ON shift_results(shiftId) WHERE reason='uncertain';
+`;
+
+export const offlineScanSql = `
+DROP INDEX uncertain_by_shift;
 CREATE INDEX uncertain_by_shift ON shift_results(shiftId) WHERE reason IN ('uncertain','offline');
 `;
 

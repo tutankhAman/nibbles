@@ -64,7 +64,7 @@ For a draft shift, `bun run nibbles checks <id>` shows the recorded workflow and
 
 ### Backup and restore
 
-Follow the [runner upgrade procedure](deploy/runner.md#upgrading-the-runner) before switching builds. Retain a restorable pre-upgrade backup for rollback. The current CLI and controller use protocol 4 and vault schema 15.
+Follow the [runner upgrade procedure](deploy/runner.md#upgrading-the-runner) before switching builds. Retain a restorable pre-upgrade backup for rollback. The current CLI and controller use protocol 4 and vault schema 16.
 
 The runner takes a backup after each shift and before schema upgrades. To take one manually, stop the runner and run `bun run --silent nibbles backup --json`. Check the `restorable` field. Active work, pending worker cleanup and unresolved remote writes block restoration. A closed shift with an interrupted model call can be restored. The `heldModelRequests` count records those reservations. They remain charged against that shift’s limits and never replay. Check the provider’s actual usage before budgeting the next run. For uncertain GitHub writes, stop the runner and use `bun run nibbles reconcile <id>` in the original home before creating a fresh backup.
 

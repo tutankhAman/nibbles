@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+  digest,
   fingerprint,
   target,
   trialPlan,
@@ -397,7 +398,31 @@ test("a scan-enabled snapshot cannot resume under a reader without the hold poli
   expect(new Registry(db).get(id).plan.onUncertainModel).toBe("scan");
 });
 
-test.each([4, 5, 6, 7, 8, 13, 14])(
+test("an offline-enabled plan requires the offline marker index and its own reader", async () => {
+  expect(digest(migrations[14])).toBe(
+    "7277077f63efe6a4ab00cf8e00abb24a880168748f8286be676e275bdd2ea8a9",
+  );
+  const id = withVault((v) =>
+    stopped(v, {
+      ...trialPlan("isWithinInterval"),
+      mode: "shift",
+      onForkUnavailable: "scan",
+    }),
+  );
+  const snapshot = (await run("backup")).out[0];
+  using db = new Database(join(snapshot, databaseName), { readonly: true });
+  expect(() => inspectDatabase(db, migrations.slice(0, 15))).toThrow(
+    "Incompatible vault schema",
+  );
+  expect(new Registry(db).get(id).plan.onForkUnavailable).toBe("scan");
+  expect(
+    db
+      .query("SELECT sql FROM sqlite_schema WHERE name='uncertain_by_shift'")
+      .values()[0][0],
+  ).toContain("'offline'");
+});
+
+test.each([4, 5, 6, 7, 8, 13, 14, 15])(
   "a closed runner snapshot from schema %d upgrades only in the staging copy",
   async (version) => {
     const old = openVault(state, migrations.slice(0, version));
