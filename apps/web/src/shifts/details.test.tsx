@@ -71,6 +71,23 @@ test("live controls are conditional on current state and reconnect precedes reco
 });
 
 test("details show the saved scope, measured runtime, held activity and price coverage", () => {
+  const enabled = {
+    onForkUnavailable: "scan" as const,
+    mode: "shift" as const,
+  };
+  const offline = {
+    ...report,
+    plan: { ...report.plan, ...enabled },
+    localScans: { studies: 1, controls: 1, survivors: 1, unconfirmed: 0 },
+  };
+  const disconnected = render({
+    status: { ...running, plan: { ...running.plan, ...enabled } },
+    report: offline,
+  });
+  expect(disconnected).toContain(
+    "Fork unavailable. Only local checks are allowed.",
+  );
+  expect(disconnected).not.toContain("held · outcome unknown");
   const scan = {
     ...running,
     plan: {

@@ -82,6 +82,11 @@ export function Usage({ report }: { report: Report }) {
       )}
       {localScans && (
         <>
+          {plan.onForkUnavailable && !totals.unknown && (
+            <p className="ev-tag ev-warn">
+              Fork unavailable. Model requests stopped before the next charge.
+            </p>
+          )}
           <dl className="ev-detail-list">
             <div>
               <dt>Local scans</dt>

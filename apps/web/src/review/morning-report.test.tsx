@@ -107,6 +107,21 @@ test("held model usage stays visible alongside the independent local rechecks", 
   expect(html).not.toContain("before retrying");
 });
 
+test("a failed read before charge explains local work without a billing warning", () => {
+  const html = render(
+    {
+      ...recovery,
+      plan: { ...recovery.plan, mode: "shift", onForkUnavailable: "scan" },
+      localScans: { studies: 2, controls: 2, survivors: 1, unconfirmed: 0 },
+    },
+    false,
+  );
+  expect(html).toContain(
+    "Fork unavailable. Model requests stopped before the next charge.",
+  );
+  expect(html).not.toContain("missing receipt");
+});
+
 test("export stays opt-in outside the sample", () => {
   expect(render(recovery, false)).toContain("Export report");
   const html = renderToStaticMarkup(

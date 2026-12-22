@@ -212,6 +212,11 @@ function Budget({
           "No active reservations"
         )}
       </p>
+      {plan.onForkUnavailable && report?.localScans && !totals.unknown && (
+        <p role="status" className="shift-warning">
+          Fork unavailable. Only local checks are allowed.
+        </p>
+      )}
       {totals.unknown > 0 && (
         <p role="status" className="shift-warning">
           {totals.unknown} held · outcome unknown
