@@ -57,29 +57,40 @@ demo_pid() { demo_nibbles health --json | jq -er 'select(.live and .ready and .p
 runner_pid=$(demo_pid) && printf 'Runner PID %s\n' "$runner_pid"
 ```
 
-**Only if the PIDs match**, run this block in B. It deliberately sends SIGKILL to the dedicated demo runner. It stops watching if it misses the first attempt or the runner identity changes.
+**Only if the PIDs match**, run this block in B. It deliberately sends SIGKILL to the dedicated demo runner. It checks the current job and the latest scan event in the log. A heartbeat can arrive while a scan is still running.
+
+**Timing risk.** The status check and signal are separate operations. The scan may finish between them. If the next paid request starts before the signal, its allowance can remain reserved. Use a dedicated trial and check provider usage before any retry. Use the recorded trial above if you cannot accept that risk.
 
 ```bash
-first_scan() {
+active_scan() {
   jq -e --arg id "$id" '
     .shiftId == $id and .desired == "run" and .state == "running" and
     .epoch == 1 and .checkpoint == 2 and .activeJob == "0.scan" and
-    .latest.kind == "step" and .latest.jobId == "0.scan" and
-    .latest.outcome == "started" and .latest.attempt == 1 and
     .totals.requests == 1 and .totals.reservedRequests == 0
   ' >/dev/null
 }
 
+first_attempt() {
+  jq -se --arg id "$id" '
+    map(select(.shiftId == $id and .kind == "step" and .jobId == "0.scan")) |
+    length == 1 and .[0].attempt == 1 and .[0].outcome == "started"
+  ' >/dev/null
+}
+
 [[ -d "$NIBBLES_HOME" && "$NIBBLES_HOME" == "$HOME"/nibbles-recovery.???????? ]] &&
-[[ "$runner_pid" =~ ^[1-9][0-9]+$ && "$(demo_pid)" == "$runner_pid" ]] &&
+[[ "$runner_pid" =~ ^[1-9][0-9]*$ && "$(demo_pid)" == "$runner_pid" ]] &&
 id=$(demo_nibbles start --live --module isWithinInterval --key recovery-demo --json |
   jq -er 'select(.kind == "accepted") | .shiftId') &&
 while view=$(demo_nibbles status "$id" --json); do
   jq -e '.desired == "run" and .epoch == 1 and .checkpoint <= 2' <<<"$view" >/dev/null || break
-  if first_scan <<<"$view"; then
-    [[ "$(demo_pid)" == "$runner_pid" ]] &&
+  if active_scan <<<"$view"; then
+    history_file="$NIBBLES_HOME/scan-events.jsonl"
+    demo_nibbles export "$id" > "$history_file" &&
+      first_attempt < "$history_file" &&
+      [[ "$(demo_pid)" == "$runner_pid" ]] &&
       before=$(demo_nibbles status "$id" --json) &&
-      first_scan <<<"$before" &&
+      active_scan <<<"$before" &&
+      jq -e --slurpfile log "$history_file" '.latest.seq == $log[-1].seq' <<<"$before" >/dev/null &&
       printf '%s\n' "$before" >"$NIBBLES_HOME/before.json" &&
       kill -KILL "$runner_pid"
     break
@@ -88,7 +99,7 @@ while view=$(demo_nibbles status "$id" --json); do
 done
 ```
 
-If the scan passes before the signal, let the trial finish. A missed scan gives no restart evidence. After SIGKILL, **run `bun run nibbles runner` again in A** with the same home, credentials and Docker daemon. Recovery is automatic. Do not issue another start.
+If any check fails, leave the runner alone and let the trial finish. If the signal was sent, confirm the interrupted job from the exported log. A missed scan gives no restart evidence. After SIGKILL, **run `bun run nibbles runner` again in A** with the same home, credentials and Docker daemon. Recovery is automatic. Do not issue another start.
 
 **B** — Once A reports ready, compare its new PID and capture the same shift.
 
