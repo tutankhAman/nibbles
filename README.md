@@ -6,6 +6,27 @@ Nibbles finds behavior the test suite would miss. Its Omega agents change one ex
 
 **[Explore a real finding](examples/interval/README.md)** · Existing tests accepted a version of `isWithinInterval` that ignored the end date. A new test for one millisecond past the end detected that change. Trials and the example shift keep all output local. An explicitly approved draft shift can publish to [one controlled date-fns fork](https://github.com/tutankhAman/date-fns). Follow [a real draft through its checks](examples/draft/README.md).
 
+## Follow the overnight run
+
+On December 22, 2026, a single shift ran unattended for **6h 45m**. It recorded 4,857 heartbeats, zero interventions and zero restarts. The shift ended with **failed** status at the deadline because the controller could not confirm worker cleanup. A [separate restart](docs/review.md#cleanup-after-closure) later verified cleanup. One Meta request has no receipt. Omega stopped model calls and continued testing locally.
+
+[Read the morning report](runs/9d5e465d-b8af-4aa7-87a6-129b9aacfae0/report.md) · [Download the 32,800-event log](https://raw.githubusercontent.com/tutankhAman/nibbles/b34f3b513c572fb7f299d74519c73d78032dc2ad/runs/9d5e465d-b8af-4aa7-87a6-129b9aacfae0/events.jsonl) · [Inspect the timing and limitations](runs/9d5e465d-b8af-4aa7-87a6-129b9aacfae0/README.md) · [Check the separate restart](docs/recovery.md) · [See the Nibbles main gate](https://sonarcloud.io/dashboard?id=tutankhAman_nibbles)
+
+Across 1,234 accepted studies, verified tests detected **four more mutations**. In one [test](runs/9d5e465d-b8af-4aa7-87a6-129b9aacfae0/findings/ecd8e45909fe504c44d21da5f128ce5efe363ee577d7f47da3a30b6a4a5815c2/test.patch), two dates were equally close. Changing `<` to `<=` made `closestIndexTo` return index 1 instead of 0. The 3,148 active tests all passed on the changed copy. [The new assertion failed as intended](runs/9d5e465d-b8af-4aa7-87a6-129b9aacfae0/replays/slot-0.txt).
+
+The log accounts for **6h 22m 38s in timed jobs**. Two handoffs over 30 seconds and the unresolved request split the stricter local measure into shorter segments. Its longest segment lasted 3h 19m 09s. No time from other sessions is included.
+
+### Check the log without credentials
+
+From the repository root, use Bun 1.5.0 and the locked dependencies. Installation needs registry access or a populated package cache. The [verifier](docs/verify-run.md) itself runs offline without Docker.
+
+```sh
+bun install --frozen-lockfile
+bun --no-env-file apps/cli/src/verify-run.ts runs/9d5e465d-b8af-4aa7-87a6-129b9aacfae0
+```
+
+Expect `events` 32800, `accepted` 1234, `state` failed and `requiresReview` true. Compare the [saved result](runs/9d5e465d-b8af-4aa7-87a6-129b9aacfae0/verification.json) and the [release commit](https://github.com/tutankhAman/nibbles/commit/f908107b91039a78fc1c323fd105ef8b857745bc). The [review guide](docs/review.md) links the handoffs, quality checks, raw evidence and replay commands.
+
 ## Replay without API keys
 
 Use macOS or glibc Linux as a regular user, Git, Bun 1.5.0, Node 26.15.1 and a running local Docker daemon. Docker needs bind access to the data directory. Run these commands from the repository root.
@@ -18,7 +39,7 @@ bun run nibbles replay examples/interval/study.json
 
 Preparation checks the pinned source and the [reviewed workflow update](deploy/publishing.md#which-revision-a-shift-uses) on the fork. It verifies allowlisted sources and lockfiles, pulls the pinned Node image and installs frozen dependencies with lifecycle scripts disabled. It needs network access and several GB of free disk space. Prepare on each host. Keep `study.json` byte-for-byte identical and remove group or world write access if needed. Re-run preparation if Docker evicts the image.
 
-Replay is offline. A fresh Stryker scan must reproduce the original mutation identities and outcomes. Nibbles regenerates the test and reruns the [six checks](examples/interval/README.md). Expect one intentional assertion failure on the changed copy and a final passing regression check. This example is a short trial, separate from the qualifying unattended run.
+Replay is offline. A fresh Stryker scan must reproduce the original mutation identities and outcomes. Nibbles regenerates the test and reruns the [six checks](examples/interval/README.md). Expect one intentional assertion failure on the changed copy and a final passing regression check. This short trial is separate from the overnight shift.
 
 ## Try a live module
 
@@ -54,7 +75,7 @@ Use `pause <id>`, `resume <id>` or `end <id>` after `bun run nibbles`. A pause t
 
 `bun run --silent nibbles export <id>` streams redacted JSONL to stdout. Status shows committed and reserved requests. Uncertain charges remain reserved and stop new paid work. A completed study may have zero findings. Inspect the verdict in `runs/<id>/<fingerprint>/study.json` under the private data directory.
 
-[See a live crash and recovery](examples/recovery/README.md) or [configure an optional user service](deploy/runner.md). Keep the private data directory on a local disk. It contains authorization material. Never share the directory, the SQLite database or its backups.
+[Reproduce a live crash and recovery](docs/recovery.md) or [configure an optional user service](deploy/runner.md). Keep the private data directory on a local disk. It contains authorization material. Never share the directory, the SQLite database or its backups.
 
 ### Rank more than one module
 
@@ -107,6 +128,10 @@ Each invocation permits two requests to Muse Ember 1.1 with minimal reasoning, a
 
 [GitHub Actions](https://github.com/tutankhAman/nibbles/actions/workflows/checks.yml) tests and builds the checked-out revision. A separate job uses the repository's `SONAR_TOKEN` secret and LCOV to run [SonarQube Cloud](https://sonarcloud.io/dashboard?id=tutankhAman_nibbles) for main and same-repository pull requests. External forks receive no analysis token.
 
-Tirion uses GPT-6.3 Astra at medium effort through the Codex provider. Omega runs the agents with Muse Ember 1.1. Codex assists with implementation, configuration, reviews, verification and fixes. Pstack guides the delivery process.
+### Who built and ran it
+
+- **Tirion** wrote the [initial workspace, guard and two-agent workflow](https://github.com/tutankhAman/nibbles/pull/2). It also supplied the [bounded retry helper and its tests](https://github.com/tutankhAman/nibbles/pull/9) and contributed the [hold decision and subset scheduling logic](https://github.com/tutankhAman/nibbles/pull/10). It uses GPT-6.3 Astra at medium effort through the Codex provider. During a shift, Tirion proposes regression tests and can propose bounded repairs for an approved draft.
+- **Omega** runs the planner, investigator, engineer, verifier and publisher. The planner and investigator use Muse Ember 1.1 via the Meta Model API. Local checks use isolated workers. [SonarQube Cloud](https://sonarcloud.io/dashboard?id=tutankhAman_date-fns) contributes target signals and checks draft revisions.
+- **Codex** also wrote and integrated code, including the dashboard, CLI, reliability fixes, regression tests and offline evidence verifier. Codex agents reviewed changes, ran tests, checked the evidence and prepared documentation and recordings. **Pstack** guided planning, testing and PR review.
 
 Read the [problem](context/problem.md), [design](<context/architecture and technicalities.md>), [user journey](<context/ui-and-ux flow.md>) and [delivery plan](<context/implementation plan.md>) for the intended scope. See the [MIT license](LICENSE).

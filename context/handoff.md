@@ -1,5 +1,15 @@
 # Nibbles handoff for the next Codex session
 
+## Update for December 22, 2026
+
+**The overnight run has already finished.** Treat the December 21 instructions below as historical. Do not repeat a launch when resuming this checkout. Read the [review guide](../docs/review.md) and [original run record](../runs/9d5e465d-b8af-4aa7-87a6-129b9aacfae0/README.md) first.
+
+The [fork repair](https://github.com/tutankhAman/nibbles/pull/6), [dashboard](https://github.com/tutankhAman/nibbles/pull/7), [rehearsal](https://github.com/tutankhAman/nibbles/pull/8), [read retries](https://github.com/tutankhAman/nibbles/pull/9) and [local continuation](https://github.com/tutankhAman/nibbles/pull/10) landed before the run. One uninterrupted controller session reached 6h 45m on `f908107`. A missing Meta receipt put the request on hold. Omega continued with local work. The shift closed as `failed` at the deadline because cleanup could not be confirmed. [PR #11](https://github.com/tutankhAman/nibbles/pull/11) addresses a later reproduction of delayed worker removal.
+
+The [separate restart trial](../examples/restart/README.md) and early attempts add no time to that shift. Preserve the original files and outstanding reservations. Check the current Nibbles main gate, tool disclosures and final video against the [submission checklist below](#demo-and-submission). Leave the generated draft open for its maintainer.
+
+## Original handoff from December 21
+
 **Paused 21 December 2026 · about 64% of the pre-run build.** The last implemented [Nibbles main revision](https://github.com/tutankhAman/nibbles/commit/109a0912e478719c05a8b0207655ac555f3a861a) is `109a091`. This handoff follows it as a documentation-only commit. Start from current `origin/main`. The runner, CLI, independent verification and draft publisher exist. The dashboard and release rehearsal remain ahead.
 
 **Do the qualifying six-hour run on the new machine.** Capture short, periodic clips there for the three-minute demo. No qualifying shift has started. No fresh-machine credential, capture or overnight task is running. Set up the new host first. Resolve the fork revision blocker below before a full shift.
