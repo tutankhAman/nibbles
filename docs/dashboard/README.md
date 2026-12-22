@@ -51,6 +51,14 @@ Use **Export log** for the complete JSONL, including pages outside the visible t
 
 The runner keeps each original study under `runs/<id>/<fingerprint>/study.json` in its private home. [Replay the matching study](../../README.md#replay-without-api-keys) in Docker and compare the downloaded patch with the adjacent `test.patch`. Preserve these files and review exports before sharing.
 
+### Read the result after a service failure
+
+An optional [local CLI plan](../../deploy/publishing.md#if-a-model-receipt-goes-missing) can keep running the existing suite after it disables model requests. The report lists how many caught mutations and survivors were rechecked. An unconfirmed result needs review. A missing receipt holds the full allowance for that request. A failed fork read before billing leaves no new reservation.
+
+The screenshot below comes from a separate Docker test with a deliberately missing receipt and both model services disabled. Omega completed 34 local studies. All 54 rechecks agreed with the initial scan, so the original detection score stayed at 89.68%. This test contributes no time to an unattended run.
+
+![Test report showing one reserved request, 34 controls, 20 survivors and no unconfirmed rechecks](local-checks.png)
+
 ## Check the interface locally
 
 With Playwright Chromium installed, use `bun run test:dashboard` for paired journeys and `bun run test:preview` for the offline interface. Set `NIBBLES_TEST_CHROME=chrome` to use an installed Chrome. Both suites run against local fixtures. They never launch paid work.
