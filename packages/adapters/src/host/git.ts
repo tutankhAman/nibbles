@@ -187,6 +187,12 @@ type ForkTipOptions = HostOptions & {
   waitForRetry?: (ms: number) => Promise<void>;
 };
 
+export class ForkReadUnavailable extends Error {
+  constructor() {
+    super("Git command failed");
+  }
+}
+
 // FETCH_HEAD is shared by all callers. Check main using this process's response.
 export async function verifyForkTip(
   install: Installation,
@@ -218,6 +224,10 @@ export async function verifyForkTip(
       signal?.throwIfAborted();
       await onRetry(attempt, delayMs);
       tip = await read();
+      if (attempt === 3 && transient(tip)) {
+        signal?.throwIfAborted();
+        throw new ForkReadUnavailable();
+      }
     }
   }
   if (output(tip) !== `${forkBase}\t${branch}`) invalid();

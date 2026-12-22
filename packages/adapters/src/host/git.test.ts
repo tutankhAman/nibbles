@@ -599,25 +599,88 @@ test("fork tip retries opt in, wait, record each attempt, then repeat only ls-re
   expect(order).toEqual(["read 1", "record 2", "read 2", "record 3", "read 3"]);
 }, 35_000);
 
-test("fork tip stops after two retries and reports no transport details", async () => {
+test("fork tip distinguishes three transient results after both recorded waits", async () => {
   const onRetry = mock((_attempt: number, _delayMs: number) => {});
-  const exec = mock(async () => inaccessible(dns));
-  await expect(
-    git.verifyForkTip(install, { exec, onRetry, waitForRetry: skipWait }),
-  ).rejects.toThrow(/^Git command failed$/);
+  const waits: number[] = [];
+  const failures = [
+    inaccessible(dns),
+    inaccessible("The requested URL returned error: 503"),
+    inaccessible("Recv failure: Connection reset by peer"),
+  ];
+  const exec = mock(async () => failures.shift()!);
+  const pending = git.verifyForkTip(install, {
+    exec,
+    onRetry,
+    waitForRetry: async (ms) => {
+      waits.push(ms);
+    },
+  });
+  await expect(pending).rejects.toThrow(/^Git command failed$/);
+  await expect(pending).rejects.toHaveProperty(
+    "constructor.name",
+    "ForkReadUnavailable",
+  );
+  await expect(pending).rejects.toBeInstanceOf(git.ForkReadUnavailable);
   expect(exec).toHaveBeenCalledTimes(3);
+  expect(waits).toHaveLength(2);
   expect(onRetry.mock.calls).toEqual([
-    [2, expect.any(Number)],
-    [3, expect.any(Number)],
+    [2, waits[0]],
+    [3, waits[1]],
   ]);
 });
 
 test("a transient fork read needs a retry observer", async () => {
   const exec = mock(async () => inaccessible(dns));
-  await expect(git.verifyForkTip(install, { exec })).rejects.toThrow(
-    /^Git command failed$/,
-  );
+  const pending = git.verifyForkTip(install, { exec });
+  await expect(pending).rejects.toThrow(/^Git command failed$/);
+  await expect(pending).rejects.not.toBeInstanceOf(git.ForkReadUnavailable);
   expect(exec).toHaveBeenCalledTimes(1);
+});
+
+test("a different final reply cannot signal exhausted fork transport", async () => {
+  const failure = inaccessible(dns);
+  for (const last of [
+    inaccessible("The requested URL returned error: 403"),
+    { ...failure, stdout: advertised },
+    { ...failure, stderr: failure.stderr + "fatal: Authentication failed\n" },
+    { ...failure, code: 1 },
+    ok(git.targetSha + "\trefs/heads/main\n"),
+    ok(advertised + advertised),
+  ]) {
+    let reads = 0;
+    const pending = git.verifyForkTip(install, {
+      exec: async () => (++reads === 3 ? last : failure),
+      onRetry: () => {},
+      waitForRetry: skipWait,
+    });
+    await expect(pending).rejects.toThrow(
+      last.code === 0 ? /^Invalid Git installation$/ : /^Git command failed$/,
+    );
+    await expect(pending).rejects.not.toBeInstanceOf(git.ForkReadUnavailable);
+    expect(reads).toBe(3);
+  }
+});
+
+test("a rejected or cancelled third read keeps its original error", async () => {
+  for (const cancel of [false, true]) {
+    const controller = new AbortController();
+    const failure = Error("Git command failed");
+    let reads = 0;
+    const pending = git.verifyForkTip(install, {
+      signal: controller.signal,
+      exec: async () => {
+        if (++reads === 3) {
+          if (!cancel) throw failure;
+          controller.abort(failure);
+        }
+        return inaccessible(dns);
+      },
+      onRetry: () => {},
+      waitForRetry: skipWait,
+    });
+    await expect(pending).rejects.toBe(failure);
+    expect(reads).toBe(3);
+  }
 });
 
 test("a matching transport error on a fetch is never retried", async () => {
