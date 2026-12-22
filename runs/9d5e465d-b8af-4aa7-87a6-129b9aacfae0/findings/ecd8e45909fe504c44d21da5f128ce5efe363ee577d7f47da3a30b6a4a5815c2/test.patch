@@ -1,0 +1,12 @@
+diff --git a/pkgs/core/src/closestIndexTo/test.ts b/pkgs/core/src/closestIndexTo/test.ts
+index e76f0feae4dba030454eb46ef4699456ce85847d..e5ff6ca2ee2f801c5fa898838e2a4307a4374d8b 100644
+--- a/pkgs/core/src/closestIndexTo/test.ts
++++ b/pkgs/core/src/closestIndexTo/test.ts
+@@ -55,3 +55,7 @@ describe("closestIndexTo", () => {
+     expect(result != null && isNaN(result)).toBe(true);
+   });
+ });
++
++it("Returns the first index when two dates are equally close", () => {
++  expect(closestIndexTo(10000, [9000, 11000])).toBe(0);
++});

@@ -1,0 +1,12 @@
+diff --git a/pkgs/core/src/differenceInMonths/test.ts b/pkgs/core/src/differenceInMonths/test.ts
+index c80783433824080266c58f5b93d1182704c858c0..6eb9fce7e5bfc42d10dd086bb1a9342d35c9f25b 100644
+--- a/pkgs/core/src/differenceInMonths/test.ts
++++ b/pkgs/core/src/differenceInMonths/test.ts
+@@ -186,3 +186,7 @@ describe("differenceInMonths", () => {
+     });
+   });
+ });
++
++it("February 27 is short of a full month from January 28", () => {
++  expect(differenceInMonths(1614459600000, 1611867600000)).toBe(0);
++});

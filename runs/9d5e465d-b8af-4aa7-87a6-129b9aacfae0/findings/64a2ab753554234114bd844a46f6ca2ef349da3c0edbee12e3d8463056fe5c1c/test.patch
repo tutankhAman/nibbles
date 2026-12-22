@@ -1,0 +1,17 @@
+diff --git a/pkgs/core/src/areIntervalsOverlapping/test.ts b/pkgs/core/src/areIntervalsOverlapping/test.ts
+index 32eb29db597d6c5c39c546fc9c2828a9d6b1cde6..103337b7f1f8e78e62fdc396d8e687ad21a27723 100644
+--- a/pkgs/core/src/areIntervalsOverlapping/test.ts
++++ b/pkgs/core/src/areIntervalsOverlapping/test.ts
+@@ -225,3 +225,12 @@ describe("areIntervalsOverlapping", () => {
+     });
+   });
+ });
++
++it("Overlapping intervals before the Unix epoch", () => {
++  expect(
++    areIntervalsOverlapping(
++      { start: -4000, end: -2000 },
++      { start: -3000, end: -1000 },
++    ),
++  ).toBe(true);
++});
