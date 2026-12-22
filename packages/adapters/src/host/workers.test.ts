@@ -124,6 +124,7 @@ test("a single malformed identity blocks deletion of the whole batch", async () 
 test("checks final state on races with --rm and hides Docker failures", async () => {
   for (const race of ["disappeared", "survived", "inspect failed", "clean"]) {
     const fixture = docker();
+    let removals = 0;
     const exec: Execute = async (c) => {
       if (
         c.argv[1] === "container" &&
@@ -139,7 +140,10 @@ test("checks final state on races with --rm and hides Docker failures", async ()
         race === "inspect failed"
       )
         return error;
-      if (c.argv.includes("rm") && race === "survived") return ok();
+      if (c.argv.includes("rm") && race === "survived") {
+        removals++;
+        return ok();
+      }
       if (c.argv.includes("rm") && race === "clean") {
         fixture.active.clear();
         return error;
@@ -150,6 +154,12 @@ test("checks final state on races with --rm and hides Docker failures", async ()
     if (race === "disappeared" || race === "clean")
       expect(await result).toBe(0);
     else await expect(result).rejects.toThrow(/^Worker cleanup failed$/);
+    if (race === "survived") {
+      expect(removals).toBe(1);
+      expect(fixture.commands.filter((c) => c.argv[2] === "ls")).toHaveLength(
+        6,
+      );
+    }
   }
 });
 
@@ -232,4 +242,72 @@ test("legacy discovery inspects every cache under this owner but never reaps a d
   expect(fixture.removed).toEqual([id]);
   for (const { argv } of fixture.commands.filter((c) => c.argv[2] === "ls"))
     expect(argv).toContain("label=io.nibbles.owner=" + owner);
+});
+
+test.each([0, 1])(
+  "a worker still visible during removal disappears on the next inventory after exit %i",
+  async (code) => {
+    const f = docker();
+    let listed = 0;
+    const removals: string[] = [];
+    const exec: Execute = async (c) => {
+      if (c.argv[2] === "ls" && ++listed === 3) f.active.clear();
+      if (c.argv[1] === "rm") {
+        removals.push(c.argv.at(-1)!);
+        return code ? error : ok();
+      }
+      return f.exec(c);
+    };
+    expect(await cleanupOwned(root, owner, { exec })).toBe(code ? 0 : 1);
+    expect(listed).toBe(3);
+    expect(removals).toEqual([id]);
+    expect(new Set(f.commands.map((c) => c.signal)).size).toBe(1);
+  },
+);
+
+test.each(["unknown", "unverified", "invalid", "failure"])(
+  "cannot extend a removal check after a reply of type %s",
+  async (mode) => {
+    const f = docker();
+    let listed = 0;
+    const exec: Execute = async (c) => {
+      if (
+        mode === "unverified" &&
+        c.argv[1] === "container" &&
+        c.argv[2] === "inspect"
+      )
+        return error;
+      if (c.argv[2] === "ls" && ++listed > 1) {
+        if (listed > 2) return ok();
+        if (mode === "unknown") return ok(otherId);
+        if (mode === "unverified") return ok(id);
+        if (mode === "invalid") return ok("unexpected-id");
+        return error;
+      }
+      return f.exec(c);
+    };
+    await expect(cleanupOwned(root, owner, { exec })).rejects.toThrow(
+      /^Worker cleanup failed$/,
+    );
+    expect(f.removed).toEqual(mode === "unverified" ? [] : [id]);
+    expect(listed).toBe(2);
+  },
+);
+
+test("a time limit cancels the inventory wait without a second removal", async () => {
+  const f = docker();
+  const controller = new AbortController();
+  let listed = 0;
+  const exec: Execute = async (c) => {
+    if (c.argv[2] === "ls" && ++listed === 2) {
+      setTimeout(() => controller.abort("private"), 1);
+      return ok(id);
+    }
+    return f.exec(c);
+  };
+  await expect(
+    cleanupOwned(root, owner, { exec, signal: controller.signal }),
+  ).rejects.toThrow(/^Worker cleanup failed$/);
+  expect(listed).toBe(2);
+  expect(f.removed).toEqual([id]);
 });
