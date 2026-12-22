@@ -1,4 +1,5 @@
 import { lstat, realpath } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { execute, minimalEnv, type Execute, type Result } from "./execute";
 import { isMountPath } from "./mount";
 import { digest } from "../../../contracts/src";
@@ -39,13 +40,10 @@ type Scope = { owner: string; cache: string; name?: string; legacy?: boolean };
 function check(condition: unknown): asserts condition {
   if (!condition) throw Error("Worker cleanup failed");
 }
-function docker(
-  cwd: string,
-  { exec = execute, signal }: CleanupOptions,
-): Docker {
+function docker(cwd: string, { exec = execute, signal }: CleanupOptions) {
   const timeout = AbortSignal.timeout(15_000);
   const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  return async (...args) => {
+  const run: Docker = async (...args) => {
     stop.throwIfAborted();
     const result = await exec({
       argv: ["docker", ...args],
@@ -58,6 +56,7 @@ function docker(
     stop.throwIfAborted();
     return result;
   };
+  return { run, signal: stop };
 }
 async function candidates(run: Docker, { owner, cache, name, legacy }: Scope) {
   const list = await run(
@@ -98,7 +97,23 @@ function verify(raw: string, id: string, imageId: string, scope: Scope) {
   check(!scope.name || name === scope.name);
 }
 
-async function removeOwned(run: Docker, scope: Scope) {
+async function confirmRemoval(
+  { run, signal }: ReturnType<typeof docker>,
+  scope: Scope,
+  verified: readonly string[],
+) {
+  // Docker's auto-removal can still be in progress. Only repeat the read.
+  for (const ms of [0, 75, 200, 500, 1000]) {
+    if (ms) await delay(ms, undefined, { signal });
+    const remaining = await candidates(run, scope);
+    if (!remaining.length) return;
+    check(remaining.every((id) => verified.includes(id)));
+  }
+  throw Error("Worker cleanup failed");
+}
+
+async function removeOwned(client: ReturnType<typeof docker>, scope: Scope) {
+  const { run } = client;
   const ids = await candidates(run, scope);
   if (!ids.length) return 0;
   const imageId = await pinnedImage(run);
@@ -113,8 +128,7 @@ async function removeOwned(run: Docker, scope: Scope) {
   for (const id of verified) {
     if ((await run("rm", "-f", id)).code === 0) removed++;
   }
-  // --rm may win either race. Only a fresh empty inventory proves cleanup.
-  check((await candidates(run, scope)).length === 0);
+  await confirmRemoval(client, scope, verified);
   return removed;
 }
 
