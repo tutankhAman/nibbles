@@ -1,0 +1,21 @@
+Replay · 9d5e465d · differenceInMonths
+Baseline   · Original tests
+Survivor   · Original tests on exact mutation
+Clean      · New test on original 1/2
+Clean      · New test on original 2/2
+Changed    · New test on mutation
+Regression · New test and quality checks
+Nibbles · Verified locally · 9d5e465d
+differenceInMonths · America/Denver
+Caught · 33/39 original · 1 newly verified · 34/39 total
+Mutation f81683eadc70 · index.ts line 53
+Test · January 15 to February 10 is less than a full month
+Original tests              passed            3166 passed, 0 failed, 1 skipped
+Original tests on mutation  passed            3166 passed, 0 failed, 1 skipped
+New test on original        passed            3167 passed, 0 failed, 1 skipped
+Repeat on original          passed            3167 passed, 0 failed, 1 skipped
+New test on mutation        intended failure  3166 passed, 1 failed, 1 skipped
+src/differenceInMonths/test.ts:191:60 · expected 1 to be +0
+Regression and quality      passed            3167 passed, 0 failed, 1 skipped
+Proof (data) · runs/9d5e465d-b8af-4aa7-87a6-129b9aacfae0/
+               e587ec759342c4a6ad40806447b29a19e834bb4e3126fed43f6074bf1a48f8b9/study.json
