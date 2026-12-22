@@ -30,6 +30,8 @@ The patch belongs only beside a verified finding. The directory fingerprint cove
 ## Interpret the summary
 
 - `state` and `reason` describe how the shift stopped. A consistent export can describe partial or failed work. The checker reconstructs the controller transitions, task attempts, charges, checkpoints, accepted studies and blocked slots before matching the report.
+- A user stop requires an explicit command. A cancelled task can still record a matching local failure or an unresolved model charge. A controller restart requires its observation gap. See [a recorded restart](../examples/restart/README.md).
+- Checkpoint numbers count writes. Ordinary Omega steps must follow the graph, match completed task receipts and reach the final node before closing. After a generation change the graph can resume from one of the three recent snapshots. The exported sequence can show a compatible replay. It cannot establish which private snapshot checksums failed.
 - `planned` uses the selected modules for the first zone and the ranked regional subset for each later zone, including any `zoneModules` overrides. Every event must match its slot, module and timezone.
 - `work.blocks` counts all blocked slots, including those beyond the report’s first ten examples. A model block requires a matching rejection receipt. A baseline block requires an original test observation or exhausted local retries. Blocked slots have no study bundle.
 - `work.unfinished` identifies an attempt still open when the shift closed. A start without a matching result supplies no measured work, recheck or committed study. The interrupted slot remains in `remaining`. Earlier completed steps in that slot retain their own timing.

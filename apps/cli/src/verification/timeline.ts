@@ -22,6 +22,7 @@ import { trackActivity } from "../../../runner/src/report/activity";
 import type { ProjectInput } from "../../../runner/src/report/schema";
 import { check } from "./archive";
 import { attempts } from "./attempts";
+import { ordinaryCheckpoints } from "./omega";
 import { sessionInput } from "./receipts";
 import { timing } from "./timing";
 
@@ -188,6 +189,7 @@ function notices(s: Status, tasks: ReturnType<typeof attempts>) {
 export function inspect(s: Status, lines: Iterable<unknown>) {
   using db = new Database(":memory:", { strict: true });
   const tasks = attempts(db, s);
+  const ordinary = ordinaryCheckpoints(tasks.receipts);
   const activity = trackActivity(s);
   const work = timing(s.created, Math.min(s.ended, s.deadline));
   const notes = notices(s, tasks);
@@ -349,8 +351,7 @@ export function inspect(s: Status, lines: Iterable<unknown>) {
     const session = fingerprint({ shiftId: s.shiftId, module, timezone });
     checkpoint++;
     check(
-      !finished &&
-        e.generation === epoch &&
+      e.generation === epoch &&
         e.jobId === slot + (tasks.scanSeq ? ".local" : ".omega") &&
         e.inputDigest === sessionInput(s, session) &&
         e.checkpoint === checkpoint,
@@ -359,7 +360,8 @@ export function inspect(s: Status, lines: Iterable<unknown>) {
     );
     if (tasks.scanSeq) {
       check(
-        outcome === "succeeded" &&
+        !finished &&
+          outcome === "succeeded" &&
           message === "Omega local scan step " + checkpoint,
         "local_checkpoint",
         seq,
@@ -367,21 +369,7 @@ export function inspect(s: Status, lines: Iterable<unknown>) {
       finished = tasks.localCheckpoint(e, checkpoint);
       return;
     }
-    if (message === "Omega failed")
-      return check(outcome === "failed", "failed_checkpoint", seq);
-    finished = message === "Omega finished";
-    check(
-      outcome === "succeeded" &&
-        (finished || /^Omega step [0-9]+$/.test(message)),
-      "checkpoint_phase",
-      seq,
-    );
-    if (finished)
-      check(
-        tasks.receipts.get(slot + ".publish")?.outcome === "succeeded",
-        "checkpoint_publish",
-        seq,
-      );
+    finished = ordinary(e, tasks.idle);
   }
 
   function settle(e: Event, at: number) {
