@@ -1,0 +1,14 @@
+diff --git a/pkgs/core/src/setDay/test.ts b/pkgs/core/src/setDay/test.ts
+index 63681711cc0ee691f280cfe28c39dd40fb2abd17..757e6bf52cb61fe4cfb666433deafd38d3b7cdb8 100644
+--- a/pkgs/core/src/setDay/test.ts
++++ b/pkgs/core/src/setDay/test.ts
+@@ -148,3 +148,9 @@ describe("setDay", () => {
+     });
+   });
+ });
++
++it("Set Saturday in a week starting on Monday", () => {
++  expect(
++    setDay(1704132000000, 6, { weekStartsOn: 1 }).getTime(),
++  ).toBe(1704564000000);
++});

@@ -1,0 +1,16 @@
+diff --git a/pkgs/core/src/eachMonthOfInterval/test.ts b/pkgs/core/src/eachMonthOfInterval/test.ts
+index 08cc209baef28d46786b3d2ff761a154d7a8b481..5fc5844ae223e7eb5f2ed8bf64bff7186138d920 100644
+--- a/pkgs/core/src/eachMonthOfInterval/test.ts
++++ b/pkgs/core/src/eachMonthOfInterval/test.ts
+@@ -274,3 +274,11 @@ describe("eachMonthOfInterval", () => {
+     });
+   });
+ });
++
++it("Preserves month order during the midnight clock rollback", () => {
++  expect(
++    eachMonthOfInterval(
++      { start: 1257044400000, end: 1257044400000 },
++    ).map((date) => date.getTime()),
++  ).toEqual([1254364200000, 1257042600000]);
++});
