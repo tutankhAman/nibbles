@@ -62,6 +62,7 @@ const blockerLabels: Record<Report["blockers"][number]["reason"], string> = {
   signals: "missing signals",
   verification: "verification",
   uncertain: "uncertain outcome",
+  offline: "fork read unavailable",
   attempts: "attempt limit",
   unsupported: "unsupported work",
 };

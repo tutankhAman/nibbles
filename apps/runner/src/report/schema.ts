@@ -61,6 +61,7 @@ export const blockSchema = z.enum([
   "signals",
   "verification",
   "uncertain",
+  "offline",
   "attempts",
   "unsupported",
 ]) satisfies z.ZodType<Block>;
