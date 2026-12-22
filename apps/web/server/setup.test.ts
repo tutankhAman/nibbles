@@ -168,6 +168,8 @@ test("rejects unsupported settings and raw plan fields before probing, even with
     { ...trial, output: "remote" },
     { ...trial, timezones: ["America/New_York"] },
     { ...trial, regionalModules: [...trial.modules] },
+    { ...shift, onUncertainModel: "scan" },
+    { ...shift, onForkUnavailable: "scan" },
     { ...trial, version: 999 },
     { ...trial, target: forkBase },
     { ...trial, unexpected: true },

@@ -730,6 +730,99 @@ function ranked(modules: string[], history: Record<string, number> = {}) {
   );
 }
 
+test.each(["immediate", "expired", "pause"] as const)(
+  "a lost model receipt (%s) moves only later slots to local work",
+  async (loss) => {
+    let calls = 0;
+    const checked: number[] = [];
+    const session: Unit = async (work) =>
+      work.perform(
+        {
+          key: "engineer",
+          role: "engineer",
+          charge: "tirion",
+          summary: "Propose regression test",
+          input: {},
+        },
+        async () => {
+          calls++;
+          if (loss === "expired") tick(30_000);
+          if (loss === "pause")
+            e.act("pause", work.lease.shiftId, "pause", work.lease.revision);
+          throw Error("unpublished diagnostic");
+        },
+      );
+    session.scan = async (work) => {
+      checked.push(work.lease.slot);
+      throw Error("Baseline failed");
+    };
+    const { q, e, tick } = fixture({
+      prepare: async () => session,
+      rank: async (modules) => ranked(modules),
+    });
+    await e.boot();
+    const { shiftId: id } = e.start("opt-in", {
+      ...full,
+      onUncertainModel: "scan",
+    });
+    await e.idle();
+    if (loss === "pause") {
+      expect(q.get(id).state).toBe("paused");
+      expect(checked).toBeEmpty();
+      e.act("resume", id, "resume", q.get(id).revision);
+      await e.idle();
+    }
+    expect(calls).toBe(1);
+    expect(checked).toEqual([1, 2, 3]);
+    const events = q.events(id);
+    expect(events.filter((row) => row.jobId === "0.hold")).toHaveLength(1);
+    expect(JSON.stringify(events)).not.toContain("unpublished diagnostic");
+    expect(q.results(id).map((row) => row.reason)).toEqual([
+      "uncertain",
+      "baseline",
+      "baseline",
+      "baseline",
+    ]);
+    expect(q.status(id)).toMatchObject({
+      reason: "scope",
+      blocked: 4,
+      totals: {
+        requests: 0,
+        unknown: 1,
+        reservedRequests: 1,
+        reservedTokens: 220000,
+        prs: 0,
+      },
+    });
+  },
+);
+
+test.each(["no schedule", "no local capability"] as const)(
+  "a scan-enabled shift needs a ranked local session (%s)",
+  async (missing) => {
+    const session: Unit = async (w, d) => recorded(w, d);
+    if (missing === "no schedule") session.scan = recorded;
+    const { q, e } = fixture({
+      prepare: async () => session,
+      rank:
+        missing === "no schedule"
+          ? undefined
+          : async (modules) => ranked(modules),
+    });
+    await e.boot();
+    const { shiftId } = e.start("incomplete", {
+      ...full,
+      onUncertainModel: "scan",
+    });
+    await e.idle();
+    expect(q.status(shiftId)).toMatchObject({
+      state: "failed",
+      reason: "preflight",
+      totals: { requests: 0, unknown: 0 },
+    });
+  },
+);
+
 test("rank once after installation, reuse measured inputs, and preserve every approved scope", async () => {
   const order: string[] = [];
   const { q, e, v } = fixture({

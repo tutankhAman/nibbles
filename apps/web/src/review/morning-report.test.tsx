@@ -77,6 +77,51 @@ test("the local trial keeps the interruption and recovered interval distinct", (
   );
 });
 
+test("held model usage stays visible alongside the independent local rechecks", () => {
+  const html = render(
+    {
+      ...recovery,
+      plan: { ...recovery.plan, mode: "shift", onUncertainModel: "scan" },
+      totals: {
+        ...recovery.totals,
+        unknown: 1,
+        reservedRequests: 1,
+        reservedTokens: 220000,
+      },
+      localScans: { studies: 9, controls: 8, survivors: 3, unconfirmed: 2 },
+    },
+    false,
+  )
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+  for (const text of [
+    "Model requests stopped",
+    "Local scans 9",
+    "Controls rechecked 8",
+    "Survivors rechecked 3",
+    "Unconfirmed 2",
+    "Total cost unknown",
+    "220,000",
+  ])
+    expect(html).toContain(text);
+  expect(html).not.toContain("before retrying");
+});
+
+test("a failed read before charge explains local work without a billing warning", () => {
+  const html = render(
+    {
+      ...recovery,
+      plan: { ...recovery.plan, mode: "shift", onForkUnavailable: "scan" },
+      localScans: { studies: 2, controls: 2, survivors: 1, unconfirmed: 0 },
+    },
+    false,
+  );
+  expect(html).toContain(
+    "Fork unavailable. Model requests stopped before the next charge.",
+  );
+  expect(html).not.toContain("missing receipt");
+});
+
 test("export stays opt-in outside the sample", () => {
   expect(render(recovery, false)).toContain("Export report");
   const html = renderToStaticMarkup(

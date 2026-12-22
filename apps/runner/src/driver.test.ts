@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { orderModules } from "../../../packages/adapters/src/ranking";
 import type { readSignals } from "../../../packages/adapters/src/signals";
 import type { Command } from "../../../packages/adapters/src/host";
+import { origin, verifyForkTip } from "../../../packages/adapters/src/host/git";
 import { Lab } from "../../../packages/adapters/src/lab";
 import { digest, forkBase, trialPlan } from "../../../packages/contracts/src";
 import { openVault, type Vault } from "../../../packages/storage/src/vault";
@@ -28,6 +29,9 @@ import { Work } from "./work";
 import { migrations } from "./scope";
 import { driver } from "./driver";
 import { Engine } from "./engine";
+import { createReportReader } from "./report/reader";
+import { reportSchema, proofSchema } from "./report/schema";
+import { markdown } from "./report/markdown";
 
 const fixed = {
   status: "available",
@@ -676,6 +680,7 @@ test.each([
       const { shiftId } = engine.start("pin", {
         ...trialPlan("getMonth"),
         mode: "shift",
+        onUncertainModel: "scan",
         requestLimit,
         timezones: ["UTC", "Europe/Paris"],
       });
@@ -705,3 +710,362 @@ test.each([
     }
   },
 );
+
+const scanPlan = {
+  ...trialPlan("isWithinInterval"),
+  mode: "shift" as const,
+  timezones: ["UTC", "Asia/Kolkata", "Europe/Paris"],
+  onUncertainModel: "scan" as const,
+  requestLimit: 9,
+  tokenLimit: 740000,
+};
+
+async function heldDriver(role: "planner" | "engineer") {
+  const { deps, runtime } = fixture();
+  const { study } = await example();
+  const original = deps.livePorts.getMockImplementation()!;
+  const generate = mock(async () => {
+    throw Error(key);
+  });
+  const verifyBase = mock(async () => {});
+  const testModule: Ports["test"] = async (_, options) =>
+    options?.mutation?.status === "Killed"
+      ? { ...study.baseline, outcome: "failed", passed: 0, failed: 1 }
+      : study.baseline;
+  deps.livePorts.mockImplementation((...args) => ({
+    ...original(...args),
+    generate,
+    verifyBase,
+    scan: async () => ({
+      mutations: study.mutations,
+      reportDigest: study.reportDigest,
+    }),
+    test: testModule,
+  }));
+  const replies = role === "engineer" ? ["calendar", "1"] : [];
+  deps.transport.mockImplementation(async () => {
+    if (!replies.length) throw Error(key);
+    return Response.json({
+      choices: [
+        {
+          message: { role: "assistant", content: replies.shift() },
+          finish_reason: "stop",
+        },
+      ],
+      usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+    });
+  });
+  const state = openVault(join(root, "scan-hold"), migrations);
+  const engine = new Engine(state, runtime);
+  return { engine, state, deps, generate, verifyBase };
+}
+
+test.each(["offline", "pause", "drift", "disabled"] as const)(
+  "three pinned reads before a model charge handle %s without paying twice",
+  async (kind) => {
+    const { engine, state, deps, generate } = await heldDriver("engineer");
+    const original = deps.livePorts.getMockImplementation()!;
+    let checks = 0,
+      reads = 0;
+    const q = engine.queue;
+    let id: string;
+    deps.livePorts.mockImplementation((...args) => {
+      const verifyBase: Ports["verifyBase"] = async (onRetry) => {
+        if (++checks === 1) return;
+        await verifyForkTip(
+          { root: home, gitDir: home, toolsDir: home, targetDir: home },
+          {
+            onRetry,
+            waitForRetry: async () => {},
+            exec: async () => {
+              if (++reads === 3) {
+                if (kind === "pause")
+                  engine.act("pause", id, "pause", q.get(id).revision);
+                if (kind === "drift")
+                  return {
+                    code: 0,
+                    stdout: "a".repeat(40) + "\trefs/heads/main\n",
+                    stderr: "",
+                  };
+              }
+              return {
+                code: 128,
+                stdout: "",
+                stderr:
+                  "fatal: unable to access '" +
+                  origin +
+                  "/': Could not resolve host: github.com\n",
+              };
+            },
+          },
+        );
+      };
+      return { ...original(...args), verifyBase };
+    });
+    try {
+      await engine.boot();
+      const { onUncertainModel, ...common } = scanPlan;
+      id = engine.start("offline", {
+        ...common,
+        ...(kind !== "disabled" && { onForkUnavailable: "scan" }),
+        ...(kind !== "offline" && { onUncertainModel }),
+      }).shiftId;
+      await engine.idle();
+      if (kind === "pause") {
+        expect(q.get(id)).toMatchObject({ state: "paused", slot: 1 });
+        engine.act("resume", id, "resume", q.get(id).revision);
+        await engine.idle();
+      }
+      const offline = kind === "offline" || kind === "pause";
+      const s = q.status(id);
+      expect(s).toMatchObject({
+        state: offline ? "partial" : "failed",
+        reason: offline ? "scope" : "preflight",
+        accepted: offline ? 2 : 0,
+        blocked: offline ? 1 : 0,
+        totals: {
+          requests: 1,
+          tokens: 5,
+          reservedRequests: 0,
+          reservedTokens: 0,
+          unknown: 0,
+        },
+      });
+      expect(reads).toBe(3);
+      expect(checks).toBe(2);
+      expect(deps.transport).toHaveBeenCalledTimes(1);
+      expect(generate).not.toHaveBeenCalled();
+      expect(q.ledger.intent(id, "0.investigator")).toBeUndefined();
+      const events = q.events(id, 0, 300);
+      expect(events.filter((e) => e.jobId === "0.offline")).toHaveLength(
+        Number(offline),
+      );
+      expect(events.filter((e) => e.jobId === "0.hold")).toBeEmpty();
+      expect(JSON.stringify(events)).not.toContain("github.com");
+      if (offline) {
+        const { report } = await createReportReader(q, state)(id);
+        expect(report.localScans).toEqual({
+          studies: 2,
+          controls: 2,
+          survivors: 2,
+          unconfirmed: 0,
+        });
+        expect(markdown(report)).toContain(
+          "The fork read failed before a model request",
+        );
+        expect(markdown(report)).not.toContain("missing receipt");
+        expect(
+          reportSchema.safeParse({
+            ...report,
+            plan: { ...report.plan, onForkUnavailable: undefined },
+          }).success,
+        ).toBeFalse();
+      }
+    } finally {
+      await engine.close();
+      state.close();
+    }
+  },
+);
+
+test.each(["planner", "engineer"] as const)(
+  "held %s keeps the reservation while Omega rechecks only later scopes locally",
+  async (role) => {
+    const { engine, state, deps, generate, verifyBase } =
+      await heldDriver(role);
+    const { queue } = engine;
+    try {
+      await engine.boot();
+      const { shiftId } = engine.start("scan", scanPlan);
+      await engine.idle();
+      const paid = role === "engineer" ? 2 : 0;
+      expect(queue.status(shiftId)).toMatchObject({
+        state: "partial",
+        reason: "scope",
+        slot: 2,
+        accepted: 2,
+        blocked: 1,
+        totals: {
+          requests: paid,
+          tokens: paid * 5,
+          unknown: 1,
+          reservedRequests: 1,
+          reservedTokens: paid ? 220000 : 8192,
+        },
+      });
+      expect(deps.transport).toHaveBeenCalledTimes(paid || 1);
+      expect(generate).toHaveBeenCalledTimes(paid ? 1 : 0);
+      expect(verifyBase).toHaveBeenCalledTimes(paid + 1);
+      expect(queue.results(shiftId).map((r) => r.reason)).toEqual([
+        "uncertain",
+        null,
+        null,
+      ]);
+      const events = queue.events(shiftId, 0, 300);
+      expect(events.filter((e) => e.jobId === "0.hold")).toHaveLength(1);
+      expect(JSON.stringify(events)).not.toContain(key);
+      for (const slot of [1, 2]) {
+        expect(
+          events
+            .filter((e) => e.jobId === slot + ".local")
+            .map((e) => e.checkpoint),
+        ).toEqual([1, 2, 3, 4, 5, 6]);
+        expect(queue.ledger.ref(shiftId, slot + ".engineer")).toBeUndefined();
+      }
+      const path = join(home, "runs", shiftId);
+      expect(readdirSync(path)).toHaveLength(2);
+      const { report, proof } = await createReportReader(queue, state)(shiftId);
+      expect(report).toMatchObject({
+        localScans: { studies: 2, controls: 2, survivors: 2, unconfirmed: 0 },
+        summary: { detected: 0, testsAdded: 0, killed: 1, survived: 1 },
+      });
+      const { mutations } = (await example()).study;
+      for (const mutation of mutations) {
+        const detail = proof(1, mutation.id);
+        expect(detail).toMatchObject({
+          finding: null,
+          recheck: {
+            confirmed: true,
+            run: {
+              outcome: mutation.status === "Killed" ? "failed" : "passed",
+            },
+          },
+        });
+        expect(
+          proofSchema.safeParse({
+            ...detail,
+            recheck: { ...detail.recheck, confirmed: false },
+          }).success,
+        ).toBeFalse();
+      }
+      for (const change of [
+        { plan: { ...report.plan, onUncertainModel: undefined } },
+        { totals: { ...report.totals, unknown: 0 } },
+        { totals: { ...report.totals, reservedRequests: 0 } },
+        { localScans: { ...report.localScans, studies: 0 } },
+        { localScans: { ...report.localScans, studies: 3 } },
+        { localScans: { ...report.localScans, controls: 3 } },
+        { localScans: { ...report.localScans, survivors: 3 } },
+        { localScans: { ...report.localScans, unconfirmed: 5 } },
+      ])
+        expect(
+          reportSchema.safeParse({ ...report, ...change }).success,
+        ).toBeFalse();
+      for (const name of readdirSync(path)) {
+        const dir = join(path, name);
+        expect(readdirSync(dir)).toEqual(["study.json"]);
+        expect(await readStudy(join(dir, "study.json"))).toMatchObject({
+          shiftId,
+          signals: fixed,
+          finding: null,
+          proposal: null,
+          localScan: {
+            control: { run: { outcome: "failed" } },
+            survivor: { run: { outcome: "passed" } },
+          },
+        });
+      }
+    } finally {
+      await engine.close();
+      state.close();
+    }
+  },
+);
+
+test("a scan requires the explicit model hold boundary even with valid credentials", async () => {
+  const { runtime, work, deps } = fixture();
+  const signal = new AbortController().signal;
+  const session = await runtime.prepare(owner, signal);
+  await expect(session.scan!(work, signal)).rejects.toThrow(
+    "Local scan unavailable",
+  );
+  expect(deps.transport).not.toHaveBeenCalled();
+});
+
+test("reopening a drained local scan reuses four receipts without repeating a checkpoint", async () => {
+  const { engine, state, deps } = await heldDriver("planner");
+  const original = deps.livePorts.getMockImplementation()!;
+  let controls = 0;
+  let resume: Engine | undefined;
+  let reopened: Vault | undefined;
+  let id: string;
+  deps.livePorts.mockImplementation((...args) => {
+    const ports = original(...args);
+    const run: Ports["test"] = async (module, opts) => {
+      if (opts?.mutation?.status === "Killed" && ++controls === 1)
+        engine.act("pause", id, "pause", engine.queue.get(id).revision);
+      return ports.test(module, opts);
+    };
+    return { ...ports, test: run };
+  });
+  try {
+    await engine.boot();
+    id = engine.start("drain", {
+      ...scanPlan,
+      timezones: ["UTC", "Asia/Kolkata"],
+    }).shiftId;
+    await engine.idle();
+    expect(engine.queue.status(id)).toMatchObject({
+      state: "paused",
+      slot: 1,
+      checkpoint: 4,
+    });
+    await engine.close();
+    state.close();
+    reopened = openVault(join(root, "scan-hold"), migrations);
+    resume = new Engine(reopened, driver(home, "toolchain", key, deps));
+    await resume.boot();
+    resume.act("resume", id, "resume", resume.queue.get(id).revision);
+    await resume.idle();
+    expect(resume.queue.status(id)).toMatchObject({
+      state: "partial",
+      accepted: 1,
+      blocked: 1,
+      reason: "scope",
+    });
+    const events = resume.queue.events(id, 0, 300);
+    expect(
+      events.filter((e) => e.jobId === "1.local").map((e) => e.checkpoint),
+    ).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(
+      events
+        .filter((e) => e.outcome === "skipped" && e.kind === "step")
+        .map((e) => e.jobId),
+    ).toEqual(["1.baseline", "1.signals", "1.scan", "1.control"]);
+    expect(controls).toBe(1);
+    expect(deps.transport).toHaveBeenCalledTimes(1);
+  } finally {
+    if (reopened) {
+      await resume?.close();
+      reopened.close();
+    } else {
+      await engine.close();
+      state.close();
+    }
+  }
+});
+
+test("a failed local checkpoint stops dispatch before the next tool", async () => {
+  const { engine, state, deps } = await heldDriver("planner");
+  try {
+    state.db
+      .exec(`CREATE TRIGGER refuse_checkpoint BEFORE INSERT ON shift_events
+      WHEN json_extract(NEW.event,'$.jobId')='1.local'
+      BEGIN SELECT RAISE(ABORT,'simulated checkpoint write error'); END`);
+    await engine.boot();
+    const { shiftId } = engine.start("write-error", scanPlan);
+    await engine.idle();
+    expect(engine.queue.status(shiftId)).toMatchObject({
+      reason: "storage",
+      slot: 1,
+      blocked: 1,
+      accepted: 0,
+    });
+    expect(engine.queue.ledger.ref(shiftId, "1.baseline")).toBeDefined();
+    expect(engine.queue.ledger.ref(shiftId, "1.signals")).toBeUndefined();
+    expect(deps.transport).toHaveBeenCalledTimes(1);
+  } finally {
+    await engine.close();
+    state.close();
+  }
+});

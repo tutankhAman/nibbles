@@ -13,6 +13,26 @@ bun run nibbles status
 
 A trial works without a SonarQube project. A full shift requires a fresh SonarQube analysis of every selected source file on the pinned revision. Keep modules and time zones distinct within their lists. The first time zone covers every module. Additional zones apply to `regionalModules`, or all modules if omitted.
 
+### Select regional work
+
+For a local CLI shift, use `zoneModules` to narrow a later zone to a nonempty subset of `regionalModules`. This lets you skip duplicate calendar behavior. For example, a plan with `["UTC", "Europe/Paris", "Asia/Tokyo"]`, two regional modules and `"zoneModules": {"Asia/Tokyo": ["differenceInDays"]}` runs both regional modules in Paris and only `differenceInDays` in Tokyo. The first zone still covers the whole selection. The runner preserves the frozen ranking within each zone.
+
+### If a model receipt goes missing
+
+By default, an uncertain model request stops the shift. For a ranked local CLI shift, you can set `"onUncertainModel": "scan"` in the plan **before launch**. Trials and draft plans reject this option.
+
+1. Nibbles holds the request and its full token allowance. It blocks the affected slot as `uncertain` and disables further model requests for the entire shift, including after a restart. Check actual usage with the provider. Reconciliation of GitHub writes cannot settle a model charge.
+2. For later slots, Omega runs the existing tests on the pinned source, reads the frozen SonarQube signals and runs Stryker. It reruns one caught mutation and one surviving mutation when available. No test generation, repair or remote publication occurs in these slots. The same deadline applies.
+3. Read `report <id> --json` for `localScans` and `totals`. The report keeps original scan outcomes, flags inconsistent suite counts or inconclusive reruns, and never credits a recheck as a new test or detection. A held request keeps total cost unknown.
+
+The event log links the blocked slot to its `.hold` entry and later progress to `.local` checkpoints. Restarting a local graph reuses saved task receipts. Budget exhaustion still stops the shift.
+
+### If the fork becomes unreachable
+
+A separate setting, `"onForkUnavailable": "scan"`, applies only to an already prepared local CLI shift. After three recognized transient failures reading the pinned fork before a model call, the runner logs two retry notices and a `.offline` event. It blocks the affected slot before reserving the request, disables later model calls and uses the same local checks described above. Both settings can coexist. Neither one authorizes a new model call on stale data.
+
+The runner still stops on a changed revision, rejected authorization, malformed response or failed initial preparation. Restart requires a fresh preflight with the same source, fork pin and Docker daemon.
+
 ### Which revision a shift uses
 
 | Revision | What it identifies |
@@ -22,7 +42,7 @@ A trial works without a SonarQube project. A full shift requires a fresh SonarQu
 
 Online preparation checks that fork main matches the pinned commit and that its first parent is the source revision. The first fetch goes into a separate staging directory. Later preparations reuse the verified Git objects and check the remote tip again. The only allowed change is [the browser workflow update](https://github.com/tutankhAman/date-fns/pull/2) from `ubuntu-latest` to `ubuntu-24.04`. Nibbles checks the path, file mode and both Git blobs. A different tip or delta stops preparation before model work. A full shift also requires the same SonarQube analysis ID and revision before and after reading the module measurements.
 
-Before each new model request, Nibbles reads the fork's main revision again. If the read fails or the revision changes, the runner stops with reason `preflight` before reserving that request. If the authorization check before a write or repair detects a changed base or an unprotected main branch, the runner keeps the committed local study and stops the shift. Cached model results and offline replay need no network check.
+Before each new model request, Nibbles reads the fork's main revision again. By default, a failed read or changed revision stops the runner with reason `preflight` before reserving that request. If the authorization check before a write or repair detects a changed base or an unprotected main branch, the runner keeps the committed local study and stops the shift. Cached model results and offline replay need no network check.
 
 Use the [current sample plan](local-plan.json) for a new shift. Historical plans, receipts and evidence retain their original fingerprints. [Complete or end original-base work before upgrading](runner.md#upgrading-the-runner). An incompatible resume returns a conflict and keeps the shift paused. Use a fresh launch key for any separately approved run. Offline replay needs only the original prepared source cache and image.
 

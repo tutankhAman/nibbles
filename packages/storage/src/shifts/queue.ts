@@ -24,6 +24,7 @@ export type Block =
   | "signals"
   | "verification"
   | "uncertain"
+  | "offline"
   | "attempts"
   | "unsupported";
 type Result = {

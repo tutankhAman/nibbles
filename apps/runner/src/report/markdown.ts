@@ -35,6 +35,8 @@ function score(
 }
 
 function nextAction(report: Report): string {
+  if (report.totals.unknown && report.plan.onUncertainModel)
+    return "Check provider usage for the missing receipt. No further model requests are allowed in this shift.";
   if (report.totals.unknown)
     return "Reconcile held operations before retrying.";
   if (report.blocked) return "Check why the blocked scopes could not finish.";
@@ -60,6 +62,7 @@ const blockerLabels: Record<Report["blockers"][number]["reason"], string> = {
   signals: "missing signals",
   verification: "verification",
   uncertain: "uncertain outcome",
+  offline: "fork read unavailable",
   attempts: "attempt limit",
   unsupported: "unsupported work",
 };
@@ -119,6 +122,19 @@ function overview(report: Report, out: Output) {
 
   if (!measured) {
     item("No committed studies. Mutation results are unknown.");
+  }
+  const scans = report.localScans;
+  if (scans) {
+    item(
+      `Local scans ${scans.studies} · Controls ${scans.controls} · Survivors ${scans.survivors} · Unconfirmed ${scans.unconfirmed}`,
+    );
+    if (!totals.unknown)
+      item(
+        "The fork read failed before a model request. The runner stopped all later model calls.",
+      );
+    item(
+      "Omega ran the original suite and rechecked mutations locally. These rechecks add no tests or detections.",
+    );
   }
 
   lines.push("");
@@ -343,6 +359,10 @@ function usage(report: Report, { heading, item }: Output) {
   item(`Covered ${covered} · Covered requests ${pricing.coveredRequests}`);
   if (totals.reservedRequests)
     item(`Pending or held model requests ${totals.reservedRequests}`);
+  if (plan.onUncertainModel && totals.unknown)
+    item(
+      "The missing receipt leaves one request and its maximum token allowance reserved. Actual usage is unknown.",
+    );
   if (pricing.unpricedRequests || totals.reservedRequests)
     item("Total cost unknown. Estimates cover only priced requests.");
 }

@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+  digest,
   fingerprint,
   target,
   trialPlan,
@@ -152,13 +153,9 @@ test("reject extra arguments, unknown commands and duplicate JSON flags before a
   expect(existsSync(home)).toBe(false);
 });
 
-function stopped(v: Vault) {
+function stopped(v: Vault, plan = trialPlan("isWithinInterval")) {
   const r = new Control(v.db);
-  const { shiftId, revision } = r.start(
-    "trial",
-    trialPlan("isWithinInterval"),
-    1000,
-  );
+  const { shiftId, revision } = r.start("trial", plan, 1000);
   r.act("stop", shiftId, "end", revision, 1001);
   r.move(shiftId, "finish", 1002);
   return shiftId;
@@ -385,7 +382,47 @@ test("a paused original plan stays readable by its owner until explicitly finish
   expect(() => openVault(state, legacy)).toThrow("Incompatible vault schema");
 });
 
-test.each([4, 5, 6, 7, 8, 13])(
+test("a scan-enabled snapshot cannot resume under a reader without the hold policy", async () => {
+  const id = withVault((v) =>
+    stopped(v, {
+      ...trialPlan("isWithinInterval"),
+      mode: "shift",
+      onUncertainModel: "scan",
+    }),
+  );
+  const snapshot = (await run("backup")).out[0];
+  using db = new Database(join(snapshot, databaseName), { readonly: true });
+  expect(() => inspectDatabase(db, migrations.slice(0, 14))).toThrow(
+    "Incompatible vault schema",
+  );
+  expect(new Registry(db).get(id).plan.onUncertainModel).toBe("scan");
+});
+
+test("an offline-enabled plan requires the offline marker index and its own reader", async () => {
+  expect(digest(migrations[14])).toBe(
+    "7277077f63efe6a4ab00cf8e00abb24a880168748f8286be676e275bdd2ea8a9",
+  );
+  const id = withVault((v) =>
+    stopped(v, {
+      ...trialPlan("isWithinInterval"),
+      mode: "shift",
+      onForkUnavailable: "scan",
+    }),
+  );
+  const snapshot = (await run("backup")).out[0];
+  using db = new Database(join(snapshot, databaseName), { readonly: true });
+  expect(() => inspectDatabase(db, migrations.slice(0, 15))).toThrow(
+    "Incompatible vault schema",
+  );
+  expect(new Registry(db).get(id).plan.onForkUnavailable).toBe("scan");
+  expect(
+    db
+      .query("SELECT sql FROM sqlite_schema WHERE name='uncertain_by_shift'")
+      .values()[0][0],
+  ).toContain("'offline'");
+});
+
+test.each([4, 5, 6, 7, 8, 13, 14, 15])(
   "a closed runner snapshot from schema %d upgrades only in the staging copy",
   async (version) => {
     const old = openVault(state, migrations.slice(0, version));

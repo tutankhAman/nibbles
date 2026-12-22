@@ -21,6 +21,10 @@ import type {
   Queue,
 } from "../../../../packages/storage/src/shifts/queue";
 import { sampleSchema } from "../../../../packages/workflows/src/bundle";
+import {
+  confirmsScan,
+  localObservation,
+} from "../../../../packages/workflows/src/bundle/study";
 
 const count = z.int().nonnegative();
 const percentage = z.number().min(0).max(100).nullable();
@@ -57,6 +61,7 @@ export const blockSchema = z.enum([
   "signals",
   "verification",
   "uncertain",
+  "offline",
   "attempts",
   "unsupported",
 ]) satisfies z.ZodType<Block>;
@@ -166,6 +171,20 @@ export const blockerSchema = z.strictObject({
   reason: blockSchema,
 });
 
+const localScans = z
+  .strictObject({
+    studies: z.int().positive(),
+    controls: count,
+    survivors: count,
+    unconfirmed: count,
+  })
+  .refine(
+    (s) =>
+      s.controls <= s.studies &&
+      s.survivors <= s.studies &&
+      s.unconfirmed <= s.controls + s.survivors,
+  );
+
 export const reportSchema = z
   .strictObject({
     ...envelopeSchema.shape,
@@ -203,10 +222,24 @@ export const reportSchema = z
     pricing: pricingSchema,
     runtime: runtimeSchema,
     summary: summarySchema,
+    localScans: localScans.optional(),
     checks: checksSchema,
     highlights: z.array(findingRowSchema).max(10),
     blockers: z.array(blockerSchema).max(10),
   })
+  .refine(
+    (r) =>
+      !r.localScans ||
+      (r.blocked > 0 &&
+        r.localScans.studies <= r.accepted &&
+        ((r.plan.onUncertainModel === "scan" &&
+          r.totals.unknown === 1 &&
+          r.totals.reservedRequests === 1) ||
+          (r.plan.onForkUnavailable === "scan" &&
+            r.totals.unknown === 0 &&
+            r.totals.reservedRequests === 0 &&
+            r.totals.reservedTokens === 0))),
+  )
   .refine(
     (r) =>
       r.accepted + r.blocked + r.remaining === r.planned &&
@@ -276,9 +309,12 @@ const observation = z
     outcome: mutationSchema.shape.status,
     verdict: findingRowSchema.shape.verdict,
     testId: hash.nullable(),
+    confirmed: z.boolean().optional(),
   })
   .refine(
     (s) =>
+      (s.confirmed === undefined ||
+        (!s.verdict && (s.outcome === "Killed" || s.outcome === "Survived"))) &&
       (s.testId === null) === (s.verdict === null) &&
       (!s.verdict || s.outcome === "Survived"),
   );
@@ -296,16 +332,37 @@ export const proofSchema = z
     finding: findingSchema.nullable(),
     property: propertySchema.nullable(),
     holdout: holdoutSchema.nullable(),
+    recheck: z
+      .strictObject({
+        run: contractProofSchema.shape.runs.element.omit({
+          stage: true,
+          mutationId: true,
+        }),
+        confirmed: z.boolean(),
+      })
+      .optional(),
     observations: z.array(observation).min(1).max(64),
   })
   .refine(
-    ({ observations, slot, timezone, mutation, finding }) =>
+    ({ recheck, finding, module, baseline, mutation }) =>
+      !recheck ||
+      (!finding &&
+        localObservation(module).safeParse(recheck.run).success &&
+        confirmsScan(
+          mutation.status === "Killed" ? "control" : "survivor",
+          baseline,
+          recheck.run,
+        ) === recheck.confirmed),
+  )
+  .refine(
+    ({ observations, slot, timezone, mutation, finding, recheck }) =>
       new Set(observations.map((o) => o.slot)).size === observations.length &&
       new Set(observations.map((o) => o.timezone)).size ===
         observations.length &&
       observations.some(
         (o) =>
           o.slot === slot &&
+          o.confirmed === recheck?.confirmed &&
           o.timezone === timezone &&
           o.outcome === mutation.status &&
           o.verdict === (finding?.proof.verdict ?? null) &&

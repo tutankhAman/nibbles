@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { digest, makeMutation } from "../../../contracts/src";
+import { digest, forkBase, makeMutation, target } from "../../../contracts/src";
 import { example } from "./example";
-import { parseStudy } from "./study";
+import { confirmsScan, parseStudy } from "./study";
 
 const { study } = await example();
 const { baseline, signals, mutations } = study;
@@ -133,6 +133,122 @@ test("accepts bounded interval samples with a reproducible seed", () => {
 
 test("allows a survivor without a finding", () => {
   expect(parseStudy(absent)).toEqual(absent);
+});
+
+const pinned = {
+  ...signals,
+  status: "available" as const,
+  revision: forkBase,
+  coverage: 72,
+};
+const control = { mutationId: hidden.id, run: absent.baseline };
+const survivor = {
+  mutationId: selected.id,
+  run: {
+    ...baseline,
+    failed: 1,
+    outcome: "failed" as const,
+    detail: "Expected test result not observed",
+  },
+};
+const local = {
+  ...absent,
+  signals: pinned,
+  focus: "calendar" as const,
+  localScan: { control, survivor },
+};
+
+test("a local rerun confirms only the original outcome with the same test population", () => {
+  const base = absent.baseline;
+  const failed = { ...base, outcome: "failed" as const, passed: 7, failed: 2 };
+  expect(confirmsScan("control", base, failed)).toBeTrue();
+  expect(confirmsScan("survivor", base, base)).toBeTrue();
+  expect(confirmsScan("survivor", base, failed)).toBeFalse();
+  expect(confirmsScan("control", base, base)).toBeFalse();
+  for (const change of [
+    { passed: 8 },
+    { skipped: 1 },
+    { outcome: "timeout" as const },
+    { failed: 1 },
+    { outcome: "invalid" as const },
+  ]) {
+    expect(confirmsScan("survivor", base, { ...base, ...change })).toBeFalse();
+    expect(confirmsScan("control", base, { ...failed, ...change })).toBeFalse();
+  }
+  expect(
+    confirmsScan("control", base, { ...base, outcome: "failed" }),
+  ).toBeFalse();
+});
+
+test("local scans preserve contradictory reruns without claiming a test or proof", () => {
+  expect(parseStudy(local)).toEqual(local);
+  for (const change of [
+    { focus: "boundary" },
+    { signals },
+    { signals: { ...pinned, coverage: null } },
+    { signals: { ...pinned, revision: target.baseSha } },
+    { proposal },
+    { finding, proposal, baseline },
+    { holdout },
+    { property },
+    { localScan: null },
+    { localScan: { control } },
+    { localScan: { control, survivor, private: true } },
+    { localScan: { control: survivor, survivor: control } },
+    { localScan: { control: null, survivor } },
+    { localScan: { control, survivor: null } },
+    { mutations: [hidden] },
+    { mutations: [selected] },
+  ])
+    invalid({ ...local, ...change });
+});
+
+test("a local rerun must reference the deterministic candidate and a safe observation", () => {
+  const extraKilled = makeMutation({ ...hidden, replacement: "other" });
+  const extraSurvivor = makeMutation({
+    ...selected,
+    operator: "ArithmeticOperator",
+  });
+  const mutated = {
+    ...local,
+    mutations: [selected, extraKilled, hidden, extraSurvivor],
+  };
+  const first = [extraKilled.id, hidden.id].sort()[0];
+  const expected = {
+    control: { ...control, mutationId: first },
+    survivor: { ...survivor, mutationId: extraSurvivor.id },
+  };
+  expect(parseStudy({ ...mutated, localScan: expected }).localScan).toEqual(
+    expected,
+  );
+  for (const localScan of [
+    { ...expected, survivor },
+    {
+      ...expected,
+      control: {
+        ...control,
+        mutationId: [extraKilled.id, hidden.id].sort()[1],
+      },
+    },
+  ])
+    invalid({ ...mutated, localScan });
+  for (const change of [
+    { failed: -1 },
+    { passed: 1.5 },
+    { skipped: -1 },
+    { detail: "private" },
+    { detail: "src/isAfter/test.ts:2:3 · expected true to be false" },
+    { reportDigest: "bad" },
+    { extra: "private" },
+    { outcome: "passed", failed: 1 },
+  ])
+    invalid({
+      ...local,
+      localScan: {
+        survivor,
+        control: { ...control, run: { ...control.run, ...change } },
+      },
+    });
 });
 
 test("rejects malformed study fields without leaking input", () => {

@@ -82,8 +82,19 @@ export const planSchema = settings
   .safeExtend({
     timezones: zones,
     regionalModules: settings.shape.modules.optional(),
+    zoneModules: z.record(z.string(), settings.shape.modules).optional(),
     tokenLimit: z.int().min(1).max(1_000_000_000),
+    onUncertainModel: z.literal("scan").optional(),
+    onForkUnavailable: z.literal("scan").optional(),
   })
+  .refine(
+    (plan) =>
+      (!plan.onUncertainModel && !plan.onForkUnavailable) ||
+      (plan.mode === "shift" &&
+        plan.output === "local" &&
+        plan.target.baseSha === forkBase),
+    "Only local shifts on the pinned fork may continue with scans",
+  )
   .refine(
     (plan) =>
       plan.mode !== "trial" ||
@@ -99,6 +110,29 @@ export const planSchema = settings
       !plan.regionalModules ||
       plan.regionalModules.every((name) => plan.modules.includes(name)),
     "Regional modules must belong to the selected scope",
+  )
+  .refine(
+    ({ zoneModules, mode, output, target, regionalModules, timezones }) => {
+      if (!zoneModules) return true;
+      if (
+        mode !== "shift" ||
+        output !== "local" ||
+        target.baseSha !== forkBase ||
+        !regionalModules
+      )
+        return false;
+      const overrides = Object.entries(zoneModules);
+      const allowed = new Set(regionalModules);
+      const regions = new Set(timezones.slice(1));
+      return (
+        overrides.length > 0 &&
+        overrides.every(
+          ([zone, modules]) =>
+            regions.has(zone) && modules.every((name) => allowed.has(name)),
+        )
+      );
+    },
+    "Each zone override must select regional modules in a later zone of a local shift",
   );
 export type Plan = z.infer<typeof planSchema>;
 
@@ -117,24 +151,40 @@ export function trialPlan(module: string) {
   });
 }
 
+function group(plan: Plan, zone: number) {
+  if (zone === 0) return plan.modules;
+  const key = plan.timezones[zone];
+  if (plan.zoneModules && Object.hasOwn(plan.zoneModules, key))
+    return plan.zoneModules[key];
+  return plan.regionalModules ?? plan.modules;
+}
+
 export function workCount(plan: Plan) {
-  return (
-    plan.modules.length +
-    (plan.timezones.length - 1) * (plan.regionalModules ?? plan.modules).length
+  return plan.timezones.reduce(
+    (total, _, i) => total + group(plan, i).length,
+    0,
   );
 }
 
-export function workAt(plan: Plan, slot: number) {
-  if (!Number.isInteger(slot) || slot < 0 || slot >= workCount(plan))
-    throw Error("Invalid scope index");
-  const offset = slot - plan.modules.length;
-  const regional = plan.regionalModules ?? plan.modules;
-  if (offset < 0)
-    return { module: plan.modules[slot], timezone: plan.timezones[0] };
-  return {
-    module: regional[offset % regional.length],
-    timezone: plan.timezones[1 + Math.floor(offset / regional.length)],
-  };
+export function workAt(plan: Plan, slot: number, order?: readonly string[]) {
+  if (!Number.isInteger(slot) || slot < 0) throw Error("Invalid scope index");
+  let remaining = slot;
+  for (const [index, timezone] of plan.timezones.entries()) {
+    const names = group(plan, index);
+    if (remaining >= names.length) {
+      remaining -= names.length;
+      continue;
+    }
+    if (!order) return { module: names[remaining], timezone };
+    const allowed = new Set(names);
+    for (const module of order) {
+      if (!allowed.has(module)) continue;
+      if (!remaining) return { module, timezone };
+      remaining--;
+    }
+    break;
+  }
+  throw Error("Invalid scope index");
 }
 
 const job = {

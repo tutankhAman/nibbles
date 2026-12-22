@@ -71,6 +71,45 @@ test("live controls are conditional on current state and reconnect precedes reco
 });
 
 test("details show the saved scope, measured runtime, held activity and price coverage", () => {
+  const enabled = {
+    onForkUnavailable: "scan" as const,
+    mode: "shift" as const,
+  };
+  const offline = {
+    ...report,
+    plan: { ...report.plan, ...enabled },
+    localScans: { studies: 1, controls: 1, survivors: 1, unconfirmed: 0 },
+  };
+  const disconnected = render({
+    status: { ...running, plan: { ...running.plan, ...enabled } },
+    report: offline,
+  });
+  expect(disconnected).toContain(
+    "Fork unavailable. Only local checks are allowed.",
+  );
+  expect(disconnected).not.toContain("held · outcome unknown");
+  const scan = {
+    ...running,
+    plan: {
+      ...running.plan,
+      mode: "shift" as const,
+      onUncertainModel: "scan" as const,
+    },
+  };
+  expect(render({ status: scan })).not.toContain("Model requests stopped");
+  expect(
+    render({
+      status: {
+        ...scan,
+        totals: {
+          ...scan.totals,
+          unknown: 1,
+          reservedRequests: 1,
+          reservedTokens: 8192,
+        },
+      },
+    }),
+  ).toContain("Model requests stopped");
   const html = render({
     status: {
       ...running,

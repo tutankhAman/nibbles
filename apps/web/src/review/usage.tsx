@@ -13,7 +13,7 @@ function amount(micros: number, requests: number) {
 }
 
 export function Usage({ report }: { report: Report }) {
-  const { plan, totals, pricing, checks } = report;
+  const { plan, totals, pricing, checks, localScans } = report;
   const draft = checks.output === "draft";
   const incomplete =
     pricing.unpricedRequests > 0 || totals.reservedRequests > 0;
@@ -75,8 +75,41 @@ export function Usage({ report }: { report: Report }) {
       </dl>
       {totals.unknown > 0 && (
         <p className="ev-tag ev-warn">
-          Reconcile held operations before retrying.
+          {plan.onUncertainModel
+            ? "Model requests stopped. Check provider usage for the missing receipt."
+            : "Reconcile held operations before retrying."}
         </p>
+      )}
+      {localScans && (
+        <>
+          {plan.onForkUnavailable && !totals.unknown && (
+            <p className="ev-tag ev-warn">
+              Fork unavailable. Model requests stopped before the next charge.
+            </p>
+          )}
+          <dl className="ev-detail-list">
+            <div>
+              <dt>Local scans</dt>
+              <dd>{count(localScans.studies)}</dd>
+            </div>
+            <div>
+              <dt>Controls rechecked</dt>
+              <dd>{count(localScans.controls)}</dd>
+            </div>
+            <div>
+              <dt>Survivors rechecked</dt>
+              <dd>{count(localScans.survivors)}</dd>
+            </div>
+            <div>
+              <dt>Unconfirmed</dt>
+              <dd>{count(localScans.unconfirmed)}</dd>
+            </div>
+          </dl>
+          <p className="ev-subtle">
+            Omega rechecked mutations with the existing suite. These checks add
+            no new tests or detections.
+          </p>
+        </>
       )}
       <p className="ev-subtle">
         {count(pricing.pricedRequests)} priced ·{" "}

@@ -10,6 +10,11 @@ import {
 } from "../../../packages/contracts/src/model-window";
 import type { Vault } from "../../../packages/storage/src/vault";
 import { Queue } from "../../../packages/storage/src/shifts/queue";
+import {
+  modelRoute,
+  blockHeldSlot,
+  blockOfflineSlot,
+} from "../../../packages/storage/src/shifts/model-hold";
 import { Publications } from "../../../packages/storage/src/shifts/publications";
 import type { Snapshot } from "../../../packages/storage/src/shifts/registry";
 import type { Action } from "../../../packages/storage/src/shifts/lifecycle";
@@ -374,6 +379,11 @@ export class Engine {
       if (s.plan.output === "draft" && !execute.publish)
         throw Error("Publisher unavailable");
       const ranking = await this.ranking(s, this.abort.signal);
+      if (
+        (s.plan.onUncertainModel || s.plan.onForkUnavailable) &&
+        (!ranking || !execute.scan)
+      )
+        throw Error("Local scan unavailable");
       if (this.preparing(s)) this.readySession(s, ranking, execute);
     } catch {
       if (this.preparing(s))
@@ -417,6 +427,14 @@ export class Engine {
     const now = this.clock.now();
     const current = this.expire(this.queue.get(id));
     if (current.desired === "end") return;
+    if (failure === "held" && modelRoute(this.queue, current) === "block") {
+      blockHeldSlot(this.queue, lease, now);
+      return;
+    }
+    if (failure === "preflight" && work.offlineKey) {
+      blockOfflineSlot(this.queue, lease, now, work.offlineKey);
+      return;
+    }
     if (failure === "held" || failure === "limited") {
       this.stopForLimit(current, "budget", now);
       return;
@@ -535,6 +553,18 @@ export class Engine {
   }
   private async investigate(s: Snapshot) {
     if (!this.execute) throw Error("Missing preflight");
+    const route = modelRoute(this.queue, s);
+    if (route === "block") {
+      // Recovery can discover a missing receipt before resuming the old graph.
+      blockHeldSlot(this.queue, s, this.clock.now());
+      return;
+    }
+    if (route === "stop") {
+      this.stopForLimit(s, "budget", this.clock.now());
+      return;
+    }
+    const run = route === "scan" ? this.execute.scan : this.execute;
+    if (!run) throw Error("Local scan unavailable");
     this.abort = new AbortController();
     this.drain = new AbortController();
     const work = new Work(this.queue, this.vault, s, {
@@ -548,7 +578,7 @@ export class Engine {
     });
     this.work = work;
     try {
-      const result = await this.execute(work, this.drain.signal);
+      const result = await run(work, this.drain.signal);
       if (this.ready && !this.lost) await this.complete(work, result);
     } catch (error) {
       if (this.ready && !this.lost) this.failed(work, error);

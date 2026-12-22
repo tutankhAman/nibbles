@@ -17,9 +17,10 @@ const legacy = z.strictObject({
   port: runnerPort,
   token: z.string().regex(/^[a-f0-9]{64}$/),
 });
-// Fork-pinned plans require a newer reader even for status and history.
-const version = 3;
+// A v3 reader cannot display per-zone plans or distinguish a scan from a generated test.
+const version = 4;
 const v2 = legacy.extend({ version: z.literal(2) });
+const v3 = legacy.extend({ version: z.literal(3) });
 const descriptor = legacy.extend({ version: z.literal(version) });
 function read(path: string): unknown {
   return JSON.parse(readPrivate(path, 512));
@@ -44,7 +45,7 @@ export function advertisement(home: string) {
     if (!stillOwned()) throw Error();
     if (lstatSync(path, { throwIfNoEntry: false })) {
       // Only the lock holder may replace a recognized stale descriptor.
-      z.union([descriptor, v2, legacy]).parse(read(path));
+      z.union([descriptor, v3, v2, legacy]).parse(read(path));
       unlinkSync(path);
     }
     persist(path, JSON.stringify(descriptor.parse({ version, port, token })));

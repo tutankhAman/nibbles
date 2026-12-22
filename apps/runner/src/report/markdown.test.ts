@@ -1,6 +1,54 @@
 import { expect, test } from "bun:test";
 import { markdown, textReport, projectReport } from "./index";
 import { recording } from "./recordings";
+import { trialPlan } from "../../../../packages/contracts/src";
+
+test("a held request stops generation and keeps rechecks separate from new detections", () => {
+  const { report } = projectReport(recording().input);
+  const scan = {
+    ...report,
+    planned: 10,
+    accepted: 9,
+    blocked: 1,
+    plan: {
+      ...trialPlan("isWithinInterval"),
+      mode: "shift" as const,
+      onUncertainModel: "scan" as const,
+      requestLimit: 30,
+      timezones: [
+        "UTC",
+        "America/Chicago",
+        "America/Lima",
+        "Europe/Rome",
+        "Europe/Paris",
+        "Asia/Tokyo",
+        "Asia/Kolkata",
+        "America/New_York",
+        "America/Denver",
+        "Africa/Cairo",
+      ],
+    },
+    totals: {
+      ...report.totals,
+      unknown: 1,
+      reservedRequests: 1,
+      reservedTokens: 8192,
+    },
+    localScans: { studies: 8, controls: 7, survivors: 2, unconfirmed: 1 },
+  };
+  for (const render of [textReport, markdown]) {
+    const output = render(scan);
+    expect(output).toContain("No further model requests");
+    expect(output).toContain("Local scans 8");
+    expect(output).toContain("Controls 7 · Survivors 2 · Unconfirmed 1");
+    expect(output).not.toContain("before retrying");
+    expect(output).toContain("Total cost unknown");
+    expect(render({ ...scan, localScans: undefined })).not.toContain(
+      "Local scans 8",
+    );
+    expect(render(report)).not.toContain("No further model requests");
+  }
+});
 
 test("text and Markdown report the same matched population, measured interval and partial costs", () => {
   const { input, status, study } = recording();

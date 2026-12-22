@@ -194,7 +194,7 @@ afterEach(async () => {
 });
 function pointAt(port: number | undefined, token: string) {
   if (!port) throw Error("Missing test server port");
-  writeFileSync(file, JSON.stringify({ version: 3, port, token }), {
+  writeFileSync(file, JSON.stringify({ version: 4, port, token }), {
     mode: 0o600,
   });
 }
@@ -313,7 +313,7 @@ test("the loopback server uses a private rotating capability and cleans up only 
   expect(descriptor()).toEqual(old);
 });
 
-test.each([undefined, 2])(
+test.each([undefined, 2, 3])(
   "only the runner holding the vault lock replaces a stale descriptor (version %s)",
   async (version) => {
     const called = mock(() => Response.json(health));
@@ -348,7 +348,7 @@ test.each([undefined, 2])(
       }
       const next = await openRunner(root, machine);
       try {
-        expect(descriptor().version).toBe(3);
+        expect(descriptor().version).toBe(4);
         expect(descriptor().token).not.toBe(old.token);
         expect(await sendRunner(root, { op: "health" })).toEqual(health);
         expect(called).not.toHaveBeenCalled();
@@ -366,7 +366,7 @@ test("a future descriptor is never replaced", () => {
   const future = JSON.stringify({
     port: 8123,
     token: "e".repeat(64),
-    version: 4,
+    version: 5,
   });
   writeFileSync(file, future, { mode: 0o600 });
   expect(() => serveRunner(root, () => health)).toThrow(RunnerError);

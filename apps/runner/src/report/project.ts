@@ -18,7 +18,7 @@ import {
 import { checksSchema, type Checks } from "../publish/summary";
 
 import { inspectActivity, type RecordedEvent } from "./activity";
-import { Population, page } from "./population";
+import { Population, page, recheckFor } from "./population";
 import {
   blockSchema,
   envelopeSchema,
@@ -167,6 +167,7 @@ function makeProof(
   const finding =
     study.finding?.mutation.id === mutationId ? study.finding : null;
   const verified = finding?.proof.verdict === "verified";
+  const recheck = recheckFor(study, mutationId);
   return proofSchema.parse({
     ...envelope,
     slot,
@@ -180,6 +181,7 @@ function makeProof(
     finding,
     property: verified ? study.property : null,
     holdout: verified ? study.holdout : null,
+    ...(recheck && { recheck }),
     observations,
   });
 }
@@ -189,6 +191,7 @@ export class SettlementIndex {
   readonly refs = new Map<number, Reference>();
   readonly blockers: Report["blockers"] = [];
   readonly population = new Population();
+  private localOnly = false;
   private cached?: ReturnType<Population["finish"]>;
 
   add(
@@ -226,6 +229,7 @@ export class SettlementIndex {
       );
       const expected = { ref, ...work };
       const study = readStudy(read, status.shiftId, expected);
+      requireValid(!!study.localScan === this.localOnly);
       const review = reviewFor(study, ref, entries);
 
       this.population.add(slot, study, review);
@@ -239,6 +243,20 @@ export class SettlementIndex {
           entries.length === 0 &&
           this.count - this.refs.size < status.blocked,
       );
+      if (
+        reason === "offline" ||
+        (reason === "uncertain" && status.plan.onUncertainModel)
+      ) {
+        const expected = reason === "offline" ? 0 : 1;
+        requireValid(
+          !this.localOnly &&
+            !!status.schedule &&
+            (reason !== "offline" || status.plan.onForkUnavailable) &&
+            status.totals.unknown === expected &&
+            status.totals.reservedRequests === expected,
+        );
+        this.localOnly = true;
+      }
       if (this.blockers.length < 10) {
         this.blockers.push({ slot, ...work, reason });
       }
@@ -341,6 +359,7 @@ function complete(
     pricing,
     runtime,
     summary,
+    ...(population.localScans.studies && { localScans: population.localScans }),
     checks,
     highlights,
     blockers,
