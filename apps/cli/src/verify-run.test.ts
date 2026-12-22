@@ -10,7 +10,7 @@ import {
 import { join } from "node:path";
 import { projectReport } from "../../runner/src/report/project";
 import { recording } from "../../runner/src/report/recordings";
-import { verifyRun } from "./verify-run";
+import { selectExport, verifyRun } from "./verify-run";
 
 function example() {
   const source = recording();
@@ -148,5 +148,23 @@ test("requires the approved plan, accepted launch, original checks, exact report
     await expect(verifyRun(f.dir)).rejects.toThrow();
   } finally {
     f.close();
+  }
+});
+
+test("CLI selects published directories without resolving arbitrary input", () => {
+  const path = "examples/restart/04878b4b-8ff4-418e-8527-e8e6ca4f53e2";
+  expect(selectExport(path)).toBe(join(import.meta.dir, "../../..", path));
+  for (const input of [
+    "",
+    "/tmp",
+    "./" + path,
+    "runs/../" + path,
+    path + "/..",
+    path + "/status.json",
+    path.toUpperCase(),
+    "examples/other/" + path.split("/").at(-1),
+    "runs/00000000-0000-4000-8000-000000000000",
+  ]) {
+    expect(() => selectExport(input)).toThrow("export_selection");
   }
 });

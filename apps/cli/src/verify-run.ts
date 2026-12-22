@@ -1,4 +1,5 @@
-import { basename, resolve } from "node:path";
+import { readdirSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { fingerprint } from "../../../packages/contracts/src";
 import { isFinal } from "../../../packages/storage/src/shifts/lifecycle";
 import {
@@ -21,6 +22,25 @@ import {
 } from "./verification/archive";
 import { bind } from "./verification/receipts";
 import { inspect } from "./verification/timeline";
+
+// The CLI argument selects a listed export. Only filesystem entries from
+// the checkout can become paths, even when a tool constructs the command.
+export function selectExport(selection: string) {
+  for (const area of ["runs", "examples/held", "examples/restart"]) {
+    if (!selection.startsWith(area + "/")) continue;
+    const base = join(import.meta.dir, "../../..", area);
+    directory(base);
+    for (const entry of readdirSync(base, { withFileTypes: true })) {
+      if (
+        entry.isDirectory() &&
+        /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(entry.name) &&
+        selection === area + "/" + entry.name
+      )
+        return join(base, entry.name);
+    }
+  }
+  throw new InvalidRun("export_selection");
+}
 
 export async function verifyRun(dir: string) {
   const root = resolve(dir);
@@ -165,7 +185,9 @@ export async function verifyRun(dir: string) {
 if (import.meta.main) {
   try {
     check(process.argv.length === 3, "usage");
-    console.log(JSON.stringify(await verifyRun(process.argv[2]), null, 2));
+    console.log(
+      JSON.stringify(await verifyRun(selectExport(process.argv[2])), null, 2),
+    );
   } catch (error) {
     const issue =
       error instanceof InvalidRun

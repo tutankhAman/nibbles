@@ -6,6 +6,8 @@ Use a checkout that contains this checker with its locked dependencies installed
 bun --no-env-file apps/cli/src/verify-run.ts "runs/$SHIFT_ID"
 ```
 
+Use an exact checkout-relative name under `runs/`, `examples/held/` or `examples/restart/`, followed by the shift UUID. The CLI selects an existing directory from that list. Absolute paths, aliases and links are rejected.
+
 The command reads one closed local shift or trial. It uses the runner’s ledger in memory and makes no provider, network, controller or container calls. It prints a JSON summary on success. An error exits with code 1 and a short diagnostic, including the event sequence when available.
 
 ## Required files
