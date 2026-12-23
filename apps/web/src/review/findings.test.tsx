@@ -23,7 +23,7 @@ function render(query: FindingsQuery, source = draft, report = source.report) {
 
 test("the sample displays one filtered gap and the recorded review status", () => {
   const html = render({ offset: 0, limit: 8, metric: "gaps" });
-  expect(html).toContain("Read-only sample");
+  expect(html).toContain("Archived · Read-only");
   expect(html).toContain(draft.report.highlights[0]!.title!);
   expect(html).toContain("Needs attention");
   expect(html).toContain("isWithinInterval");

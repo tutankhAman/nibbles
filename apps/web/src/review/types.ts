@@ -29,6 +29,8 @@ export type ProofProps = EvidenceProps & {
 };
 
 export type MorningReportProps = EvidenceProps & {
+  events?: readonly import("../../../../packages/contracts/src/timeline").TimelineEvent[];
+  cleanup?: { at: string; seq: number };
   onProof: OpenProof;
   onFindings: (metric?: FindingsQuery["metric"]) => void;
   onHistory?: () => void;

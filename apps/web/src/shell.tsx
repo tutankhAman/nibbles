@@ -7,6 +7,7 @@ import {
   History,
   LayoutGrid,
   LogOut,
+  Plug,
   ScanSearch,
   Settings2,
   Terminal,
@@ -22,6 +23,7 @@ export type ShellProps = {
   onCli: () => void;
   onNavigate: (id: Destination) => void;
   sample?: boolean;
+  canPair?: boolean;
   onExit?: () => void;
   children: ReactNode;
 };
@@ -111,6 +113,7 @@ export function Shell({
   onCli,
   onNavigate,
   sample = false,
+  canPair = false,
   onExit,
   children,
 }: ShellProps) {
@@ -127,15 +130,22 @@ export function Shell({
               <div className="sample-label">
                 <BookOpen size={17} aria-hidden="true" />
                 <div>
-                  <strong>Sample workspace</strong>
-                  <span className="repository-name">
-                    Read-only · {repository}
-                  </span>
+                  <strong>Shift archive</strong>
+                  <span className="repository-name">{repository}</span>
                 </div>
               </div>
               <button className="shell-pill" type="button" onClick={onExit}>
-                <LogOut size={16} aria-hidden="true" />
-                Exit sample
+                {canPair ? (
+                  <>
+                    <Plug size={16} aria-hidden="true" />
+                    Connect live runner
+                  </>
+                ) : (
+                  <>
+                    <LogOut size={16} aria-hidden="true" />
+                    Exit archive
+                  </>
+                )}
               </button>
             </>
           ) : (

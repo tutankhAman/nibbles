@@ -36,7 +36,7 @@ function render(props: Partial<ShiftDetailsProps> = {}) {
 
 test("read-only samples never offer writes, callbacks to a runner or exports", () => {
   const html = render({ sample: true });
-  expect(html).toMatch(/sample/i);
+  expect(html).toMatch(/archived/i);
   expect(html).toMatch(/read.only/i);
   expect(html).not.toMatch(
     /Pause shift|Resume shift|End shift|Export|Reconnect|<dialog/i,

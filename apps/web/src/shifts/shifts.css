@@ -269,7 +269,7 @@
 
 .shift-history .shift-row {
   display: grid;
-  grid-template-columns: 1.5fr 0.85fr 1.25fr 0.95fr 120px 18px;
+  grid-template-columns: 1.5fr 0.85fr 1.25fr 0.95fr 145px 18px;
   gap: 16px;
   width: 100%;
   padding: 16px 18px;

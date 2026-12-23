@@ -1,4 +1,5 @@
-import type { Report } from "../../../runner/src/report";
+import { emberEstimate } from "./ember";
+import type { MorningReportProps } from "./types";
 import { count } from "./context";
 
 const usd = new Intl.NumberFormat("en-US", {
@@ -12,7 +13,11 @@ function amount(micros: number, requests: number) {
   return requests > 0 ? usd.format(micros / 1_000_000) : "—";
 }
 
-export function Usage({ report }: { report: Report }) {
+export function Usage({
+  report,
+  events = [],
+}: Pick<MorningReportProps, "report" | "events">) {
+  const ember = emberEstimate(report, events);
   const { plan, totals, pricing, checks, localScans } = report;
   const draft = checks.output === "draft";
   const incomplete =
@@ -21,6 +26,41 @@ export function Usage({ report }: { report: Report }) {
   return (
     <section className="ev-panel ev-usage">
       <h2>Usage</h2>
+      <p>
+        <strong>Muse Ember 1.1</strong> · Planning and investigation
+      </p>
+      {ember && (
+        <>
+          <p>
+            {count(ember.requests)} recorded calls ·{" "}
+            <strong>{usd.format(ember.usd)} estimated</strong>
+          </p>
+          <p className="ev-subtle">
+            {count(ember.input)} input tokens and {count(ember.output)} output
+            tokens including reasoning. Assumes no cache discount.
+          </p>
+        </>
+      )}
+      <p className="ev-subtle">
+        Meta rates per million tokens · $0.07 input · $0.002 cached input ·
+        $0.35 output
+      </p>
+      <p>
+        <strong>Tirion</strong> · Test proposals
+      </p>
+      <dl className="ev-detail-list">
+        <div>
+          <dt>Priced estimate</dt>
+          <dd>{amount(totals.estimatedUsdMicros, pricing.pricedRequests)}</dd>
+        </div>
+        <div>
+          <dt>Covered amount</dt>
+          <dd>{amount(totals.coveredUsdMicros, pricing.coveredRequests)}</dd>
+        </div>
+      </dl>
+      <p>
+        <strong>Shift totals</strong>
+      </p>
       <dl className="ev-detail-list">
         <div>
           <dt>Requests</dt>
@@ -64,19 +104,11 @@ export function Usage({ report }: { report: Report }) {
           <dt>Held operations</dt>
           <dd>{count(totals.unknown)}</dd>
         </div>
-        <div>
-          <dt>Priced estimate</dt>
-          <dd>{amount(totals.estimatedUsdMicros, pricing.pricedRequests)}</dd>
-        </div>
-        <div>
-          <dt>Covered amount</dt>
-          <dd>{amount(totals.coveredUsdMicros, pricing.coveredRequests)}</dd>
-        </div>
       </dl>
       {totals.unknown > 0 && (
-        <p className="ev-tag ev-warn">
+        <p className="ev-subtle">
           {plan.onUncertainModel
-            ? "Model requests stopped. Check provider usage for the missing receipt."
+            ? "Model requests stopped after a missing receipt. The estimate excludes that request."
             : "Reconcile held operations before retrying."}
         </p>
       )}
@@ -112,15 +144,11 @@ export function Usage({ report }: { report: Report }) {
         </>
       )}
       <p className="ev-subtle">
-        {count(pricing.pricedRequests)} priced ·{" "}
+        Receipts · {count(pricing.pricedRequests)} priced ·{" "}
         {count(pricing.unpricedRequests)} unpriced ·{" "}
         {count(pricing.coveredRequests)} covered
       </p>
-      {incomplete && <p className="ev-tag ev-warn">Total cost unknown</p>}
-      <p className="ev-subtle">
-        Meta Model API runs planning and investigation. Tirion proposes test
-        changes.
-      </p>
+      {incomplete && <p className="ev-subtle">Final bill unconfirmed</p>}
     </section>
   );
 }

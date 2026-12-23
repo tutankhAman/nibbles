@@ -24,6 +24,7 @@ export type HeroProps = {
     | "stale"
     | "paused"
     | "completed"
+    | "warning"
     | "partial";
   repo: string;
   date: string;
@@ -50,6 +51,7 @@ const actions = {
   stale: { label: "Reconnect", icon: RefreshCw },
   paused: { label: "Resume shift", icon: Play },
   completed: { label: "View report", icon: FileText },
+  warning: { label: "View report", icon: FileText },
   partial: { label: "View report", icon: FileText },
 } as const;
 
@@ -67,8 +69,8 @@ function heroCopy({ state, metrics, activity }: HeroProps) {
   switch (state) {
     case "sample":
       return {
-        title: "See how Nibbles catches a missing test.",
-        detail: "Explore sample report",
+        title: "Connect a repository to start testing.",
+        detail: "View archived report",
       };
     case "setup":
       return {
@@ -96,6 +98,8 @@ function heroCopy({ state, metrics, activity }: HeroProps) {
         title: "Shift paused.",
         detail: activity || "Your last checkpoint is saved.",
       };
+    case "warning":
+      return { title: "Completed with warnings", detail: summary + "." };
     case "partial":
       return {
         title: "Partial results are available.",
@@ -119,7 +123,7 @@ export function Hero(props: HeroProps) {
   const { label, icon: ActionIcon } = actions[state];
   const metadata = [
     date,
-    state === "sample" && "Sample workspace",
+    state === "sample" && "Live workspace",
     repo,
     duration,
   ]

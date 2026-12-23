@@ -31,7 +31,7 @@ export function Preview({ samples }: { samples: readonly Sample[] }) {
       </header>
       <main className="shell-main" id="workspace" tabIndex={-1}>
         <section className="ov-card sample-settings preview-start">
-          <h1>Read-only sample</h1>
+          <h1>Archived · Read-only</h1>
           <p>
             Explore two recorded shifts offline. Open a finding to compare the
             test patch with its verification results.
@@ -50,7 +50,7 @@ export function Preview({ samples }: { samples: readonly Sample[] }) {
                   })
                 }
               >
-                Explore sample report
+                View archived report
               </button>
             )}
             <button

@@ -153,6 +153,11 @@
   font-weight: 550;
   text-transform: capitalize;
 }
+.ov-state.ov-warning {
+  max-width: 138px;
+  border-radius: 14px;
+  text-transform: none;
+}
 .ov-state[data-state="completed"] {
   background: #eaf7ee;
   color: #23744d;

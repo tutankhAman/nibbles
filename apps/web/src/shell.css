@@ -1,4 +1,7 @@
 :root {
+  --header-wash:
+    linear-gradient(90deg, #ffffff40, transparent),
+    url("./radarix-mist.webp?inline") 44% 50% / cover #def4f2;
   --ink: #142329;
   --muted: #52616d;
   --border: #e5e9ec;
@@ -325,5 +328,13 @@ body {
   .shell-nav-item,
   .shell-nav-label {
     transition: none;
+  }
+}
+
+@media (max-width: 680px) {
+  :root {
+    --header-wash:
+      linear-gradient(90deg, #ffffff99, #ffffff20),
+      url("./radarix-mist.webp?inline") 44% 50% / cover #def4f2;
   }
 }

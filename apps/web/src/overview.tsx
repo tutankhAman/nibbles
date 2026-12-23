@@ -21,7 +21,7 @@ import { latestPublished, reviewLink } from "./review/link";
 type Props = {
   report: Report;
   events: readonly TimelineEvent[];
-  recent: readonly Report[];
+  recent: readonly (Report & { warning?: boolean })[];
   sample: boolean;
   onHistory: () => void;
   onLog: () => void;
@@ -65,18 +65,21 @@ function repository({ plan }: Report) {
 }
 
 function Shift({
+  warning,
   report,
   onReport,
 }: {
   report: Report;
+  warning?: boolean;
   onReport: Props["onReport"];
 }) {
   const { state, created, runtime, shiftId } = report;
   const start = new Date(created);
   const hour = start.getUTCHours();
   const Icon = hour < 6 || hour >= 18 ? Moon : Timer;
-  const Status =
-    state === "completed"
+  const Status = warning
+    ? TriangleAlert
+    : state === "completed"
       ? CircleCheck
       : state === "failed"
         ? CircleX
@@ -104,9 +107,12 @@ function Shift({
         <Clock3 size={14} />
         {elapsed(runtime.elapsedMs)}
       </span>
-      <span className="ov-state" data-state={state}>
+      <span
+        className={warning ? "ov-state ov-warning" : "ov-state"}
+        data-state={warning ? "partial" : state}
+      >
         <Status size={14} />
-        {state}
+        {warning ? "Completed with warnings" : state}
       </span>
       <ChevronRight className="ov-chevron" size={17} />
     </button>
@@ -356,7 +362,12 @@ export function Overview({
             </button>
           </header>
           {recent.slice(0, 5).map((item) => (
-            <Shift key={item.shiftId} report={item} onReport={onReport} />
+            <Shift
+              warning={sample && item.warning}
+              key={item.shiftId}
+              report={item}
+              onReport={onReport}
+            />
           ))}
           {!recent.length && <p>No shifts recorded</p>}
         </section>

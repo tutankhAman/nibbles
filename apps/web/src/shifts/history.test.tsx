@@ -73,8 +73,24 @@ test("history distinguishes an empty workspace from loading and read-only sample
       />,
     );
   expect(render(false)).toMatch(/no shifts/i);
-  expect(render(false)).toMatch(/sample/i);
+  expect(render(false)).toMatch(/archived/i);
   expect(render(false)).toMatch(/read.only/i);
   expect(render(true)).toMatch(/loading/i);
   expect(render(true)).not.toMatch(/no shifts/i);
+});
+
+test("local shifts take precedence over duplicate archives and keep separate outcome labels", () => {
+  const html = renderToStaticMarkup(
+    <ShiftHistory
+      sample={false}
+      shifts={[{ ...recovery.status, ended: null, state: "running" }]}
+      archives={[draft.status, recovery.status]}
+      onOpen={onOpen}
+      onArchive={onOpen}
+    />,
+  );
+  expect(html.match(/class="shift-row"/g)).toHaveLength(2);
+  expect(html.indexOf(">Live<")).toBeGreaterThan(0);
+  expect(html.indexOf(">Archived<")).toBeGreaterThan(html.indexOf(">Live<"));
+  expect(html).toContain("Completed");
 });

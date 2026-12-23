@@ -29,7 +29,17 @@ const stateIcons = {
   partial: CircleAlert,
   failed: CircleX,
 };
-export function ShiftState({ state }: { state: ShiftRow["state"] }) {
+export function ShiftState({
+  state,
+  warning,
+}: Pick<ShiftRow, "state" | "warning">) {
+  if (warning && state === "failed")
+    return (
+      <span className="shift-state shift-state-partial">
+        <CircleAlert size={16} aria-hidden="true" />
+        Completed with warnings
+      </span>
+    );
   const Icon = stateIcons[state];
   return (
     <span className={`shift-state shift-state-${state}`}>
@@ -39,7 +49,7 @@ export function ShiftState({ state }: { state: ShiftRow["state"] }) {
   );
 }
 
-function ShiftSummary({ row }: { row: ShiftRow }) {
+function ShiftSummary({ row, archived }: { row: ShiftRow; archived: boolean }) {
   const { target, mode, output } = row.plan;
 
   return (
@@ -51,6 +61,11 @@ function ShiftSummary({ row }: { row: ShiftRow }) {
         </strong>
       </span>
       <span className="shift-settings">
+        {archived ? (
+          <span className="shift-sample">Archived</span>
+        ) : row.ended === null ? (
+          <span className="shift-state shift-state-running">Live</span>
+        ) : null}
         <span>{mode === "trial" ? "Trial" : "Night shift"}</span>
         <span>{output === "draft" ? "Draft PRs" : "Local patches"}</span>
       </span>
@@ -67,7 +82,7 @@ function ShiftSummary({ row }: { row: ShiftRow }) {
         </span>
         <span>{row.blocked} blocked</span>
       </span>
-      <ShiftState state={row.state} />
+      <ShiftState state={row.state} warning={archived && row.warning} />
       <ChevronRight size={18} aria-hidden="true" />
     </>
   );
@@ -75,12 +90,18 @@ function ShiftSummary({ row }: { row: ShiftRow }) {
 
 export function ShiftHistory({
   shifts,
+  archives = [],
+  onArchive,
   sample,
   onOpen,
   onMore,
   loading = false,
 }: ShiftHistoryProps) {
-  const rows = historyRows(shifts);
+  const local = new Set(shifts.map((row) => row.shiftId));
+  const rows = historyRows([
+    ...shifts,
+    ...archives.filter((row) => !local.has(row.shiftId)),
+  ]);
 
   return (
     <section
@@ -90,7 +111,7 @@ export function ShiftHistory({
     >
       <header className="shift-header">
         <h1>Shift history</h1>
-        {sample && <span className="shift-sample">Sample · Read-only</span>}
+        {sample && <span className="shift-sample">Archived · Read-only</span>}
       </header>
 
       {rows.length > 0 && (
@@ -100,9 +121,14 @@ export function ShiftHistory({
               <button
                 type="button"
                 className="shift-row"
-                onClick={() => onOpen(row.shiftId)}
+                onClick={() =>
+                  (!local.has(row.shiftId) ? onArchive : onOpen)?.(row.shiftId)
+                }
               >
-                <ShiftSummary row={row} />
+                <ShiftSummary
+                  row={row}
+                  archived={sample || !local.has(row.shiftId)}
+                />
               </button>
             </li>
           ))}
