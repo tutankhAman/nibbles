@@ -1,7 +1,8 @@
 import type { FindingsQuery } from "../../runner/src/report";
 
 export type Route = { sample: boolean } & (
-  | { view: "home" }
+  | { view: "home"; pair?: true }
+  | { view: "project"; runId: string }
   | { view: "history" }
   | { view: "settings" }
   | { view: "shift"; shiftId: string }
@@ -90,6 +91,8 @@ function readFindings(
 
 export function readLocation(url: URL): Route | null {
   if (url.hash && url.hash !== "#workspace") return null;
+  if (url.pathname === "/pair" && !url.search)
+    return { sample: false, view: "home", pair: true };
   const sample =
     url.pathname === "/sample" || url.pathname.startsWith("/sample/");
   const path = sample ? url.pathname.slice(7) : url.pathname;
@@ -103,6 +106,15 @@ export function readLocation(url: URL): Route | null {
     if (root === "settings") return { sample, view: "settings" };
     if (root === "shifts") return { sample, view: "history" };
   }
+  if (
+    !sample &&
+    root === "runs" &&
+    parts.length === 2 &&
+    shiftId &&
+    uuid.test(shiftId) &&
+    !url.search
+  )
+    return { view: "project", sample: false, runId: shiftId };
   if (root !== "shifts" || !shiftId || !uuid.test(shiftId)) return null;
   if (section === "findings") {
     return readFindings(sample, shiftId, parts, url.searchParams);
@@ -131,7 +143,9 @@ export function pathFor(route: Route): string {
   const prefix = route.sample ? "/sample" : "";
   switch (route.view) {
     case "home":
-      return prefix || "/";
+      return prefix || (route.pair ? "/pair" : "/");
+    case "project":
+      return "/runs/" + route.runId;
     case "history":
       return `${prefix}/shifts`;
     case "settings":

@@ -1,3 +1,4 @@
+import { emberEstimate } from "../review/ember";
 import { useId, useRef } from "react";
 import {
   FileText,
@@ -173,11 +174,13 @@ function Actions({
 }
 
 function Budget({
+  events,
   status,
   report,
-}: Pick<ShiftDetailsProps, "status" | "report">) {
+}: Pick<ShiftDetailsProps, "status" | "report" | "events">) {
   const { totals, plan } = status;
   const pricing = report?.pricing;
+  const ember = report && emberEstimate(report, events);
   const reserved =
     totals.reservedTokens || totals.reservedRequests || totals.reservedPrs;
   function cost(micros: number, known?: number) {
@@ -191,6 +194,15 @@ function Budget({
         <Wallet size={18} aria-hidden="true" />
         Usage and budget
       </h2>
+      <p aria-live="polite">
+        Muse Ember 1.1{" "}
+        {ember && (
+          <>
+            · {count.format(ember.requests)} recorded calls · $
+            {ember.usd.toFixed(4)} estimated without cache discounts
+          </>
+        )}
+      </p>
       <p>
         <strong>
           {totals.requests} / {plan.requestLimit} requests
@@ -225,8 +237,9 @@ function Budget({
         </p>
       )}
       <p>
-        Estimated {cost(totals.estimatedUsdMicros, pricing?.pricedRequests)} ·
-        Covered {cost(totals.coveredUsdMicros, pricing?.coveredRequests)}
+        Receipt estimate{" "}
+        {cost(totals.estimatedUsdMicros, pricing?.pricedRequests)} · Covered{" "}
+        {cost(totals.coveredUsdMicros, pricing?.coveredRequests)}
       </p>
       <p>
         {pricing ? (
@@ -313,9 +326,11 @@ export function ShiftDetails(props: ShiftDetailsProps) {
               {plan.mode === "trial" ? "Trial" : "Night shift"}
             </h1>
             <span role="status">
-              <ShiftState state={state} />
+              <ShiftState state={state} warning={sample && props.warning} />
             </span>
-            {sample && <span className="shift-sample">Sample · Read-only</span>}
+            {sample && (
+              <span className="shift-sample">Archived · Read-only</span>
+            )}
           </div>
           <p className="shift-meta">
             <GitBranch size={16} aria-hidden="true" />
@@ -330,6 +345,12 @@ export function ShiftDetails(props: ShiftDetailsProps) {
         </div>
         <Actions {...props} />
       </header>
+      {sample && props.warning && (
+        <p className="shift-meta">
+          The controller recorded a failure at the deadline. Worker cleanup was
+          verified after restart.
+        </p>
+      )}
       {!connected && (
         <p role="status" className="shift-connection">
           <WifiOff size={18} aria-hidden="true" />
@@ -389,7 +410,7 @@ export function ShiftDetails(props: ShiftDetailsProps) {
             </>
           )}
         </section>
-        <Budget status={status} report={currentReport} />
+        <Budget events={events} status={status} report={currentReport} />
       </div>
       <details className="shift-identity">
         <summary>

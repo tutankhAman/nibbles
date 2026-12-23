@@ -149,12 +149,7 @@
 .ev-report .ev-header {
   padding: 26px;
   border-radius: 24px;
-  background:
-    radial-gradient(ellipse 48% 125% at 92% 0%, #ffcca9, transparent 82%),
-    radial-gradient(ellipse 44% 130% at 73% 105%, #e1d5f8, transparent 85%),
-    radial-gradient(ellipse 48% 115% at 43% 0%, #d9edfc, transparent 90%),
-    radial-gradient(ellipse 55% 140% at 0% 40%, #e9f9e0, transparent 90%),
-    #dbf1ed;
+  background: var(--header-wash);
 }
 .ev-report h1 {
   margin-block: 16px 12px;

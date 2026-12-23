@@ -37,7 +37,7 @@ test("renders the default workspace with accessible navigation and controls", ()
     /<button\b[^>]*>(?:(?!<\/button>)[\s\S])*tutankhAman\/date-fns/,
   );
   expect(html).toMatch(/<button\b(?:(?!<\/button>)[\s\S])*CLI/);
-  expect(html).not.toContain("Exit sample");
+  expect(html).not.toContain("Exit archive");
 });
 
 test("identifies the read-only sample and escapes the repository name", () => {
@@ -53,8 +53,8 @@ test("identifies the read-only sample and escapes the repository name", () => {
     </Shell>,
   );
 
-  expect(html).toContain("Sample workspace");
-  expect(html).toContain("Exit sample");
+  expect(html).toContain("Shift archive");
+  expect(html).toContain("Exit archive");
   expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
   expect(html).not.toContain("<script>");
 });

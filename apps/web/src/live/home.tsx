@@ -11,6 +11,7 @@ type LiveHomeProps = {
   stale: boolean;
   draft: "empty" | "setup" | "ready";
   reviewed: boolean;
+  onOnboard?: () => void;
   onSetup: () => void;
   onSample: () => void;
   onConfigure: () => void;
@@ -25,6 +26,7 @@ export function LiveHome({
   stale,
   draft,
   reviewed,
+  onOnboard,
   onSetup,
   onSample,
   onConfigure,
@@ -81,8 +83,13 @@ export function LiveHome({
         onMetric={actions.onFindings}
         onSample={onSample}
       />
-      {(terminal || showSample) && (
+      {(terminal || showSample || onOnboard) && (
         <div className="live-tools">
+          {onOnboard && (
+            <button className="shell-pill" onClick={onOnboard}>
+              Set up a run
+            </button>
+          )}
           {terminal && (
             <button type="button" className="shell-pill" onClick={onConfigure}>
               Configure night shift
@@ -95,7 +102,7 @@ export function LiveHome({
           )}
           {showSample && (
             <button type="button" className="shell-pill" onClick={onSample}>
-              Explore sample report
+              View archived report
             </button>
           )}
         </div>

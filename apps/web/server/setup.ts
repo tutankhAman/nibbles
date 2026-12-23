@@ -16,7 +16,9 @@ import { draftSchema } from "./draft";
 
 type Account = { login: string; canList: boolean };
 
+import type { ProjectApi, ProjectResponse } from "../src/setup/project";
 type Dependencies = {
+  project?: ProjectApi;
   probes: {
     checkout: () => boolean;
     account: (signal: AbortSignal) => Promise<Account | null>;
@@ -33,21 +35,60 @@ type Dependencies = {
 };
 
 export type SetupReply =
+  | ProjectResponse
   | { draft: SetupDraft | null; checkout: boolean; account: Account | null }
   | { account: Account | null; checkout: boolean }
   | { draft: SetupDraft }
-  | { passed: boolean }
+  | {
+      passed: boolean;
+      baseline?: import("../src/setup/project").TrialResult;
+      reason?: string;
+    }
   | { key: string; status: "passed" }
   | { key: string; status: "failed"; reason: CheckId };
 
 const requestSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("progress"),
+    job: z.uuid(),
+  }),
+  z.strictObject({
+    action: z.literal("discover"),
+    job: z.uuid().optional(),
+    url: z.string().min(1).max(500),
+  }),
+  z.strictObject({
+    action: z.literal("runs"),
+  }),
+  z.strictObject({
+    action: z.literal("failures"),
+    id: z.uuid(),
+    index: z.int().nonnegative(),
+  }),
+  z.strictObject({ action: z.literal("run"), id: z.uuid() }),
+  z.strictObject({ action: z.literal("stop"), id: z.uuid() }),
+  z.strictObject({
+    action: z.literal("launch"),
+    preset: z.enum(["trial", "shift"]),
+    job: z.uuid().optional(),
+    id: z.uuid(),
+    file: z.string().min(1).max(1024).nullable(),
+  }),
+  z.strictObject({ action: z.literal("repositories") }),
   z.strictObject({ action: z.literal("load") }),
   z.strictObject({ action: z.literal("account") }),
   z.strictObject({ action: z.literal("save"), draft: draftSchema }),
   z.strictObject({
     action: z.literal("check"),
     id: z.enum(checkIds),
-    draft: draftSchema,
+    draft: draftSchema.extend({
+      selection: z
+        .strictObject({
+          id: z.uuid(),
+          file: z.string().min(1).max(1024).nullable(),
+        })
+        .optional(),
+    }),
   }),
   z.strictObject({ action: z.literal("preflight"), settings: z.unknown() }),
 ]);
@@ -88,12 +129,19 @@ function requiredChecks(plan: Plan): CheckId[] {
 }
 
 export function setupService({
+  project,
   probes,
   load,
   save,
   now = Date.now,
 }: Dependencies) {
   let generation = 0;
+  const passedChecks = new Set<CheckId>();
+  const attempts = new Map<CheckId, symbol>();
+  let scope = "",
+    expires = 0;
+  const scopeKey = (id: string, file: string | null, preset: string) =>
+    JSON.stringify([id, file, preset]);
   let authorization: { key: string; at: number } | null = null;
 
   function plan(settings: unknown): Plan {
@@ -141,6 +189,30 @@ export function setupService({
     if (!parsed.success) invalid();
     const input = parsed.data;
     switch (input.action) {
+      case "launch": {
+        const authorized = () =>
+          active() &&
+          !signal.aborted &&
+          scope === scopeKey(input.id, input.file, input.preset) &&
+          now() < expires &&
+          ["runner", "omega", "tirion", "baseline"].every((id) =>
+            passedChecks.has(id as CheckId),
+          );
+        if (!project || !authorized())
+          return {
+            error: "Setup has changed or expired. Run the checks again.",
+          };
+        return guarded(() => project(input, signal, authorized));
+      }
+      case "failures":
+      case "runs":
+      case "run":
+      case "stop":
+      case "progress":
+      case "discover":
+      case "repositories":
+        if (!project) invalid();
+        return guarded(() => project(input, signal));
       case "load": {
         const draft = load();
         const checkout = probes.checkout();
@@ -162,6 +234,58 @@ export function setupService({
       }
       case "check": {
         const { id, draft } = input;
+        if (draft.selection) {
+          if (!project) invalid();
+          const selection = draft.selection;
+          const key = scopeKey(selection.id, selection.file, draft.preset);
+          if (scope !== key || now() >= expires) {
+            attempts.clear();
+            scope = key;
+            passedChecks.clear();
+            expires = now() + 900000;
+          }
+          passedChecks.delete(id);
+          const attempt = Symbol(id);
+          attempts.set(id, attempt);
+          const record = (passed: boolean) => {
+            if (
+              attempts.get(id) !== attempt ||
+              scope !== key ||
+              now() >= expires
+            )
+              return { passed: false };
+            if (passed) passedChecks.add(id);
+            return { passed };
+          };
+          if (id === "runner" || id === "omega" || id === "tirion")
+            return record(
+              await guarded(() => probes.check(id, [], draft.login, signal)),
+            );
+          const response = await guarded(() =>
+            project(
+              id === "baseline"
+                ? { action: "baseline", ...selection }
+                : id === "github"
+                  ? {
+                      action: "permission",
+                      id: selection.id,
+                      login: draft.login,
+                    }
+                  : { action: "analysis", id: selection.id },
+              signal,
+            ),
+          );
+          if ("result" in response)
+            return {
+              ...record(response.result.clean),
+              baseline: response.result,
+            };
+          if ("passed" in response) return response;
+          return {
+            passed: false,
+            ...("error" in response ? { reason: response.error } : {}),
+          };
+        }
         const names = [...presetFor(draft).modules];
         const passed = await guarded(() =>
           probes.check(id, names, draft.login, signal),

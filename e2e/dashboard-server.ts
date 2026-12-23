@@ -92,8 +92,183 @@ function simulateStart({ key, plan }: Extract<RequestData, { op: "start" }>) {
 
 function simulatedSetup() {
   let draft: SetupDraft | null = null;
+  let run: import("../apps/web/src/setup/project").ProjectRun | undefined;
   let failBaseline = flow === "save";
   return setupService({
+    project: async (request) => {
+      const id = "bb0e5809-ae6c-4016-bf08-3022b7e98935";
+      if (
+        request.action === "failures" &&
+        request.id === id &&
+        request.index === 0
+      )
+        return {
+          failures: [{ file: "a.test.ts", name: "accepts the upper bound" }],
+          replay: true,
+        };
+      if (
+        request.action === "stop" &&
+        request.id === id &&
+        run?.preset === "shift"
+      ) {
+        run = {
+          ...run,
+          state: "stopped",
+          ended: Date.now(),
+          activity: "Stopped by operator",
+          requests: 3,
+          tokens: 60,
+          checkpoint: "final",
+          log: [
+            {
+              at: run.started,
+              step: "publish",
+              message: "Verified test saved for review",
+            },
+          ],
+          calls: [
+            {
+              role: "planner",
+              provider: "meta",
+              started: run.started,
+              status: "received",
+              tokens: 20,
+            },
+            {
+              role: "investigator",
+              provider: "meta",
+              started: run.started,
+              status: "received",
+              tokens: 20,
+            },
+            {
+              role: "engineer",
+              provider: "tirion",
+              started: run.started,
+              status: "received",
+              tokens: 20,
+              inputTokens: 15,
+              outputTokens: 5,
+            },
+          ],
+          findings: [
+            {
+              file: "a.ts",
+              line: 7,
+              before: "<",
+              after: "<=",
+              outcome: "Survived",
+              failed: 0,
+            },
+          ],
+          verified: [
+            {
+              index: 0,
+              title: "Upper bound",
+              file: "a.test.ts",
+              block: 'it("Upper bound", () => expect(valid(5)).toBe(false));',
+            },
+          ],
+        };
+        return { run };
+      }
+      if (request.action === "stop" && request.id === id && run) {
+        run = {
+          ...run,
+          state: "partial",
+          activity: "Time limit reached",
+          ended: run.deadline,
+          baseline: {
+            file: null,
+            clean: true,
+            passed: 7,
+            failed: 0,
+            skipped: 0,
+            suites: 2,
+            elapsed: 1,
+          },
+          requests: 3,
+          missingReceipt: true,
+          findings: [
+            {
+              file: "a.ts",
+              line: 5,
+              before: "<",
+              after: "<=",
+              failed: 1,
+              outcome: "Detected",
+            },
+          ],
+        };
+        return { run };
+      }
+      if (request.action === "runs") return { runs: run ? [run] : [] };
+      if (request.action === "run" && request.id === id && run) return { run };
+      if (
+        request.action === "launch" &&
+        request.id === id &&
+        request.file === null
+      ) {
+        const started = Date.now();
+        run = {
+          id,
+          name: "demo/tools",
+          sha: "a".repeat(40),
+          file: null,
+          preset: request.preset,
+          started,
+          tests: 2,
+          deadline: started + (request.preset === "trial" ? 300000 : 21600000),
+          state: "running",
+          ended: null,
+          requests: 0,
+          tokens: 0,
+          notes: [],
+          missingReceipt: false,
+          findings: [],
+          activity: "Preparing isolated checkout",
+        };
+        return { started: id };
+      }
+      if (
+        request.action === "discover" &&
+        request.url === "https://github.com/demo/tools"
+      )
+        return {
+          project: {
+            id,
+            name: "demo/tools",
+            sha: "a".repeat(40),
+            language: "TypeScript",
+            framework: "Vitest",
+            manager: "npm",
+            tests: ["a.test.ts", "b.test.ts"],
+            sources: 5,
+          },
+        };
+      if (
+        (request.action === "analysis" || request.action === "permission") &&
+        request.id === id
+      )
+        return { passed: true };
+      if (
+        request.action === "baseline" &&
+        request.id === id &&
+        request.file === null
+      )
+        return {
+          result: {
+            file: null,
+            clean: true,
+            passed: 7,
+            failed: 0,
+            skipped: 0,
+            suites: 2,
+            elapsed: 200,
+          },
+        };
+      return { error: "Unexpected project or scope" };
+    },
     probes: {
       checkout: () => guided,
       account: async () =>

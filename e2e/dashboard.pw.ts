@@ -126,7 +126,7 @@ const test = base.extend<{
           calls.push(request.method() + " " + url.pathname);
         return route.continue();
       });
-      await page.goto(dashboard.origin);
+      await page.goto(dashboard.origin + "/pair");
       await use(calls);
       expect(unexpected).toBe(0);
       const writes = calls.filter((entry) =>
@@ -199,7 +199,7 @@ test("pairing errors, reload and sign out keep the credential out of browser sto
   await submit(page, (valid[0] === "0" ? "1" : "0") + valid.slice(1));
   await expect(page.getByRole("alert")).toContainText("Could not pair");
   expect((await codeField(page).inputValue()) === "").toBe(true);
-  await submit(page, valid);
+  await submit(page, "Pairing code · " + valid);
   await expect(button(page, "Shifts")).toBeVisible();
   const credentials = async () =>
     (await context.cookies(dashboard.origin + "/v1/session")).map(
@@ -212,6 +212,7 @@ test("pairing errors, reload and sign out keep the credential out of browser sto
     await page.evaluate(() => localStorage.length + sessionStorage.length),
   ).toBe(0);
   await page.reload();
+  await button(page, "Connect live runner").click();
   await expect(codeField(page)).toBeVisible();
   expect(
     await page.evaluate(async () => (await fetch("/v1/status")).status),
@@ -229,20 +230,26 @@ test("sample report and proof stay read-only and exit to pairing without API tra
   page,
   requests,
 }) => {
-  await button(page, "Explore sample report").click();
-  await expect(
-    page.getByText("Sample workspace", { exact: true }),
-  ).toBeVisible();
+  await button(page, "View archived report").click();
+  await expect(page.getByText("Shift archive", { exact: true })).toBeVisible();
   await button(page, "Reports").click();
   await expect(page).toHaveURL(/\/sample\/shifts\/[^/]+\/report$/);
   await expect(button(page, "Export report")).toHaveCount(0);
-  await openVerified(page);
+  await expect(page.getByText("Cleanup verified after restart")).toBeVisible();
+  await expect(page.locator(".ev-usage")).toContainText("Muse Ember 1.1");
+  await page
+    .getByRole("button", {
+      name: /Returns the first index when two dates are equally close/,
+    })
+    .first()
+    .click();
+  await expect(page.locator(".ev-diff")).toBeVisible();
   await expect(button(page, "Download patch")).toHaveCount(0);
   await button(page, "Shifts").click();
   await page.locator(".shift-row").first().click();
   await expect(button(page, "View report")).toBeVisible();
   await expect(button(page, "Export log")).toHaveCount(0);
-  await button(page, "Exit sample").click();
+  await button(page, "Connect live runner").click();
   await expect(codeField(page)).toBeVisible();
   expect(requests).toEqual([]);
 });
@@ -257,7 +264,9 @@ for (const width of [1440, 375]) {
     }) => {
       await enter(page, dashboard);
       await button(page, "Shifts").click();
-      const row = page.locator(".shift-row");
+      const shifts = page.locator(".shift-row");
+      const row = shifts.filter({ hasNotText: "Archived" });
+      await expect(shifts.filter({ hasText: "Archived" })).toHaveCount(4);
       await expect(row).toHaveCount(1);
       await row.click();
       const path = "/shifts/" + dashboard.shiftId;
@@ -364,7 +373,17 @@ test.describe("Live evidence", () => {
   }) => {
     await dashboard.advance();
     await expect(button(page, "Done reviewing")).toBeVisible();
-    const cursor = await dashboard.advance();
+    // Advance after the click has captured the displayed version. Otherwise
+    // a finishing snapshot refresh can legitimately display the new cursor first.
+    let cursor = 0;
+    await page.route(
+      "**/v1/shifts/*/markdown",
+      async (route) => {
+        cursor = await dashboard.advance();
+        await route.continue();
+      },
+      { times: 1 },
+    );
     let downloads = 0;
     page.on("download", () => downloads++);
     await button(page, "Export report").click();
@@ -451,6 +470,7 @@ async function startSetup(page: Page, dashboard: Dashboard) {
   await expect(page.getByText("@nibbles-test", { exact: true })).toBeVisible();
   await button(page, "Use this account").click();
   await step(page, 2);
+  await button(page, "Advanced date-fns agent presets").click();
 }
 
 async function reviewTrial(page: Page, module: string) {
@@ -466,6 +486,137 @@ async function reviewTrial(page: Page, module: string) {
 
 test.describe("Guided setup with simulated checks", () => {
   test.use({ flow: "save", viewport: { width: 375, height: 830 } });
+  test("full onboarding verifies all six integrations", async ({
+    page,
+    dashboard,
+  }) => {
+    await enter(page, dashboard);
+    await button(page, "Set up a run").click();
+    await step(page, 1);
+    await button(page, "Use this account").click();
+    await step(page, 2);
+    await page.getByLabel("GitHub repository").fill("demo/tools");
+    await button(page, "Advanced date-fns agent presets").click();
+    await button(page, "Continue").click();
+    await step(page, 3);
+    for (const name of [
+      "Local runner",
+      "Omega workflow",
+      "Tirion",
+      "Baseline tests",
+      "GitHub PR permission",
+      "SonarQube project",
+    ])
+      await expect(page.getByText(name, { exact: true })).toBeVisible();
+    await expect(page.locator(".setup-check-passed")).toHaveCount(5);
+    await button(page, "Retry Baseline tests").click();
+    await expect(page.locator(".setup-check-passed")).toHaveCount(6);
+    await button(page, "Continue").click();
+    await step(page, 4);
+  });
+  for (const night of [false, true])
+    test(
+      "all six checks lead to live repository " +
+        (night ? "night shift" : "trial"),
+      async ({ page, dashboard }) => {
+        await enter(page, dashboard);
+        await expect(button(page, "Quick repository check")).toHaveCount(0);
+        await button(page, "Set up a run").click();
+        await step(page, 1);
+        await button(page, "Use this account").click();
+        await page
+          .getByLabel("GitHub repository")
+          .fill("https://github.com/demo/tools");
+        await button(page, "Set up repository").click();
+        await step(page, 2);
+        await expect(page.getByLabel("Test scope")).toHaveValue("");
+        await expect(page.getByRole("radio", { name: /Trial/ })).toBeChecked();
+        if (night)
+          await page.getByRole("radio", { name: /Night shift/ }).click();
+        await button(page, "Continue").click();
+        await step(page, 3);
+        await expect(page.locator(".setup-check-passed")).toHaveCount(6);
+        await expect(page.getByText(/2 of 2 test files ran/)).toBeVisible();
+        await button(page, "Continue").click();
+        await step(page, 4);
+        await expect(page.getByText(/demo\/tools/)).toBeVisible();
+        await button(
+          page,
+          night ? "Start 6-hour night shift" : "Start 5-minute trial",
+        ).click();
+        await expect(page).toHaveURL(/\/runs\/bb0e5809-/);
+        await expect(
+          page.getByText("Preparing isolated checkout"),
+        ).toBeVisible();
+        await expect(
+          page.getByText(night ? /6-hour night shift ·/ : /5-minute trial ·/),
+        ).toBeVisible();
+        await button(page, "Shifts").click();
+        await page.getByRole("button", { name: /Open live run/ }).click();
+        await expect(button(page, "End shift")).toBeVisible();
+        await expect(
+          page.getByRole("heading", { name: "Testing tools." }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("heading", { name: "Shift activity" }),
+        ).toBeVisible();
+        await button(page, "Survived: 0").click();
+        await expect(button(page, "Survived")).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        ).toBe(true);
+        await button(page, "End shift").click();
+        if (night) {
+          await expect(
+            page.getByText("Verified test saved for review"),
+          ).toBeVisible();
+          await page.locator("summary").filter({ hasText: "Tirion" }).click();
+          await expect(page.getByText("15 input · 5 output")).toBeVisible();
+          await expect(
+            page.getByRole("link", { name: "Download test snippet" }),
+          ).toBeVisible();
+          await button(page, "Verified · 1").click();
+          await expect(
+            page.locator("summary").filter({ hasText: "a.ts:7" }),
+          ).toBeVisible();
+          expect(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+          ).toBe(true);
+        } else {
+          await expect(
+            page.getByText("Trial time limit reached."),
+          ).toBeVisible();
+          await expect(
+            page.getByText(/unconfirmed for request 3/),
+          ).toBeVisible();
+          await button(page, "Detected: 1").click();
+          await page
+            .locator("summary")
+            .filter({ hasText: "1 test failed" })
+            .click();
+          await expect(page.getByText("accepts the upper bound")).toBeVisible();
+          await button(page, "Run full suite").click();
+          if (await button(page, "Use this account").isVisible())
+            await button(page, "Use this account").click();
+          await expect(page.getByLabel("Test scope")).toHaveValue("");
+          await expect(
+            page.getByRole("radio", { name: /Night shift/ }),
+          ).toBeChecked();
+          await button(page, "Review last archived result").click();
+          await expect(
+            page.getByRole("heading", { name: "Morning report" }),
+          ).toBeVisible();
+          await expect(page.getByText(/6h 45m/).first()).toBeVisible();
+        }
+      },
+    );
   test("keyboard return, Back, save, re-pair and resume preserve confirmed settings", async ({
     page,
     dashboard,
@@ -479,13 +630,14 @@ test.describe("Guided setup with simulated checks", () => {
     await expect(page.getByText(/never opens pull requests/)).toBeVisible();
     await button(page, "Use this account").click();
     await step(page, 2);
-    await page.getByText("Test command").click();
+    await button(page, "Advanced date-fns agent presets").click();
+    await page.getByText("Test command Vitest", { exact: true }).click();
     await expect(page.getByText(/vitest run --reporter=json/)).toBeVisible();
     await page.getByRole("radio", { name: /Night shift/ }).click();
     await expect(page.getByText("512,000 tokens")).toBeVisible();
     await page.getByRole("radio", { name: /Trial/ }).click();
     await expect(page.getByText("256,000 tokens")).toBeVisible();
-    const module = page.getByRole("combobox", { name: "Trial module" });
+    const module = page.getByRole("combobox", { name: "Agent focus" });
     await module.selectOption("differenceInDays");
     await button(page, "Continue").click();
     await step(page, 3);
@@ -499,9 +651,11 @@ test.describe("Guided setup with simulated checks", () => {
     await button(page, "Save and exit").click();
     await expect(button(page, "Resume setup")).toBeVisible();
     await page.reload();
+    await button(page, "Connect live runner").click();
     await enter(page, dashboard);
     await button(page, "Resume setup").click();
     await step(page, 2);
+    await button(page, "Advanced date-fns agent presets").click();
     await expect(module).toHaveValue("differenceInDays");
     await reviewTrial(page, "differenceInDays");
     await button(page, "Save and go to dashboard").click();
@@ -556,4 +710,20 @@ test.describe("Fixture launch with simulated receipts", () => {
     );
     await expect(button(page, "View report")).toBeVisible();
   });
+});
+
+test("opening the local dashboard needs no code until live controls are requested", async ({
+  page,
+  dashboard,
+  requests,
+}) => {
+  await page.goto(dashboard.origin);
+  await expect(
+    page.getByRole("heading", { name: "Completed with warnings" }),
+  ).toBeVisible();
+  await expect(codeField(page)).toHaveCount(0);
+  await button(page, "Connect live runner").click();
+  await expect(page).toHaveURL(dashboard.origin + "/pair");
+  await expect(codeField(page)).toBeVisible();
+  expect(requests).toEqual([]);
 });

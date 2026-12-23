@@ -29,7 +29,7 @@ function render(overrides: Partial<ProofProps> = {}) {
 
 test("Proof explains which assertion caught the temporary change", () => {
   const html = render();
-  expect(html).toContain("Read-only sample");
+  expect(html).toContain("Archived · Read-only");
   expect(html).toContain("Back to findings");
   expect(html).toContain("Morning report");
   expect(html).toContain(gap.title!);

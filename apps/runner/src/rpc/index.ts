@@ -154,7 +154,12 @@ export function serveRunner(home: string, handle: Handle) {
   }
 }
 
-async function exchange(home: string, body: string, parent?: AbortSignal) {
+async function exchange(
+  home: string,
+  body: string,
+  parent?: AbortSignal,
+  authorized?: () => boolean,
+) {
   const { token, port } = discover(home);
   const url = endpoint(port);
   const link = channel(token, url);
@@ -177,6 +182,7 @@ async function exchange(home: string, body: string, parent?: AbortSignal) {
   const probe = await post(link.request(), maxProbe);
   if (!probe.ok) throw new RunnerError("unavailable");
   const challenge = ticket.parse(probe.text);
+  if (authorized && !authorized()) throw new RunnerError("unavailable");
   return post(link.request(body, challenge), maxResponse);
 }
 
@@ -184,16 +190,18 @@ export function sendRunner<T extends RequestData>(
   home: string,
   request: T,
   signal?: AbortSignal,
+  authorized?: () => boolean,
 ): Promise<Reply<T>>;
 export async function sendRunner(
   home: string,
   request: RequestData,
   signal?: AbortSignal,
+  authorized?: () => boolean,
 ): Promise<unknown> {
   const data = parseRequest(request);
   const body = JSON.stringify(data);
   if (Buffer.byteLength(body) > maxBody) throw new RunnerError("invalid");
-  const response = await exchange(home, body, signal).catch(() => {
+  const response = await exchange(home, body, signal, authorized).catch(() => {
     throw new RunnerError("unavailable");
   });
   const raw = parseJson(response.text);

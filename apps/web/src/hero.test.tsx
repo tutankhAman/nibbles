@@ -52,8 +52,8 @@ function metricButtons(html: string) {
 
 test("fresh Home offers connection and a sample report with measured metrics", () => {
   const html = render("sample");
-  expect(text(html)).toContain("See how Nibbles catches a missing test.");
-  expect(text(html)).toContain("Explore sample report");
+  expect(text(html)).toContain("Connect a repository to start testing.");
+  expect(text(html)).toContain("View archived report");
   metricButtons(html).forEach((button, index) => {
     expect(text("<button" + button).split(" ")).toContain(
       String([20, 1, 1, 1][index]),

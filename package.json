@@ -19,6 +19,7 @@
     "lint": "bun lint '{apps,packages}/**/*.{ts,tsx,js,jsx}'"
   },
   "dependencies": {
+    "@babel/parser": "8.1.9",
     "@future-agi/omega-core": "1.9.0",
     "@future-agi/omega-sdk": "1.9.0",
     "elysia": "1.4.34",
@@ -27,6 +28,7 @@
   "devDependencies": {
     "@playwright/test": "1.66.1",
     "@types/bun": "1.5.0",
+    "happy-dom": "^21.0.4",
     "typescript": "7.1.2"
   }
 }

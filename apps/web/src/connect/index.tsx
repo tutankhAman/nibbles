@@ -70,6 +70,11 @@ function Feedback({
 }
 
 function Page({
+  onProjectStarted,
+  defaultPreset,
+  onArchive,
+  rerun,
+  startAtGitHub,
   mode,
   api,
   onClose,
@@ -82,12 +87,17 @@ function Page({
   const [confirm, setConfirm] = useState(false);
   const [switching, setSwitching] = useState(false);
   useEffect(() => {
-    const session = setupSession(api, mode, (view) =>
-      setScreen({ session, view }),
+    const session = setupSession(
+      api,
+      mode,
+      (view) => setScreen({ session, view }),
+      startAtGitHub,
+      defaultPreset,
+      rerun,
     );
     queueMicrotask(() => void session.load());
     return session.dispose;
-  }, [mode, api]);
+  }, [mode, api, startAtGitHub, defaultPreset, rerun]);
 
   if (!screen || screen.view.phase !== "ready")
     return (
@@ -114,6 +124,7 @@ function Page({
     void session.refresh();
   }
   const accountStep = mode === "setup" && activeStep(view) === "github";
+  const repositoryStep = mode === "setup" && activeStep(view) === "repository";
   const notice = (
     <div className="connect-notice" aria-live="polite">
       {mode === "setup" && saving === "saving" && <p>Saving progress…</p>}
@@ -127,11 +138,12 @@ function Page({
           </button>
         </>
       )}
-      {refreshing === "running" && <p>Reading your GitHub account…</p>}
+      {refreshing === "running" && !repositoryStep && (
+        <p>Reading your GitHub account…</p>
+      )}
       {refreshing === "failed" && (
         <p role="alert">
-          Couldn’t read your GitHub account. Check the dashboard connection and
-          retry.
+          Couldn’t refresh setup. Check the dashboard connection and retry.
         </p>
       )}
       {accountStep && (switching || !view.account) && (
@@ -142,8 +154,7 @@ function Page({
       )}
       {mode === "setup" &&
         (switching ||
-          refreshing === "failed" ||
-          (activeStep(view) === "repository" && !view.checkout)) && (
+          (refreshing === "failed" && (!repositoryStep || view.checkout))) && (
           <button
             type="button"
             disabled={refreshing === "running"}
@@ -156,8 +167,13 @@ function Page({
   );
 
   const state: SetupProps = {
+    onProjectStarted,
+    projectApi: api.project,
+    onArchive,
+    rerun,
     ...view,
     notice,
+    checkoutBusy: refreshing === "running",
     accountBusy: switching || refreshing !== "idle",
     onCheck: session.check,
     onChange: (next) => {

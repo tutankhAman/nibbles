@@ -13,10 +13,12 @@ export type ShiftRow = Pick<
   | "planned"
   | "accepted"
   | "blocked"
->;
+> & { warning?: boolean };
 
 export interface ShiftHistoryProps {
   shifts: readonly ShiftRow[];
+  archives?: readonly ShiftRow[];
+  onArchive?: (shiftId: string) => void;
   sample: boolean;
   onOpen(shiftId: string): void;
   onMore?: () => void;
@@ -24,6 +26,7 @@ export interface ShiftHistoryProps {
 }
 
 export interface ShiftDetailsProps {
+  warning?: boolean;
   status: ProjectInput["status"];
   events: readonly TimelineEvent[];
   sample: boolean;

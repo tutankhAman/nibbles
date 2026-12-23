@@ -44,6 +44,9 @@ export function dashboardApi(
   }).v1;
 
   const connect: ConnectApi = {
+    project(request, signal) {
+      return read(api.setup.post(request, { fetch: { signal } }));
+    },
     load(signal) {
       return read(api.setup.post({ action: "load" }, { fetch: { signal } }));
     },

@@ -45,13 +45,13 @@ test("renders an accessible password input without a persisted code", () => {
   }
 });
 
-test("offers an enabled Explore sample report button even when expired", () => {
+test("offers an enabled View archived report button even when expired", () => {
   for (const expired of [false, true]) {
     const buttons = Array.from(
       renderPair(expired).matchAll(/(<button\b[^>]*>)([\s\S]*?)<\/button>/gi),
     );
     const sample = buttons.find(([, , body]) =>
-      /\bExplore sample report\b/i.test(text(body!)),
+      /\bView archived report\b/i.test(text(body!)),
     );
     expect(sample).toBeDefined();
     expect(sample![1]).not.toMatch(

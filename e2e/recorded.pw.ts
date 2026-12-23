@@ -158,7 +158,7 @@ for (const width of widths) {
       await expect(usage).toContainText(
         /\d+ priced · \d+ unpriced · \d+ covered/,
       );
-      await expect(usage).toContainText("Total cost unknown");
+      await expect(usage).toContainText("Final bill unconfirmed");
       await check("report");
 
       await act("Shifts");
@@ -177,15 +177,15 @@ for (const width of widths) {
       expect(page.url()).toContain(recoveryId);
 
       await act("Settings");
-      await expect(page.getByText("Sample settings")).toBeVisible();
+      await expect(page.getByText("Archive settings")).toBeVisible();
       await expect(
         page.locator(
           "input:enabled:not([readonly]), textarea:enabled:not([readonly]), select:enabled",
         ),
       ).toHaveCount(0);
       await check("settings");
-      await act("Exit sample");
-      await act("Explore sample report");
+      await act("Exit archive");
+      await act("View archived report");
       await expect(viewFindings).toBeVisible();
       expect(
         await page.evaluate(() => localStorage.length + sessionStorage.length),

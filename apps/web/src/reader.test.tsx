@@ -66,8 +66,8 @@ const views: [Route, string, RegExp][] = [
 for (const [route, active, content] of views) {
   test(`read-only sample ${route.view}`, () => {
     const html = render(route);
-    expect(html).toContain("Sample workspace");
-    expect(html).toContain("Exit sample");
+    expect(html).toContain("Shift archive");
+    expect(html).toContain("Exit archive");
     expect(html).not.toContain("Sample unavailable");
     const current = html.match(/<button\b[^>]*aria-current="page"[^>]*>/g);
     expect(current).toHaveLength(1);
@@ -110,7 +110,7 @@ for (const [name, route, data] of invalid) {
     const html = render(route, data);
     expect(html).toContain("Sample unavailable");
     expect(html).toMatch(
-      /<button\b[^>]*>(?:(?!<\/button>)[\s\S])*Exit sample\s*<\/button>/,
+      /<button\b[^>]*>(?:(?!<\/button>)[\s\S])*Exit archive\s*<\/button>/,
     );
     expect(html).not.toMatch(/isWithinInterval|Shift activity/);
   });

@@ -149,7 +149,14 @@ export function createApi(
         execute(request, async (active) => {
           const action = await write(request, "setup");
           const type = action.body?.action;
-          if ((type === "check" || type === "preflight") && active())
+          if (
+            (type === "check" ||
+              type === "preflight" ||
+              type === "discover" ||
+              type === "launch" ||
+              type === "repositories") &&
+            active()
+          )
             onProbe?.(request);
           return action;
         }),

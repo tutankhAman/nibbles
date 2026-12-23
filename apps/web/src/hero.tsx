@@ -24,6 +24,7 @@ export type HeroProps = {
     | "stale"
     | "paused"
     | "completed"
+    | "warning"
     | "partial";
   repo: string;
   date: string;
@@ -50,6 +51,7 @@ const actions = {
   stale: { label: "Reconnect", icon: RefreshCw },
   paused: { label: "Resume shift", icon: Play },
   completed: { label: "View report", icon: FileText },
+  warning: { label: "View report", icon: FileText },
   partial: { label: "View report", icon: FileText },
 } as const;
 
@@ -67,8 +69,8 @@ function heroCopy({ state, metrics, activity }: HeroProps) {
   switch (state) {
     case "sample":
       return {
-        title: "See how Nibbles catches a missing test.",
-        detail: "Explore sample report",
+        title: "Connect a repository to start testing.",
+        detail: "View archived report",
       };
     case "setup":
       return {
@@ -96,6 +98,8 @@ function heroCopy({ state, metrics, activity }: HeroProps) {
         title: "Shift paused.",
         detail: activity || "Your last checkpoint is saved.",
       };
+    case "warning":
+      return { title: "Completed with warnings", detail: summary + "." };
     case "partial":
       return {
         title: "Partial results are available.",
@@ -119,13 +123,60 @@ export function Hero(props: HeroProps) {
   const { label, icon: ActionIcon } = actions[state];
   const metadata = [
     date,
-    state === "sample" && "Sample workspace",
+    state === "sample" && "Live workspace",
     repo,
     duration,
   ]
     .filter(Boolean)
     .join(" · ");
 
+  return (
+    <HeroFrame
+      metadata={metadata}
+      title={title}
+      detail={detail}
+      live={state === "running"}
+      sample={state === "sample"}
+      onSample={onSample}
+      action={{ label, icon: ActionIcon }}
+      onAction={onAction}
+      tiles={tiles}
+      metrics={metrics}
+      onMetric={onMetric}
+    />
+  );
+}
+
+export function HeroFrame<Key extends string>({
+  metadata,
+  title,
+  detail,
+  live,
+  sample,
+  onSample,
+  action: { label, icon: ActionIcon },
+  onAction,
+  tiles,
+  metrics,
+  onMetric,
+}: {
+  metadata: string;
+  title: string;
+  detail: string;
+  live?: boolean;
+  sample?: boolean;
+  onSample?: () => void;
+  action: { label: string; icon: typeof Sunrise };
+  onAction: () => void;
+  tiles: readonly {
+    key: Key;
+    label: string;
+    icon: typeof Sunrise;
+    tone?: MetricKey;
+  }[];
+  metrics: Record<Key, number | null>;
+  onMetric: (key: Key) => void;
+}) {
   return (
     <section className="hero" aria-label="Night shift overview">
       <div className="hero-intro">
@@ -135,7 +186,7 @@ export function Hero(props: HeroProps) {
             <span>{metadata}</span>
           </div>
           <h1>{title}</h1>
-          {state === "sample" && onSample ? (
+          {sample && onSample ? (
             <button
               type="button"
               className="hero-sample"
@@ -145,11 +196,8 @@ export function Hero(props: HeroProps) {
               {detail}
               <ArrowUpRight size={16} aria-hidden="true" />
             </button>
-          ) : state !== "sample" ? (
-            <p
-              className="hero-detail"
-              role={state === "running" ? "status" : undefined}
-            >
+          ) : !sample ? (
+            <p className="hero-detail" role={live ? "status" : undefined}>
               {detail}
             </p>
           ) : null}
@@ -166,13 +214,13 @@ export function Hero(props: HeroProps) {
         </button>
       </div>
       <div className="hero-metrics">
-        {tiles.map(({ key, label: metricLabel, icon: Icon }) => {
+        {tiles.map(({ key, label: metricLabel, icon: Icon, tone }) => {
           const value = metrics[key];
           return (
             <button
               key={key}
               type="button"
-              className={`hero-metric hero-${key}`}
+              className={`hero-metric hero-${tone ?? key}`}
               aria-label={`${metricLabel}: ${value ?? "unknown"}`}
               disabled={value === null}
               onClick={() => onMetric(key)}

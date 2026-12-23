@@ -21,7 +21,10 @@ export function ShiftMeta({
   const created = new Date(report.created).toISOString();
   return (
     <div className="ev-kicker">
-      {sample && <span className="ev-tag ev-violet">Read-only sample</span>}
+      {sample && <span className="ev-tag ev-violet">Archived · Read-only</span>}
+      {report.checks.output === "local" && (
+        <span className="ev-tag">Local patches</span>
+      )}
       <span>
         {target.repo} · {target.branch}
       </span>

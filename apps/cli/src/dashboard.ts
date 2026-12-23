@@ -62,6 +62,7 @@ export async function operatorSession(
       input.once("close", stop);
     }
     stderr.write("Dashboard · http://127.0.0.1:" + server.port + "/\n");
+    stderr.write("Live controls · http://127.0.0.1:" + server.port + "/pair\n");
     stderr.write(
       "Each code works once for two minutes." +
         (input ? " Press Enter for a new code." : "") +

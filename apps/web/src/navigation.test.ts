@@ -7,6 +7,7 @@ type Destination = "home" | "shifts" | "findings" | "reports" | "settings";
 const destinations: Record<Route["view"], Destination> = {
   home: "home",
   history: "shifts",
+  project: "shifts",
   shift: "shifts",
   findings: "findings",
   proof: "findings",

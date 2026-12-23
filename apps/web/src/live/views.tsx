@@ -45,6 +45,7 @@ export function RecordedView(props: RecordedViewProps) {
       return (
         <>
           <MorningReport
+            events={events}
             sample={false}
             report={report}
             onProof={actions.onProof}

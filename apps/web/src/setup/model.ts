@@ -12,6 +12,8 @@ export type SetupStep = "github" | "repository" | "checks" | "review";
 export type CheckId = (typeof checkIds)[number];
 
 export type SetupDraft = {
+  repository?: string;
+  selection?: { id: string; file: string | null };
   step: SetupStep;
   login: string | null;
   preset: "trial" | "shift";
@@ -28,6 +30,8 @@ export const initialDraft: SetupDraft = {
 };
 
 type Check = {
+  baseline?: import("./project").TrialResult;
+  reason?: string;
   key: string;
   status: "running" | "passed" | "failed";
 };
@@ -55,6 +59,14 @@ export function presetFor(draft: SetupDraft) {
 }
 
 export function checkKey(id: CheckId, draft: SetupDraft): string {
+  if (draft.selection)
+    return JSON.stringify([
+      id,
+      draft.login,
+      draft.preset,
+      draft.selection.id,
+      draft.selection.file,
+    ]);
   switch (id) {
     case "baseline":
       return JSON.stringify([id, draft.preset, presetFor(draft).modules]);
@@ -76,7 +88,10 @@ export function checkStatus(
 }
 
 export function required(id: CheckId, draft: SetupDraft): boolean {
-  return id !== "github" && (id !== "sonar" || draft.preset === "shift");
+  return (
+    id !== "github" &&
+    (id !== "sonar" || (!draft.selection && draft.preset === "shift"))
+  );
 }
 
 export function checksReady(state: SetupState): boolean {
@@ -94,7 +109,8 @@ export function activeStep(state: SetupState): SetupStep {
   ) {
     return "github";
   }
-  if (draft.step === "repository" || !checkout) return "repository";
+  if (draft.step === "repository" || (!checkout && !draft.selection))
+    return "repository";
   if (draft.step === "review" && !checksReady(state)) return "checks";
   return draft.step;
 }

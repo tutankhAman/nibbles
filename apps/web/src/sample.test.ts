@@ -6,7 +6,7 @@ import {
 } from "../../runner/src/report";
 import { recording } from "../../runner/src/report/recordings";
 import { reviewedSamples } from "../sample-data";
-import { sampleReader } from "./sample";
+import { completedWithWarnings, sampleReader } from "./sample";
 
 const samples = reviewedSamples();
 const reader = sampleReader(samples);
@@ -147,4 +147,28 @@ describe("sample reader", () => {
       similar.proof(first.status.shiftId, row.slot, row.mutationId),
     ).toThrow();
   });
+});
+
+test("a deadline failure needs a matching post-closure cleanup event for the warning label", () => {
+  const report = {
+    ...samples[0].report,
+    state: "failed" as const,
+    reason: "deadline" as const,
+    ended: 1000,
+  };
+  const cleanup = { seq: report.cursor + 1, at: new Date(2000).toISOString() };
+  expect(completedWithWarnings({ report, cleanup })).toBe(true);
+  expect(completedWithWarnings({ report })).toBe(false);
+  expect(
+    completedWithWarnings({
+      report,
+      cleanup: { ...cleanup, seq: report.cursor },
+    }),
+  ).toBe(false);
+  expect(
+    completedWithWarnings({ report: { ...report, reason: "scope" }, cleanup }),
+  ).toBe(false);
+  expect(
+    completedWithWarnings({ report: { ...report, ended: 3000 }, cleanup }),
+  ).toBe(false);
 });

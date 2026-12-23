@@ -10,12 +10,28 @@ import { filterRows } from "../../runner/src/report/filter";
 import type { TimelineEvent } from "../../../packages/contracts/src/timeline";
 
 export type Sample = {
+  cleanup?: Pick<TimelineEvent, "at" | "seq">;
   status: ProjectInput["status"];
   report: Report;
   events: TimelineEvent[];
   rows: FindingRow[];
   proofs: Proof[];
 };
+
+// Only the archive builder attaches a separately verified cleanup receipt.
+export function completedWithWarnings({
+  report,
+  cleanup,
+}: Pick<Sample, "report" | "cleanup">) {
+  return (
+    !!cleanup &&
+    report.state === "failed" &&
+    report.reason === "deadline" &&
+    report.ended !== null &&
+    Date.parse(cleanup.at) > report.ended &&
+    cleanup.seq === report.cursor + 1
+  );
+}
 
 export function sampleReader(samples: readonly Sample[]) {
   function get(id: string): Sample {

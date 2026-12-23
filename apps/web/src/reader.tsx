@@ -3,12 +3,14 @@ import { Hero } from "./hero";
 import { metricsFor, Overview } from "./overview";
 import { Findings, MorningReport, Proof } from "./review";
 import type { Route } from "./routes";
-import { sampleReader, type Sample } from "./sample";
+import { completedWithWarnings, sampleReader, type Sample } from "./sample";
 import { Shell } from "./shell";
 import { ShiftDetails, ShiftHistory } from "./shifts";
 import { elapsed, utc } from "./shifts/model";
 
 type Props = {
+  embedded?: boolean;
+  canPair?: boolean;
   samples: readonly Sample[];
   route: Route | null;
   onRoute: (route: Route) => void;
@@ -26,10 +28,10 @@ function Settings({ data }: { data: Sample }) {
   const { plan } = report;
   return (
     <section className="ov-card sample-settings">
-      <h1>Sample settings</h1>
+      <h1>Archive settings</h1>
       <p>
-        These settings come from a recorded run. This sample can’t start work or
-        change the repository.
+        These settings come from a recorded run. This archive can’t start work
+        or change the repository.
       </p>
       <dl>
         <dt>Repository</dt>
@@ -69,7 +71,13 @@ function Home({
   return (
     <>
       <Hero
-        state="completed"
+        state={
+          completedWithWarnings(data)
+            ? "warning"
+            : status.state === "completed"
+              ? "completed"
+              : "partial"
+        }
         repo={repository(data)}
         date={new Date(status.created).toLocaleDateString("en-GB", {
           weekday: "short",
@@ -86,7 +94,10 @@ function Home({
         sample
         report={report}
         events={events}
-        recent={samples.map((item) => item.report)}
+        recent={samples.map((item) => ({
+          ...item.report,
+          warning: completedWithWarnings(item),
+        }))}
         onHistory={actions.onHistory}
         onLog={() => actions.onOpen(status.shiftId)}
         onReport={actions.onReport}
@@ -118,7 +129,10 @@ function content(
       return (
         <ShiftHistory
           sample
-          shifts={samples.map((item) => item.status)}
+          shifts={samples.map((item) => ({
+            ...item.status,
+            warning: completedWithWarnings(item),
+          }))}
           onOpen={actions.onOpen}
         />
       );
@@ -130,6 +144,7 @@ function content(
         verified && reader.proof(shiftId, verified.slot, verified.mutationId);
       return (
         <ShiftDetails
+          warning={completedWithWarnings(data)}
           sample
           status={status}
           events={events}
@@ -176,6 +191,8 @@ function content(
     case "report":
       return (
         <MorningReport
+          events={events}
+          cleanup={data.cleanup}
           sample
           report={report}
           onProof={onProof}
@@ -194,7 +211,7 @@ export function SampleWorkspace(props: Props) {
     <section aria-label="Sample unavailable">
       <h1>Sample unavailable</h1>
       <button type="button" onClick={onExit}>
-        Exit sample
+        Exit archive
       </button>
     </section>
   );
@@ -207,8 +224,10 @@ export function SampleWorkspace(props: Props) {
     const data = reader.get(shiftId);
     const query = "query" in route ? route.query : defaultQuery();
     const actions = navigation(shiftId, query, onRoute, true);
+    if (props.embedded) return content(props, route, data, actions, reader);
     return (
       <Shell
+        canPair={props.canPair}
         sample
         active={active[route.view]}
         repository={repository(data)}

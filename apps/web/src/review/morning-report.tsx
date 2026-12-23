@@ -2,6 +2,7 @@ import { ArrowRight, Download, History, MoveRight } from "lucide-react";
 import { count, label, RecordedChecks, ShiftMeta } from "./context";
 import { latestPublished } from "./link";
 import type { MorningReportProps } from "./types";
+import { completedWithWarnings } from "../sample";
 import { Usage } from "./usage";
 
 function percentage(value: number | null) {
@@ -80,6 +81,8 @@ export function MorningReport(props: MorningReportProps) {
 
   const latest = latestPublished(checks.publications);
   const { highlights } = report;
+  const warning =
+    sample && completedWithWarnings({ report, cleanup: props.cleanup });
   const incomplete = report.state === "partial" || report.state === "failed";
 
   return (
@@ -98,8 +101,13 @@ export function MorningReport(props: MorningReportProps) {
                     : "ev-tag ev-violet"
               }
             >
-              {label(report.state)}
+              {warning ? "Completed with warnings" : label(report.state)}
             </span>
+            {warning && props.cleanup && (
+              <span className="ev-tag ev-good">
+                Cleanup verified after restart
+              </span>
+            )}
             <span className="ev-subtle">
               {duration(runtime.elapsedMs)} elapsed
               {report.reason &&
@@ -139,6 +147,16 @@ export function MorningReport(props: MorningReportProps) {
           )}
         </div>
       </header>
+      {warning && props.cleanup && (
+        <p className="ev-subtle">
+          The controller recorded “Failed” at the deadline because worker
+          cleanup was still pending. Cleanup was confirmed on{" "}
+          <time dateTime={props.cleanup.at}>
+            {props.cleanup.at.slice(0, 19).replace("T", " ")} UTC
+          </time>{" "}
+          (event {count(props.cleanup.seq)}).
+        </p>
+      )}
 
       <div className="ev-metrics" role="group" aria-label="Finding categories">
         {metrics.map((metric) =>
@@ -238,32 +256,30 @@ export function MorningReport(props: MorningReportProps) {
             )}
           </section>
 
-          <section className="ev-panel ev-checks">
-            <div className="ev-panel-header">
-              <h2>Recorded checks</h2>
-              <span className="ev-tag ev-violet">{label(checks.output)}</span>
-            </div>
+          {checks.output === "draft" && (
+            <section className="ev-panel ev-checks">
+              <div className="ev-panel-header">
+                <h2>Recorded checks</h2>
+                <span className="ev-tag ev-violet">{label(checks.output)}</span>
+              </div>
 
-            {latest.size > 0 ? (
-              <ul className="ev-check-list">
-                {Array.from(latest.values(), (publication) => (
-                  <li key={publication.key}>
-                    <RecordedChecks
-                      publication={publication}
-                      report={report}
-                      sample={sample}
-                    />
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="ev-subtle">
-                {checks.output === "local"
-                  ? "This shift kept results local."
-                  : "No publication checks recorded"}
-              </p>
-            )}
-          </section>
+              {latest.size > 0 ? (
+                <ul className="ev-check-list">
+                  {Array.from(latest.values(), (publication) => (
+                    <li key={publication.key}>
+                      <RecordedChecks
+                        publication={publication}
+                        report={report}
+                        sample={sample}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="ev-subtle">No publication checks recorded</p>
+              )}
+            </section>
+          )}
           <section className="ev-panel ev-detection">
             <div className="ev-panel-header">
               <h2>Mutation detection</h2>
@@ -385,7 +401,7 @@ export function MorningReport(props: MorningReportProps) {
             )}
           </section>
 
-          <Usage report={report} />
+          <Usage report={report} events={props.events} />
         </div>
       </div>
     </section>

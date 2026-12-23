@@ -227,3 +227,126 @@ test("an older async preflight cannot overwrite a newer successful grant", async
   expect(() => f.plan(trial)).toThrow();
   expect(f.plan(other)).toBeDefined();
 });
+
+test("all six checks follow the selected checkout even without a date-fns cache", async () => {
+  const f = fixture();
+  const selected = crypto.randomUUID();
+  const operations: unknown[] = [];
+  const service = setupService({
+    probes: { ...f.probes, checkout: () => false },
+    load: () => null,
+    save: (d) => d,
+    project: async (request) => {
+      operations.push(request);
+      if (request.action === "baseline")
+        return {
+          result: {
+            file: null,
+            clean: true,
+            elapsed: 123,
+            passed: 5,
+            failed: 0,
+            skipped: 0,
+            suites: 2,
+          },
+        };
+      return { passed: true };
+    },
+  });
+  const draft = {
+    ...initialDraft,
+    login: "alice",
+    step: "checks",
+    repository: "alice/demo",
+    selection: { id: selected, file: null },
+  };
+  for (const id of [...required, "github", "sonar"]) {
+    const reply = await service.request(
+      { action: "check", id, draft },
+      f.controller.signal,
+      () => true,
+    );
+    expect(reply).toMatchObject({ passed: true });
+  }
+  expect(f.calls).toEqual(["runner", "omega", "tirion"]);
+  expect(operations).toEqual([
+    { action: "baseline", id: selected, file: null },
+    { action: "permission", id: selected, login: "alice" },
+    { action: "analysis", id: selected },
+  ]);
+});
+
+test("a project launch requires current checks for the exact preset, snapshot and test selection", async () => {
+  const f = fixture();
+  const id = crypto.randomUUID();
+  let clock = 1000,
+    starts = 0;
+  const service = setupService({
+    probes: f.probes,
+    now: () => clock,
+    load: () => null,
+    save: (d) => d,
+    project: async (input) => {
+      if (input.action === "baseline")
+        return {
+          result: {
+            file: input.file,
+            clean: true,
+            elapsed: 100,
+            passed: 3,
+            failed: 0,
+            skipped: 0,
+            suites: 1,
+          },
+        };
+      if (input.action === "launch") {
+        starts++;
+        return { started: input.id };
+      }
+      return { passed: true };
+    },
+  });
+  const request = (body: unknown) =>
+    service.request(body, f.controller.signal, () => true);
+  const launch = { action: "launch", id, preset: "trial", file: null };
+  expect(await request(launch)).toHaveProperty("error");
+  const draft = {
+    ...initialDraft,
+    login: "alice",
+    step: "checks",
+    selection: { id, file: null },
+  };
+  for (const id of required) await request({ action: "check", id, draft });
+  for (const change of [
+    { file: "a.test.ts" },
+    { id: crypto.randomUUID() },
+    { preset: "shift" },
+  ]) {
+    expect(await request({ ...launch, ...change })).toHaveProperty("error");
+  }
+  expect(starts).toBe(0);
+  expect(await request(launch)).toEqual({ started: id });
+  clock += 900001;
+  expect(await request(launch)).toHaveProperty("error");
+  expect(starts).toBe(1);
+  const check = (id: CheckId) => request({ action: "check", id, draft });
+  await check("runner");
+  expect(await request(launch)).toHaveProperty("error");
+  for (const id of required) await check(id);
+  expect(await request(launch)).toEqual({ started: id });
+  const stale = Promise.withResolvers<boolean>();
+  let first = true;
+  f.probes.check = async () => {
+    if (first) {
+      first = false;
+      return stale.promise;
+    }
+    return false;
+  };
+  const earlier = check("omega");
+  expect(await check("omega")).toEqual({ passed: false });
+  stale.resolve(true);
+  expect(await earlier).toEqual({ passed: false });
+  expect(await request(launch)).toHaveProperty("error");
+  expect(starts).toBe(2);
+});

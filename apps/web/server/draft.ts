@@ -23,6 +23,11 @@ export const loginSchema = z
   );
 
 export const draftSchema = z.strictObject({
+  repository: z
+    .string()
+    .max(140)
+    .regex(/^[a-z0-9-]+\/[a-z0-9._-]+$/i)
+    .optional(),
   step: z.enum(["github", "repository", "checks", "review"]),
   login: loginSchema.nullable(),
   preset: z.enum(["trial", "shift"]),
