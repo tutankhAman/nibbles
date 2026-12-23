@@ -199,7 +199,7 @@ export function projectGraph(
     }
     let exhausted = false;
     async function next() {
-      while (!exhausted) {
+      if (!exhausted) {
         signal.throwIfAborted();
         const item = await lab.queue.next();
         if (item.done) {

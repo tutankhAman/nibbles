@@ -20,13 +20,14 @@ import {
 } from "../../web/src/setup/project";
 
 type ProjectDependencies = AgentDependencies & { execute: typeof trial };
+const defaultDependencies: ProjectDependencies = {
+  execute: trial,
+  provider: createMetaProvider,
+};
 export function projectWorker(
   home: string,
   key: string,
-  dependencies: ProjectDependencies = {
-    execute: trial,
-    provider: createMetaProvider,
-  },
+  dependencies: ProjectDependencies = defaultDependencies,
 ) {
   let active:
     | { id: string; controller: AbortController; done: Promise<void> }
