@@ -176,8 +176,10 @@ function LiveWorkspace({
         onArchive={
           archives.length
             ? () => {
-                const latest = archives.reduce((a, b) =>
-                  (b.ended ?? b.created) > (a.ended ?? a.created) ? b : a,
+                const latest = archives.reduce(
+                  (a, b) =>
+                    (b.ended ?? b.created) > (a.ended ?? a.created) ? b : a,
+                  archives[0],
                 );
                 setModal(null);
                 onRoute({

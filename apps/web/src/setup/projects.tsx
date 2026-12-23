@@ -294,7 +294,11 @@ export function ProjectFields({
           </label>
         )}
         {!busy && !project && (
-          <button className="setup-primary" disabled={!url.trim()}>
+          <button
+            type="submit"
+            className="setup-primary"
+            disabled={!url.trim()}
+          >
             Set up repository
           </button>
         )}
