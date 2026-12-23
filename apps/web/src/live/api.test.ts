@@ -119,6 +119,22 @@ describe("dashboardApi", () => {
     const setup = "/v1/setup";
     expect<unknown>(await api.connect.load(s)).toEqual({ timestamp });
     request(setup, {}, { action: "load" });
+    await api.connect.onboarding!(
+      {
+        command: "save",
+        input: { kind: "openai", model: "test", key: "fixture-secret" },
+      },
+      s,
+    );
+    request(
+      setup,
+      {},
+      {
+        action: "onboarding",
+        command: "save",
+        input: { kind: "openai", model: "test", key: "fixture-secret" },
+      },
+    );
     await api.connect.account(s);
     request(setup, {}, { action: "account" });
     await api.connect.save(draft, s);

@@ -1,3 +1,4 @@
+import { FindingsDetection } from "./detection";
 import { ArrowLeft, ArrowRight, ChevronRight } from "lucide-react";
 import type { FindingRow, FindingsQuery } from "../../../runner/src/report";
 import { sameSnapshot, ShiftMeta } from "./context";
@@ -119,6 +120,10 @@ export function Findings(props: FindingsProps) {
         )}
       </header>
 
+      <FindingsDetection
+        summary={report.summary}
+        total={report.summary.total}
+      />
       <div className="ev-panel ev-findings-panel">
         <div className="ev-filters" role="group" aria-label="Filter findings">
           {filter("metric", "Metric", Object.entries(metrics))}
@@ -145,6 +150,10 @@ export function Findings(props: FindingsProps) {
         {items.length > 0 ? (
           <ul className="ev-findings-list" aria-label="Findings">
             {items.map((row) => {
+              const outcome =
+                row.outcome === "Survived" && row.verdict === "verified"
+                  ? "Gap found → Detected"
+                  : outcomes[row.outcome];
               const title = row.title || row.operator;
               const review = row.review === "none" ? null : reviews[row.review];
               const description = [
@@ -152,7 +161,7 @@ export function Findings(props: FindingsProps) {
                 title,
                 "line " + row.line,
                 row.timezone,
-                outcomes[row.outcome],
+                outcome,
                 review,
                 row.mutationId.slice(0, 12),
               ]
@@ -184,7 +193,7 @@ export function Findings(props: FindingsProps) {
                     </span>
                     <span className="ev-finding-outcome">
                       <span className={`ev-tag ${outcomeStyle[row.outcome]}`}>
-                        {outcomes[row.outcome]}
+                        {outcome}
                       </span>
                     </span>
                     <span className="ev-finding-review">

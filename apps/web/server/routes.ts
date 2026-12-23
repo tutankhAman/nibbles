@@ -152,6 +152,7 @@ export function createApi(
           if (
             (type === "check" ||
               type === "preflight" ||
+              type === "onboarding" ||
               type === "discover" ||
               type === "launch" ||
               type === "repositories") &&

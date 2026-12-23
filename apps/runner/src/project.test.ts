@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { projectWorker } from "./project";
+import { pendingProject, projectWorker } from "./project";
 import { readRun, runDirectory, listRuns } from "../../web/server/run-store";
 import type { ProjectPreset } from "../../web/src/setup/project";
 
@@ -440,6 +440,156 @@ test("recovery refuses to mix evidence from different dependency locks", async (
       notes: [expect.stringContaining("dependencies changed")],
     });
     await resumed.close();
+  } finally {
+    cleanup();
+  }
+});
+
+import { configure } from "../../../packages/config/src";
+import type { SetupCommand } from "../../../packages/setup/src/types";
+
+for (const preset of ["trial", "shift"] as const)
+  test(
+    "configured " +
+      preset +
+      " uses frozen Omega routes and keeps endpoint details out of reports",
+    async () => {
+      const { home, id, cleanup } = fixture(preset);
+      const sent: { model: string; system: string; prompt: string }[] = [];
+      const endpoint = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(req) {
+          const { messages, model } = (await req.json()) as {
+            messages: { content: string }[];
+            model: string;
+          };
+          const [system, prompt] = messages.map((m) => m.content);
+          let content = '{"ok":true}';
+          if (!prompt.includes('{"ok":true}')) {
+            sent.push({ model, system, prompt });
+            content =
+              sent.length === 1
+                ? "boundary"
+                : sent.length === 2
+                  ? "1"
+                  : JSON.stringify({
+                      title: "upper edge",
+                      binding: 0,
+                      result: "value",
+                      argsJson: "[4]",
+                      expectedJson: "true",
+                    });
+          }
+          return Response.json({
+            choices: [{ message: { content }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 12, completion_tokens: 8 },
+          });
+        },
+      });
+      const configureHere = async (cmd: SetupCommand) => {
+        const state = await configure(
+          home,
+          cmd,
+          AbortSignal.timeout(3000),
+          () => true,
+        );
+        if (state.error) throw Error(state.error);
+        return state;
+      };
+      async function add(model: string) {
+        const saved = await configureHere({
+          command: "save",
+          input: {
+            kind: "custom",
+            baseUrl: endpoint.url.origin + "/private/v1",
+            auth: "none",
+            model,
+          },
+        });
+        const id = saved.profiles.at(-1)!.id;
+        await configureHere({ command: "test", id });
+        return id;
+      }
+      try {
+        const primary = await add("first");
+        const second = await add("second");
+        const configured = await configureHere({
+          command: "assign",
+          overrides: preset === "trial" ? {} : { repair: second },
+        });
+        let verified = 0;
+        const deps: NonNullable<Parameters<typeof projectWorker>[2]> = {
+          provider() {
+            throw Error("unexpected legacy route");
+          },
+          async execute(_home, _snapshot, _file, _signal, _progress, agent) {
+            agent!.baseline(base);
+            await configureHere({ command: "use", id: second });
+            await agent!.workflow({
+              ...lab(1),
+              async verify(_, draft) {
+                if (!draft.block.includes("await calc(4)")) throw Error();
+                return ++verified === 1 && preset === "shift"
+                  ? "original failed"
+                  : "verified";
+              },
+            });
+            return base;
+          },
+        };
+        const worker = projectWorker(home, "", deps);
+        expect(await worker.ready(primary)).toBe(false);
+        expect(await worker.ready(configured.revision)).toBe(true);
+        expect(() => worker.control(id, "launch", primary)).toThrow();
+        expect(readRun(home, id)).toBeUndefined();
+        worker.control(id, "launch", configured.revision);
+        for (let i = 0; i < 2000 && worker.busy; i++) await Bun.sleep(1);
+        await worker.close();
+        const result = readRun(home, id)!;
+        expect(sent.map((x) => x.model)).toEqual(
+          preset === "trial"
+            ? ["first", "first", "first"]
+            : ["first", "first", "first", "second"],
+        );
+        expect(sent[0].system).toContain("ranking focus");
+        expect(sent[1].system).toContain("surviving mutation");
+        expect(sent[2].system).toContain("argsJson");
+        expect(result.verified).toHaveLength(1);
+        expect(result.calls?.map((c) => c.model)).toEqual(
+          sent.map((x) => x.model),
+        );
+        expect(result.tokens).toBe(sent.length * 20);
+        expect(result.log?.some((l) => l.step === "publish")).toBe(true);
+        expect(JSON.stringify(result)).not.toMatch(
+          /private\/v1|127\.0\.0\.1|credential|Tirion|Muse Ember/,
+        );
+      } finally {
+        await endpoint.stop(true);
+        cleanup();
+      }
+    },
+  );
+
+test("restart distinguishes bound work from old and interrupted publication", async () => {
+  const { home, dir, id, cleanup } = fixture("trial");
+  try {
+    const run = { id, ended: null };
+    writeFileSync(join(dir, "status.json"), JSON.stringify(run));
+    expect(pendingProject(home)).toBe("legacy");
+    writeFileSync(
+      join(dir, "workflow.json"),
+      JSON.stringify({ run, bindings: {} }),
+    );
+    expect(pendingProject(home)).toBe("configured");
+    writeFileSync(
+      join(dir, "workflow.json"),
+      JSON.stringify({ run: { ...run, ended: 123 } }),
+    );
+    expect(pendingProject(home)).toBeUndefined();
+    const worker = projectWorker(home, "fake");
+    expect(readRun(home, id)?.state).toBe("partial");
+    await worker.close();
   } finally {
     cleanup();
   }

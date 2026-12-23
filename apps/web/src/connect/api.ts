@@ -1,11 +1,16 @@
+import type {
+  Onboarding,
+  SetupInfo,
+} from "../../../../packages/setup/src/types";
 import type { LaunchReadiness, LaunchSettings } from "../launch/model";
 import type { CheckId, SetupDraft, SetupState } from "../setup/model";
 
 type Account = Pick<SetupState, "account" | "checkout">;
-type Loaded = Account & { draft: SetupDraft | null };
+type Loaded = Account & { draft: SetupDraft | null; onboarding?: SetupInfo };
 type Receipt = { shiftId: string; kind: "accepted" | "existing" | "conflict" };
 
 export type ConnectApi = {
+  onboarding?: Onboarding;
   project?: import("../setup/project").ProjectApi;
   load: (signal: AbortSignal) => Promise<Loaded>;
   account: (signal: AbortSignal) => Promise<Account>;

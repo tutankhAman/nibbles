@@ -4,7 +4,7 @@ The default output stays on disk. The [live example](../examples/draft/README.md
 
 ## Start with local output
 
-After [setup](../README.md#try-a-live-module), start `bun run nibbles runner` in its own terminal. From a second terminal in the same checkout, use the [two-module example](local-plan.json). This starts **real, billable work** for at most ten minutes. It cannot push.
+After [setup](../docs/usage.md#try-a-live-module), start `bun run nibbles runner` in its own terminal. From a second terminal in the same checkout, use the [two-module example](local-plan.json). This starts **real, billable work** for at most ten minutes. It cannot push.
 
 ```sh
 bun run nibbles start --live --plan deploy/local-plan.json

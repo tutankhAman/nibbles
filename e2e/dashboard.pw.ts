@@ -13,10 +13,12 @@ type Evidence = {
 type Dashboard = Evidence & {
   origin: string;
   issue(): Promise<string>;
+  launch(): Promise<string>;
   advance(): Promise<number>;
 };
 
-type Flow = "recorded" | "save" | "conflict" | "advance" | "control";
+type Flow =
+  "provider" | "recorded" | "save" | "conflict" | "advance" | "control";
 const test = base.extend<{
   flow: Flow;
   requests: string[];
@@ -65,6 +67,11 @@ const test = base.extend<{
         await use({
           ...evidence,
           origin,
+          async launch() {
+            const waiting = receive<{ file: string }>();
+            child.send("launch");
+            return (await waiting).file;
+          },
           async issue() {
             const waiting = receive<{ code: string }>();
             child.send("issue");
@@ -185,7 +192,7 @@ async function openVerified(page: Page) {
   await expect(page.locator(".ev-diff")).toBeVisible();
 }
 
-test("pairing errors, reload and sign out keep the credential out of browser storage", async ({
+test("reload and localhost reuse a paired session until sign out", async ({
   page,
   context,
   dashboard,
@@ -208,22 +215,45 @@ test("pairing errors, reload and sign out keep the credential out of browser sto
   expect(await credentials()).toEqual([
     { httpOnly: true, sameSite: "Strict", path: "/v1" },
   ]);
+  const stored = await page.evaluate(() =>
+    JSON.stringify([localStorage, sessionStorage]),
+  );
+  expect(stored.includes(valid)).toBe(false);
   expect(
-    await page.evaluate(() => localStorage.length + sessionStorage.length),
-  ).toBe(0);
+    stored.includes(
+      (await context.cookies(dashboard.origin + "/v1/session"))[0].value,
+    ),
+  ).toBe(false);
   await page.reload();
-  await button(page, "Connect live runner").click();
-  await expect(codeField(page)).toBeVisible();
+  await expect(button(page, "Shifts")).toBeVisible();
+  const alias = dashboard.origin.replace("127.0.0.1", "localhost") + "/";
+  await page.route(alias, (route) => route.continue(), { times: 1 });
+  await page.goto(alias);
+  await expect(page).toHaveURL(dashboard.origin + "/");
+  await expect(button(page, "Shifts")).toBeVisible();
+  await expect(page.locator(".brand")).toHaveText("nibbles");
+  await expect(page.locator(".brand-mark")).toHaveCSS(
+    "background-image",
+    /data:image\/svg/,
+  );
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute(
+    "href",
+    /^data:image\/svg/,
+  );
   expect(
     await page.evaluate(async () => (await fetch("/v1/status")).status),
   ).toBe(403);
-  await submit(page, valid);
-  await expect(page.getByRole("alert")).toContainText("Could not pair");
-  await enter(page, dashboard);
   await button(page, "Settings").click();
   await button(page, "Sign out").click();
   await expect(codeField(page)).toBeVisible();
   await expect.poll(credentials).toEqual([]);
+  await page.goto(dashboard.origin + "/pair");
+  await expect(codeField(page)).toBeVisible();
+  expect(
+    await page.evaluate(() => localStorage.length + sessionStorage.length),
+  ).toBe(0);
+  await submit(page, valid);
+  await expect(page.getByRole("alert")).toContainText("Could not pair");
 });
 
 test("sample report and proof stay read-only and exit to pairing without API traffic", async ({
@@ -617,7 +647,7 @@ test.describe("Guided setup with simulated checks", () => {
         }
       },
     );
-  test("keyboard return, Back, save, re-pair and resume preserve confirmed settings", async ({
+  test("keyboard return, Back, save, reload and resume preserve confirmed settings", async ({
     page,
     dashboard,
   }) => {
@@ -626,7 +656,7 @@ test.describe("Guided setup with simulated checks", () => {
     await account.focus();
     await page.keyboard.press("Enter");
     await step(page, 1);
-    await page.getByText("What can Nibbles access?").click();
+    await page.getByText("What can nibbles access?").click();
     await expect(page.getByText(/never opens pull requests/)).toBeVisible();
     await button(page, "Use this account").click();
     await step(page, 2);
@@ -651,8 +681,6 @@ test.describe("Guided setup with simulated checks", () => {
     await button(page, "Save and exit").click();
     await expect(button(page, "Resume setup")).toBeVisible();
     await page.reload();
-    await button(page, "Connect live runner").click();
-    await enter(page, dashboard);
     await button(page, "Resume setup").click();
     await step(page, 2);
     await button(page, "Advanced date-fns agent presets").click();
@@ -660,9 +688,7 @@ test.describe("Guided setup with simulated checks", () => {
     await reviewTrial(page, "differenceInDays");
     await button(page, "Save and go to dashboard").click();
     await expect(button(page, "Configure night shift")).toBeVisible();
-    expect(
-      await page.evaluate(() => localStorage.length + sessionStorage.length),
-    ).toBe(0);
+    expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
   });
 });
 
@@ -726,4 +752,136 @@ test("opening the local dashboard needs no code until live controls are requeste
   await expect(page).toHaveURL(dashboard.origin + "/pair");
   await expect(codeField(page)).toBeVisible();
   expect(requests).toEqual([]);
+});
+
+async function openLaunch(
+  page: Page,
+  dashboard: Dashboard,
+  file: string,
+  outcome: "paired" | "replayed" | "offline" = "paired",
+) {
+  // Allow only the private file created by this instance of the CLI fixture.
+  await page.route(file, (route) => route.continue(), { times: 1 });
+  const response = page.waitForResponse(dashboard.origin + "/launch");
+  await page.goto(file, { waitUntil: "commit" });
+  const result = await response;
+  expect(result.status()).toBe(outcome === "replayed" ? 403 : 200);
+  expect(result.request().method()).toBe("POST");
+  expect(result.headers()["cache-control"]).toBe("no-store");
+  if (outcome === "paired") {
+    await expect(page).toHaveURL(dashboard.origin + "/");
+    await expect(codeField(page)).toHaveCount(0);
+    expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+  } else {
+    await expect(page).toHaveURL(dashboard.origin + "/pair");
+    await expect(codeField(page)).toBeVisible();
+  }
+}
+
+test("automatic launch consumes the ticket once and replay falls back to manual pairing", async ({
+  page,
+  dashboard,
+  requests,
+}) => {
+  const file = await dashboard.launch();
+  const seen: string[] = [];
+  const sensitive: string[] = [];
+  page.on("request", (request) => {
+    seen.push(request.url(), request.headers().referer ?? "");
+    if (request.url() === dashboard.origin + "/launch")
+      sensitive.push(
+        new URLSearchParams(request.postData() ?? "").get("ticket") ?? "",
+      );
+    if (request.url() === dashboard.origin + "/v1/pair")
+      sensitive.push(request.postDataJSON().code);
+  });
+  await openLaunch(page, dashboard, file);
+  await expect(button(page, "Shifts")).toBeVisible();
+  expect(sensitive.length).toBe(2);
+  const html = await page.content();
+  // Boolean assertions keep the single-use secrets out of Playwright diagnostics.
+  expect(
+    sensitive.every(
+      (value) =>
+        value &&
+        !html.includes(value) &&
+        !seen.some((url) => url.includes(value)),
+    ),
+  ).toBe(true);
+  expect(requests.filter((r) => r === "POST /v1/pair")).toHaveLength(1);
+  await openLaunch(page, dashboard, file, "replayed");
+  expect(requests.filter((r) => r === "POST /v1/pair")).toHaveLength(1);
+  await enter(page, dashboard);
+});
+
+test("automatic pairing failure leaves the terminal code usable", async ({
+  page,
+  dashboard,
+}) => {
+  const manual = await dashboard.issue();
+  await page.route(dashboard.origin + "/v1/pair", (route) => route.abort(), {
+    times: 1,
+  });
+  await openLaunch(page, dashboard, await dashboard.launch(), "offline");
+  await submit(page, manual);
+  await expect(button(page, "Shifts")).toBeVisible();
+});
+
+test.describe("Five-step dashboard setup", () => {
+  test.use({ flow: "provider", viewport: { width: 375, height: 830 } });
+  test("automatic launch opens setup, completes all six checks and skips setup on return", async ({
+    page,
+    dashboard,
+  }) => {
+    await openLaunch(page, dashboard, await dashboard.launch());
+    await step(page, 1);
+    await expect(
+      page.getByRole("progressbar", { name: "Setup progress" }),
+    ).toHaveAttribute("aria-valuemax", "5");
+    await button(page, "Continue").click();
+    await step(page, 2);
+    await page
+      .getByRole("combobox", { name: "Provider" })
+      .selectOption("custom");
+    await page.getByLabel("Display name").fill("My gateway");
+    await page.getByLabel(/Base URL/).fill("https://fixture.invalid/v1");
+    const key = page.getByLabel("API key", { exact: true });
+    await expect(key).toHaveAttribute("type", "password");
+    await key.fill("fixture-key");
+    await page.getByLabel("Model name").fill("model/test");
+    await button(page, "Save and test connection").click();
+    await expect(page.getByText("Tested", { exact: true })).toBeVisible();
+    await expect(key).toHaveCount(0);
+    await button(page, "Start runner and continue").click();
+    await step(page, 3);
+    await page
+      .getByLabel("Repository URL or local path")
+      .fill("https://github.com/demo/tools");
+    await button(page, "Set up repository").click();
+    await expect(page.getByLabel("Test scope")).toHaveValue("");
+    await button(page, "Continue").click();
+    await step(page, 4);
+    await expect(page.locator(".setup-check-passed")).toHaveCount(6);
+    await expect(
+      page.getByText("AI provider", { exact: true }).last(),
+    ).toBeVisible();
+    await button(page, "Continue").click();
+    await step(page, 5);
+    await expect(page.getByText("My gateway · model/test")).toHaveCount(4);
+    await button(page, "Start 5-minute trial").click();
+    await expect(page).toHaveURL(/\/runs\/bb0e5809-/);
+    await button(page, "Settings").click();
+    await button(page, "Edit or replace key").click();
+    await expect(
+      page.getByLabel("Replace API key", { exact: true }),
+    ).toHaveValue("");
+    expect(
+      await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])),
+    ).not.toContain("fixture-key");
+    await openLaunch(page, dashboard, await dashboard.launch());
+    await expect(button(page, "Set up a run")).toBeVisible();
+    await expect(
+      page.getByRole("progressbar", { name: "Setup progress" }),
+    ).toHaveCount(0);
+  });
 });

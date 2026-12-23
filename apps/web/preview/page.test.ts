@@ -11,7 +11,8 @@ test("the recorded page loads only its exact script and inlined assets", () => {
   expect(html).toContain("font-src data:");
   expect(html).not.toContain("unsafe-eval");
   expect(html).not.toContain("script-src 'unsafe-inline'");
-  expect(html).not.toMatch(/<(link|iframe)|\ssrc=/i);
+  expect(html).toContain('<link rel="icon" href="data:image/svg+xml;base64,');
+  expect(html).not.toMatch(/<link(?! rel="icon" href="data:)|<iframe|\ssrc=/i);
   expect(html.match(/<\/script>/gi)).toHaveLength(1);
   expect(html).toContain("A &lt;script&gt; &amp; B &lt;/pre&gt;");
   const script = html.match(/<script[^>]*>([\s\S]*?)<\/script>/i)?.[1];

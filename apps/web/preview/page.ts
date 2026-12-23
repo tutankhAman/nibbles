@@ -1,4 +1,9 @@
+import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+
+const icon = readFileSync(
+  new URL("../src/charcoal-logo.svg", import.meta.url),
+).toString("base64");
 
 function hash(content: string): string {
   return createHash("sha256").update(content).digest("base64");
@@ -31,5 +36,5 @@ export function page(script: string, css: string, notices: string): string {
     "form-action 'none'",
   ].join("; ");
 
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><title>Nibbles · Read-only sample</title><style>${css}</style></head><body><div id="root"></div><script type="module">${js}</script><pre hidden>${escaped}</pre></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${policy}"><link rel="icon" href="data:image/svg+xml;base64,${icon}"><title>nibbles · Read-only sample</title><style>${css}</style></head><body><div id="root"></div><script type="module">${js}</script><pre hidden>${escaped}</pre></body></html>`;
 }

@@ -1,0 +1,205 @@
+.guided-setup .setup-rail-track {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.guided-setup .setup-form {
+  width: min(536px, 100%);
+}
+.provider-stack,
+.provider-card,
+.provider-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+.provider-card {
+  border: 1px solid var(--border);
+  background: white;
+  border-radius: 18px;
+  padding: 18px;
+  gap: 10px;
+  box-shadow: 0 3px 10px #19332205;
+  overflow-wrap: anywhere;
+}
+.provider-stack fieldset {
+  padding: 0;
+  border: 0;
+}
+.provider-row,
+.provider-card strong,
+.provider-badge,
+.provider-status,
+.provider-stack a {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.provider-row {
+  justify-content: space-between;
+  font-size: 14px;
+}
+.provider-row > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.provider-row span,
+.provider-account,
+.provider-card p {
+  color: var(--muted);
+  font-size: 14px;
+}
+.provider-stack a {
+  font-size: 13px;
+  color: #325b51;
+  width: fit-content;
+}
+.provider-stack a:hover {
+  text-decoration: underline;
+}
+.provider-row .provider-badge {
+  background: #fff4e0;
+  color: #80551a;
+  border-radius: 20px;
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.provider-row .provider-badge[data-tested="true"] {
+  background: #edf8ed;
+  color: #265941;
+}
+.provider-stack .setup-field input {
+  width: 100%;
+  min-width: 0;
+  height: 46px;
+  padding-inline: 14px;
+  font-size: 16px;
+  font-weight: 400;
+  border: 1px solid #ced7da;
+  border-radius: 12px;
+  background: white;
+}
+.provider-stack .setup-field select {
+  text-overflow: ellipsis;
+}
+.provider-columns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.provider-key {
+  position: relative;
+}
+.provider-stack .provider-key input {
+  padding-right: 50px;
+}
+.provider-stack .provider-key button {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  color: var(--muted);
+}
+.provider-advanced {
+  border-block: 1px solid var(--border);
+  padding: 14px 0;
+}
+.provider-advanced summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+}
+.provider-advanced .provider-stack {
+  padding-top: 14px;
+}
+.environment-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.environment-list li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  padding-block: 12px;
+  gap: 10px;
+  border-top: 1px solid #e8eeeb;
+}
+.environment-list li:last-child {
+  padding-bottom: 0;
+}
+.environment-list svg {
+  color: #915d0e;
+  margin-top: 2px;
+}
+.environment-list li[data-ok="true"] svg {
+  color: #28704f;
+}
+.environment-list p {
+  padding-top: 6px;
+}
+.provider-status,
+.provider-error {
+  font-size: 14px;
+  padding-block: 6px;
+}
+.provider-status svg {
+  animation: provider-spin 1.2s linear infinite;
+}
+@keyframes provider-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .provider-status svg {
+    animation: none;
+  }
+}
+.connect-settings .provider-stack button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: center;
+}
+.connect-settings .provider-stack .setup-primary {
+  background: var(--action);
+  color: white;
+}
+.connect-settings .provider-stack .setup-primary:enabled:hover {
+  background: #293b41;
+}
+@media (max-width: 800px) {
+  .guided-setup .setup-steps {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .guided-setup .setup-step-label {
+    white-space: normal;
+  }
+}
+@media (max-width: 520px) {
+  .guided-setup .setup-rail-heading {
+    display: flex;
+  }
+  .guided-setup .setup-step-copy {
+    display: none;
+  }
+  .guided-setup .setup-rail-track {
+    margin-bottom: 10px;
+  }
+  .guided-setup .setup-sidebar {
+    padding-bottom: 8px;
+  }
+  .provider-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .connect-settings .provider-stack .setup-actions {
+    align-items: start;
+    gap: 8px;
+  }
+}

@@ -5,6 +5,8 @@
   "packageManager": "bun@1.5.0",
   "workspaces": ["apps/*", "packages/*"],
   "scripts": {
+    "setup": "bun apps/cli/src/nibbles.ts setup",
+    "dashboard": "bun apps/cli/src/nibbles.ts dashboard",
     "nibbles": "bun apps/cli/src/nibbles.ts",
     "handoff": "bun apps/cli/src/handoff.ts",
     "build": "bun build apps/cli/src/handoff.ts apps/cli/src/nibbles.ts --target=bun --packages external --splitting --outdir dist && bun run build:web",

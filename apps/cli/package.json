@@ -1,5 +1,11 @@
 {
   "name": "@nibbles/cli",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "optionalDependencies": {
+    "@oven/bun-darwin-aarch64": "1.5.0",
+    "@oven/bun-darwin-x64": "1.5.0",
+    "@oven/bun-linux-aarch64": "1.5.0",
+    "@oven/bun-linux-x64": "1.5.0"
+  }
 }

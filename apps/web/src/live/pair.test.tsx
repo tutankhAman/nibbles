@@ -25,7 +25,9 @@ test("shows a pairing heading and terminal instructions", () => {
     html.matchAll(/<h[1-6]\b[^>]*>([\s\S]*?)<\/h[1-6]>/gi),
   );
   expect(headings.some(([, body]) => /\bPair\b/i.test(text(body!)))).toBe(true);
-  expect(text(html)).toMatch(/\bterminal\b/i);
+  expect(text(html)).toContain("Pair your dashboard");
+  expect(text(html)).toContain("press Enter");
+  expect(text(html)).toContain("before starting the runner");
   expect(text(html)).toContain("nibbles dashboard");
 });
 

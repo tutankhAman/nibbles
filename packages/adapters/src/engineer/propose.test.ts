@@ -457,3 +457,43 @@ test("repository proposals are literal data and cannot choose arbitrary code", a
     prepareRepositoryProposal({ ...context, source: "API_KEY=secret" }),
   ).toThrow();
 });
+
+test("configured engineers share Tirion's literal renderer, guards and rejected usage", async () => {
+  const context = {
+    source: "export function f(){}",
+    tests: "it('a',()=>{})",
+    bindings: ["f"],
+    line: 1,
+    before: "<",
+    after: "<=",
+  };
+  const usage = { totalTokens: 14 };
+  const send = (argsJson: string) =>
+    prepareRepositoryProposal(context, {
+      exec: async () => {
+        throw Error("unexpected Tirion call");
+      },
+      complete: async (prompt, schema) => {
+        expect(prompt).toContain(context.source);
+        expect(JSON.parse(schema).properties).toHaveProperty("binding");
+        return {
+          content: JSON.stringify({
+            title: "upper edge",
+            binding: 0,
+            result: "value",
+            argsJson,
+            expectedJson: "true",
+          }),
+          usage,
+        };
+      },
+    })();
+  expect((await send("[5]")).block).toContain("await f(5)");
+  await expect(send("[eval()]")).rejects.toMatchObject({ usage });
+  expect(() =>
+    prepareRepositoryProposal(
+      { ...context, source: "API_KEY=secret" },
+      { complete: async () => ({ content: "" }) },
+    ),
+  ).toThrow();
+});

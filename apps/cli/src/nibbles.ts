@@ -1,3 +1,4 @@
+import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Io } from "./commands";
 import { remote } from "./remote";
@@ -18,8 +19,29 @@ const clients = new Set([
 ]);
 
 async function main(args: string[]) {
+  const command = args.find((a) => a !== "--json") ?? "";
+  // Switch only to the platform package installed alongside this CLI by the
+  // workspace lockfile. Avoid loading a second environment or wrapping the TTY.
   if (Bun.version !== "1.5.0") {
-    const error = "Nibbles requires Bun 1.5.0";
+    const arch = process.arch === "arm64" ? "aarch64" : process.arch;
+    const runtime = resolve(
+      import.meta.dir,
+      "../node_modules/@oven/bun-" + process.platform + "-" + arch + "/bin/bun",
+    );
+    if (
+      existsSync(runtime) &&
+      realpathSync(runtime) !== realpathSync(process.execPath)
+    ) {
+      process.execve?.(
+        runtime,
+        [runtime, "--no-env-file", Bun.main, ...args],
+        process.env,
+      );
+    }
+  }
+  if (Bun.version !== "1.5.0" && command !== "doctor") {
+    const error =
+      "Nibbles requires Bun 1.5.0. Run bun install to get the workspace runtime.";
     if (args.includes("--json"))
       console.log(JSON.stringify({ step: "runtime", error }));
     else console.error(error);
@@ -30,7 +52,6 @@ async function main(args: string[]) {
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   try {
-    const command = args.find((a) => a !== "--json") ?? "";
     const io: Pick<Io, "dataRoot" | "out" | "progress"> & {
       signal: AbortSignal;
     } = {
@@ -39,6 +60,10 @@ async function main(args: string[]) {
       out: (line) => console.log(line),
       progress: (line) => console.error(line),
     };
+    if (["setup", "run", "doctor", "providers", "config"].includes(command)) {
+      const { setupCLI } = await import("./setup");
+      return await setupCLI(args, io);
+    }
     if (command === "project-report") {
       const { readRun } = await import("../../web/server/run-store");
       const run = args.length === 2 ? readRun(io.dataRoot, args[1]) : undefined;

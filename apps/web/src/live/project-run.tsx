@@ -1,3 +1,4 @@
+import { ProjectDetection } from "../review/detection";
 import { AgentReport, Usage } from "./agent-report";
 import {
   ChevronDown,
@@ -253,7 +254,9 @@ function Finding({
       <summary>
         <strong data-outcome={f.outcome}>
           <Icon size={17} aria-hidden="true" />
-          {f.outcome}
+          {proof && f.outcome === "Survived"
+            ? "Survived → Detected"
+            : f.outcome}
         </strong>
         <code>
           {f.file}:{f.line}
@@ -262,13 +265,15 @@ function Finding({
           <code>{f.before}</code> → <code>{f.after}</code>
         </span>
         <span className="run-count">
-          {f.failed
-            ? f.failed.toLocaleString() +
-              " " +
-              (f.failed === 1 ? "test failed" : "tests failed")
-            : f.outcome === "Inconclusive"
-              ? "Unverified"
-              : "Tests passed"}
+          {proof && f.outcome === "Survived"
+            ? "Verified test caught it"
+            : f.failed
+              ? f.failed.toLocaleString() +
+                " " +
+                (f.failed === 1 ? "test failed" : "tests failed")
+              : f.outcome === "Inconclusive"
+                ? "Unverified"
+                : "Tests passed"}
         </span>
         <ChevronDown className="run-chevron" size={16} aria-hidden="true" />
       </summary>
@@ -279,15 +284,19 @@ function Finding({
             : f.before === "<=" || f.before === ">="
               ? "The changed comparison excludes the boundary value."
               : "The change reverses the equality check."}{" "}
-          {f.outcome === "Detected"
-            ? "The original code passed. This change caused an assertion to fail, so the suite caught the mutation."
-            : f.outcome === "Survived"
-              ? "The tests still passed with this change. Check whether the two expressions behave differently for valid inputs."
-              : "The runner could not verify a comparable result. A timeout, test error or change in the number of tests can cause this."}
+          {proof && f.outcome === "Survived"
+            ? "The original suite missed this mutation. The verified test passed on the original code and failed on the mutation."
+            : f.outcome === "Detected"
+              ? "The original code passed. This change caused an assertion to fail, so the suite caught the mutation."
+              : f.outcome === "Survived"
+                ? "The tests still passed with this change. Check whether the two expressions behave differently for valid inputs."
+                : "The runner could not verify a comparable result. A timeout, test error or change in the number of tests can cause this."}
         </p>
-        <a target="_blank" href={href} rel="noreferrer">
-          View original line on GitHub <ArrowUpRight size={14} />
-        </a>
+        {!run.local && (
+          <a target="_blank" href={href} rel="noreferrer">
+            View original line on GitHub <ArrowUpRight size={14} />
+          </a>
+        )}
         {proof && (
           <p>
             <b>Verified test #{index + 1}</b> · {proof.title}. See the test
@@ -453,7 +462,11 @@ export function RunPage({
                   checks. Review the settings before starting.
                 </p>
               </div>
-              <button onClick={() => onFullSuite(r.name)}>
+              <button
+                onClick={() =>
+                  onFullSuite(r.local ? "local-run:" + r.id : r.name)
+                }
+              >
                 Run full suite <ArrowUpRight size={16} />
               </button>
             </section>
@@ -499,6 +512,7 @@ export function RunPage({
       </div>
       <section className="ov-card" id="project-findings" tabIndex={-1}>
         <h2>Findings</h2>
+        <ProjectDetection run={r} />
         <p>
           Each mutation changes one operator in an isolated copy. A detected
           mutation means a test caught that change. Expand a row to see the

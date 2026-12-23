@@ -147,6 +147,7 @@ test("terminal pairing, reissue and SIGTERM work without a runner", async () => 
     expect((await get("/v1/health", { headers: first })).status).toBe(503);
     const setup = await post("/v1/setup", { action: "load" }, first);
     expect(await setup.json()).toEqual({
+      onboarding: expect.objectContaining({ step: 1, profiles: [] }),
       draft: null,
       account: null,
       checkout: false,
@@ -157,6 +158,22 @@ test("terminal pairing, reissue and SIGTERM work without a runner", async () => 
     const second = await pair(fresh);
     expect((await get("/v1/session", { headers: first })).status).toBe(401);
     expect((await get("/v1/session", { headers: second })).status).toBe(204);
+    const save = {
+      action: "onboarding",
+      command: "save",
+      input: { kind: "ollama", model: "local-test" },
+    };
+    expect((await post("/v1/setup", save, first)).status).toBe(401);
+    const freshLoad = await post(
+      "/v1/setup",
+      { action: "onboarding", command: "read" },
+      second,
+    );
+    expect(await freshLoad.json()).toMatchObject({ profiles: [] });
+    const profile = await post("/v1/setup", save, second);
+    expect(await profile.json()).toMatchObject({
+      profiles: [{ kind: "ollama", tested: false }],
+    });
     expect(unsafe).toBeFalse();
     child.kill("SIGTERM");
     expect(await Promise.race([child.exited, deadline])).toBe(0);

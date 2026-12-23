@@ -1,3 +1,8 @@
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { browserTrust } from "./trust";
+import { trustedSeconds } from "../session-policy";
 import { expect, test } from "bun:test";
 import { Sessions } from "./session";
 import { EventStreams } from "./events";
@@ -61,7 +66,7 @@ async function denied(response: unknown, status = 403) {
   });
 }
 
-test("pairing uses an independent terminal code, session cookie and in-memory CSRF token", async () => {
+test("pairing uses an independent terminal code, session cookie and origin-bound CSRF token", async () => {
   const sessions = new Sessions(3757);
   expect(sessions.local(get("/"))).toBeTrue();
   expect(await sessions.route(get("/v1/shifts"))).toBeUndefined();
@@ -407,4 +412,120 @@ test("a cookie alone cannot recover the session or authorize reads and event str
       }),
     ),
   );
+});
+
+function launch(ticket: string, headers: Record<string, string> = {}) {
+  return post("/launch", "ticket=" + ticket, {
+    origin: "null",
+    "content-type": "application/x-www-form-urlencoded",
+    "sec-fetch-site": "cross-site",
+    "sec-fetch-mode": "navigate",
+    "sec-fetch-dest": "document",
+    ...headers,
+  });
+}
+
+test("only the private launch form can redeem a ticket, once, before pairing", async () => {
+  const sessions = new Sessions(3757);
+  const manual = sessions.issue();
+  const ticket = sessions.issueLaunch();
+  await denied(await auth(sessions, pair(ticket)));
+  const rejected: Record<string, string>[] = [
+    { origin },
+    { origin: "https://example.org" },
+    { host: "localhost:3757" },
+    { "sec-fetch-dest": "iframe" },
+    { "sec-fetch-mode": "cors" },
+    { "x-forwarded-host": host },
+    { "content-type": "application/json" },
+  ];
+  for (const headers of rejected)
+    await denied(await sessions.exchange(launch(ticket, headers)));
+  expect(await sessions.exchange(launch(manual))).toBeUndefined();
+  expect(
+    await sessions.exchange(launch(ticket + "&ticket=" + ticket)),
+  ).toBeUndefined();
+  const results = await Promise.all([
+    sessions.exchange(launch(ticket)),
+    sessions.exchange(launch(ticket)),
+  ]);
+  const codes = results.filter(
+    (value): value is string => typeof value === "string",
+  );
+  expect(codes).toHaveLength(1);
+  expect(codes[0]).not.toBe(ticket);
+  const { authHeaders } = await login(sessions, codes[0]);
+  await denied(await auth(sessions, pair(codes[0])));
+  await denied(await auth(sessions, pair(manual)));
+  expect(lease(sessions, get("/v1/session", authHeaders)).active()).toBe(true);
+});
+
+test("launch exchange never extends the deadline and manual pairing cancels launch", async () => {
+  let now = 0;
+  const sessions = new Sessions(3757, () => now);
+  const ticket = sessions.issueLaunch();
+  now = 119999;
+  const code = await sessions.exchange(launch(ticket));
+  if (typeof code !== "string") throw Error();
+  now++;
+  await denied(await auth(sessions, pair(code)));
+  const expired = sessions.issueLaunch();
+  now += 120000;
+  expect(await sessions.exchange(launch(expired))).toBeUndefined();
+  const manual = sessions.issue();
+  const late = sessions.issueLaunch();
+  await login(sessions, manual);
+  expect(await sessions.exchange(launch(late))).toBeUndefined();
+  const abandoned = sessions.issueLaunch();
+  sessions.revoke();
+  expect(await sessions.exchange(launch(abandoned))).toBeUndefined();
+});
+
+test("trusted profiles survive restart, renew independently and sign out permanently", async () => {
+  const home = mkdtempSync(join(tmpdir(), "browser-trust-"));
+  try {
+    let time = Date.now();
+    const restart = () =>
+      new Sessions(3757, () => time, browserTrust(home, 3757));
+    const server = restart();
+    const ardia = await login(server);
+    const second = await login(server);
+    const file = join(home, "dashboard-browsers-3757.json");
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const disk = readFileSync(file, "utf8");
+    for (const profile of [ardia, second]) {
+      expect(disk).not.toContain(profile.csrf);
+      expect(disk).not.toContain(profile.cookie.split("=")[1]);
+    }
+    expect(browserTrust(home, 3758).load()).toEqual([]);
+    const request = (browser: typeof ardia) =>
+      get("/v1/session", browser.authHeaders);
+    const old = lease(server, request(ardia));
+    server.revoke();
+    expect(old.active()).toBeFalse();
+    time += 24 * 60 * 60 * 1000;
+    const live = restart();
+    expect((await auth(live, request(ardia))).status).toBe(204);
+    expect((await auth(live, request(second))).status).toBe(204);
+    await denied(
+      await auth(
+        live,
+        get("/v1/session", {
+          cookie: second.cookie,
+          "x-nibbles-csrf": ardia.csrf,
+        }),
+      ),
+    );
+    expect(
+      (await auth(live, post("/v1/logout", "{}", second.authHeaders))).status,
+    ).toBe(204);
+    time += (trustedSeconds - 3600) * 1000;
+    const again = restart();
+    await denied(await auth(again, request(second)), 401);
+    expect(lease(again, request(ardia)).active()).toBeTrue();
+    time += 3600 * 1000;
+    await denied(await auth(restart(), request(ardia)), 401);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

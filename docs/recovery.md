@@ -38,7 +38,7 @@ demo_home=$(mktemp -d "$HOME/nibbles-recovery.XXXXXXXX") &&
 
 ## Try a separate live interruption
 
-Use two Bash terminals in the same checkout. Keep the new home private with no automatic supervisor. [Configure Meta and Tirion](../README.md#try-a-live-module) in A. The new UTC trial allows five minutes, up to three billable requests and zero PRs.
+Use two Bash terminals in the same checkout. Keep the new home private with no automatic supervisor. [Configure Meta and Tirion](usage.md#try-a-live-module) in A. The new UTC trial allows five minutes, up to three billable requests and zero PRs.
 
 **A** — Once preparation succeeds, start the foreground runner and note its printed PID.
 

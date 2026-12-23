@@ -92,7 +92,9 @@ function useProjectRequest(
   initialFile?: string | null,
 ) {
   const [stage, setStage] = useState<Stage>("Repository access");
-  const [url, setUrl] = useState(initial?.name ?? initialUrl ?? "");
+  const [url, setUrl] = useState(
+    initial?.localPath ?? initial?.name ?? initialUrl ?? "",
+  );
   const [repos, setRepos] = useState<string[]>([]);
   const [project, setProject] = useState<Project | undefined>(initial);
   const [file, setFile] = useState(initialFile ?? "");
@@ -160,7 +162,10 @@ function useProjectRequest(
         setRepos(data.repositories);
         if (!data.repositories.length)
           setError("No repositories found. Paste a GitHub link to continue.");
-      } else if ("project" in data) setProject(data.project);
+      } else if ("project" in data) {
+        if (data.project.localPath) setUrl(data.project.localPath);
+        setProject(data.project);
+      }
     } catch {
       if (!job.signal.aborted)
         setError("Couldn’t reach the dashboard. Reconnect and retry.");
@@ -234,11 +239,20 @@ export function ProjectFields({
   const rerun = state.rerun;
   const discoverAgain = useEffectEvent(inspect);
   useEffect(() => {
-    if (rerun && !initial && initialUrl === rerun)
-      discoverAgain("https://github.com/" + rerun);
+    if (
+      rerun &&
+      !initial &&
+      (initialUrl === rerun || (!initialUrl && rerun.startsWith("local-run:")))
+    )
+      discoverAgain(
+        rerun.startsWith("local-run:") || rerun.startsWith("/")
+          ? rerun
+          : "https://github.com/" + rerun,
+      );
   }, [rerun, initial, initialUrl]);
   useEffect(() => {
-    if (project && project.name !== initialUrl) onDiscovered(project.name);
+    const reference = project?.localPath ?? project?.name;
+    if (reference && reference !== initialUrl) onDiscovered(reference);
   }, [project, initialUrl, onDiscovered]);
   return (
     <section className="project-picker">
@@ -249,12 +263,18 @@ export function ProjectFields({
         }}
       >
         <label className="setup-field">
-          GitHub repository
+          {state.onboarding
+            ? "Repository URL or local path"
+            : "GitHub repository"}
           <input
             aria-invalid={invalidUrl || undefined}
             aria-describedby={invalidUrl ? "repository-error" : undefined}
             value={url}
-            placeholder="https://github.com/owner/repository"
+            placeholder={
+              state.onboarding
+                ? "owner/repository or /path/to/repository"
+                : "https://github.com/owner/repository"
+            }
             disabled={!!busy}
             onChange={(e) => reset(e.target.value)}
             onPaste={(e) => {
@@ -360,9 +380,11 @@ export function ProjectFields({
           <p className="setup-note">
             Continue runs all six checks, including the selected tests in
             Docker.{" "}
-            {project.name.toLowerCase() === suggested.toLowerCase()
-              ? "Uses the pinned date-fns checkout."
-              : "Uses the default branch and installs public dependencies with npm."}{" "}
+            {project.localPath
+              ? "Uses the latest local commit and installs public dependencies with npm."
+              : project.name.toLowerCase() === suggested.toLowerCase()
+                ? "Uses the pinned date-fns checkout."
+                : "Uses the default branch and installs public dependencies with npm."}{" "}
             No model requests or repository changes.
           </p>
           <button
@@ -392,7 +414,9 @@ export function ProjectReview({
   baseline,
   preset,
   onStarted,
+  providerSummary,
 }: Scope & {
+  providerSummary?: React.ReactNode;
   api: ProjectApi;
   preset: ProjectPreset;
   onStarted?: (id: string) => void;
@@ -430,18 +454,21 @@ export function ProjectReview({
           {preset === "trial" ? "5-minute trial" : "6-hour night shift"}
         </strong>
         <span>
-          Muse Ember 1.1 and Tirion · Up to {limits.requests} requests ·{" "}
-          {limits.tokens.toLocaleString("en-US")} tokens
+          {!providerSummary && "Muse Ember 1.1 and Tirion · "}Up to{" "}
+          {limits.requests} requests · {limits.tokens.toLocaleString("en-US")}{" "}
+          tokens
         </span>
         <span>Local report · UTC · No commits or pull requests</span>
       </div>
-      <p className="setup-note">
-        Omega sends repository and mutation metadata to Muse Ember 1.1. For
-        eligible survivors, Tirion receives the relevant source and test files
-        to propose a regression case. Nibbles checks it on both copies in
-        Docker. Start only if you can share these files with both providers.
-        Model usage may incur charges.
-      </p>
+      {providerSummary ?? (
+        <p className="setup-note">
+          Omega sends repository and mutation metadata to Muse Ember 1.1. For
+          eligible survivors, Tirion receives the relevant source and test files
+          to propose a regression case. nibbles checks it on both copies in
+          Docker. Start only if you can share these files with both providers.
+          Model usage may incur charges.
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
       <button
         className="setup-primary"

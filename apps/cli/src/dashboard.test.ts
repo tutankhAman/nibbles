@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname } from "node:path";
+import { launchFile } from "./dashboard-launch";
 import { PassThrough } from "node:stream";
 import { dashboard, dashboardPort, operatorSession } from "./dashboard";
 
@@ -106,4 +109,34 @@ test("invalid CLI flags never echo their values", async () => {
   }
   expect(messages).toHaveLength(2);
   expect(messages.join("")).not.toContain("sensitive");
+});
+
+test("browser handoff confines a single ticket to a private self-submitting form", () => {
+  const ticket = "abc12345".repeat(4);
+  const file = launchFile(3210, ticket);
+  try {
+    expect(statSync(dirname(file.path)).mode & 0o777).toBe(0o700);
+    expect(statSync(file.path).mode & 0o777).toBe(0o600);
+    expect(file.path).not.toContain(ticket);
+    const html = readFileSync(file.path, "utf8");
+    expect(html).toContain(
+      'method="post" action="http://127.0.0.1:3210/launch"',
+    );
+    expect(html).toContain('name="referrer" content="no-referrer"');
+    expect(html).toContain('name="ticket" value="' + ticket + '"');
+    expect(html.split(ticket)).toHaveLength(2);
+  } finally {
+    file.close();
+  }
+  expect(existsSync(dirname(file.path))).toBe(false);
+  file.close();
+});
+
+test("browser handoff rejects invalid tickets and unbound ports", () => {
+  for (const ticket of ["", "a".repeat(31), "A".repeat(32), '"><script>'])
+    expect(() => launchFile(3210, ticket)).toThrow("Invalid dashboard launch");
+  for (const port of [0, 1.5, 65536, NaN])
+    expect(() => launchFile(port, "a".repeat(32))).toThrow(
+      "Invalid dashboard launch",
+    );
 });

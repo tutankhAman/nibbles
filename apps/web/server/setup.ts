@@ -1,3 +1,8 @@
+import { providerReady } from "../../../packages/setup/src/ready";
+import type {
+  SetupInfo,
+  SetupCommand,
+} from "../../../packages/setup/src/types";
 import { z } from "zod";
 import {
   checkIds,
@@ -19,6 +24,18 @@ type Account = { login: string; canList: boolean };
 import type { ProjectApi, ProjectResponse } from "../src/setup/project";
 type Dependencies = {
   project?: ProjectApi;
+  profiles?: {
+    read: () => SetupInfo;
+    execute: (
+      command: SetupCommand,
+      signal: AbortSignal,
+      active: () => boolean,
+    ) => Promise<SetupInfo>;
+    ready: (
+      revision: string,
+      signal: AbortSignal,
+    ) => Promise<boolean | "unsupported" | "unavailable"> | boolean;
+  };
   probes: {
     checkout: () => boolean;
     account: (signal: AbortSignal) => Promise<Account | null>;
@@ -35,8 +52,14 @@ type Dependencies = {
 };
 
 export type SetupReply =
+  | SetupInfo
   | ProjectResponse
-  | { draft: SetupDraft | null; checkout: boolean; account: Account | null }
+  | {
+      draft: SetupDraft | null;
+      checkout: boolean;
+      account: Account | null;
+      onboarding?: SetupInfo;
+    }
   | { account: Account | null; checkout: boolean }
   | { draft: SetupDraft }
   | {
@@ -85,6 +108,7 @@ const requestSchema = z.discriminatedUnion("action", [
       selection: z
         .strictObject({
           id: z.uuid(),
+          revision: z.uuid().optional(),
           file: z.string().min(1).max(1024).nullable(),
         })
         .optional(),
@@ -130,6 +154,7 @@ function requiredChecks(plan: Plan): CheckId[] {
 
 export function setupService({
   project,
+  profiles,
   probes,
   load,
   save,
@@ -141,7 +166,7 @@ export function setupService({
   let scope = "",
     expires = 0;
   const scopeKey = (id: string, file: string | null, preset: string) =>
-    JSON.stringify([id, file, preset]);
+    JSON.stringify([id, file, preset, profiles?.read().revision]);
   let authorization: { key: string; at: number } | null = null;
 
   function plan(settings: unknown): Plan {
@@ -181,6 +206,14 @@ export function setupService({
     }
 
     guard();
+    if (isRecord(body) && body.action === "onboarding") {
+      if (!profiles || typeof body.command !== "string") invalid();
+      const { action: _, ...command } = body;
+      // The shared service strictly validates each action before side effects.
+      return guarded(() =>
+        profiles.execute(command as SetupCommand, signal, active),
+      );
+    }
     if (isRecord(body) && body.action === "preflight") {
       generation++;
       authorization = null;
@@ -220,7 +253,12 @@ export function setupService({
           ? await guarded(() => probes.account(signal))
           : null;
         guard();
-        return { draft, checkout, account };
+        return {
+          draft,
+          checkout,
+          account,
+          ...(profiles ? { onboarding: profiles.read() } : {}),
+        };
       }
       case "account": {
         const checkout = probes.checkout();
@@ -237,6 +275,16 @@ export function setupService({
         if (draft.selection) {
           if (!project) invalid();
           const selection = draft.selection;
+          if (
+            selection.revision &&
+            profiles &&
+            selection.revision !== profiles.read().revision
+          )
+            return {
+              passed: false,
+              reason:
+                "Provider settings changed. Return to setup and review the selected models.",
+            };
           const key = scopeKey(selection.id, selection.file, draft.preset);
           if (scope !== key || now() >= expires) {
             attempts.clear();
@@ -251,12 +299,39 @@ export function setupService({
             if (
               attempts.get(id) !== attempt ||
               scope !== key ||
+              scopeKey(selection.id, selection.file, draft.preset) !== key ||
               now() >= expires
             )
               return { passed: false };
             if (passed) passedChecks.add(id);
             return { passed };
           };
+          if (id === "tirion" && profiles) {
+            const state = profiles.read();
+            if (state.error || !state.legacy) {
+              if (state.error || !providerReady(state))
+                return {
+                  ...record(false),
+                  reason:
+                    state.error ||
+                    "Return to AI provider and test each assigned model.",
+                };
+              const readiness = await guarded(async () =>
+                profiles.ready(state.revision, signal),
+              );
+              const result = record(readiness === true);
+              if (result.passed) return result;
+              const reason =
+                readiness === "unsupported"
+                  ? "Your provider passed its connection test. This runner doesn’t support provider checks. When idle, restart it with bun run nibbles runner, then retry."
+                  : readiness === "unavailable"
+                    ? "The runner didn’t respond. Check that it’s running, then retry."
+                    : readiness === false
+                      ? "The provider passed its test, but the runner isn’t ready. Check its access to the keychain or environment variable, then retry."
+                      : "The check expired or settings changed. Retry verification.";
+              return { ...result, reason };
+            }
+          }
           if (id === "runner" || id === "omega" || id === "tirion")
             return record(
               await guarded(() => probes.check(id, [], draft.login, signal)),
