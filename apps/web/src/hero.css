@@ -6,17 +6,7 @@
   padding: 26px;
   border-radius: 26px;
   color: var(--ink);
-  background:
-    radial-gradient(
-      ellipse 45% 100% at 91% 0%,
-      #ffc5a5 0%,
-      #ffddc7 42%,
-      transparent 85%
-    ),
-    radial-gradient(ellipse 48% 110% at 76% 105%, #dcd2fa 0%, transparent 82%),
-    radial-gradient(ellipse 44% 100% at 48% 15%, #d4eaff 0%, transparent 86%),
-    radial-gradient(ellipse 55% 125% at 3% 38%, #e6f9e8 0%, transparent 88%),
-    #d9f2ed;
+  background: var(--header-wash);
 }
 
 .hero button {
