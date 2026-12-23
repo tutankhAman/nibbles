@@ -58,6 +58,14 @@ export function loadWorkflow(home: string, id: string): State | undefined {
     return state;
   }
 }
+export function interruptPending(run: ProjectRun) {
+  for (const call of run.calls ?? [])
+    if (call.status === "pending") {
+      call.status = "unconfirmed";
+      call.reason = "interrupted";
+      run.missingReceipt = true;
+    }
+}
 export function projectGraph(
   home: string,
   key: string,
@@ -83,12 +91,7 @@ export function projectGraph(
     save();
   }
   if (previous) {
-    for (const call of calls)
-      if (call.status === "pending") {
-        call.status = "unconfirmed";
-        call.reason = "interrupted";
-        run.missingReceipt = true;
-      }
+    interruptPending(run);
     event("resume", "Runner restarted · restoring saved work");
   }
   function allowed(provider: AgentCall["provider"]) {

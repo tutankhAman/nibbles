@@ -368,3 +368,46 @@ test("a provider response without counts pauses further spend and keeps local re
     cleanup();
   }
 });
+
+test("failed initialization does not leave a running report", () => {
+  const { home, id, dir, cleanup } = fixture("trial");
+  try {
+    mkdirSync(join(dir, "workflow.json.tmp"));
+    const worker = projectWorker(home, "fake");
+    expect(() => worker.control(id, "launch")).toThrow();
+    expect(worker.busy).toBe(false);
+    expect(readRun(home, id)).toBeUndefined();
+  } finally {
+    cleanup();
+  }
+});
+for (const stopped of [true, false])
+  test(
+    "recover an interrupted request after " +
+      (stopped ? "operator stop" : "deadline"),
+    async () => {
+      const { home, id, dir, cleanup } = fixture("trial");
+      try {
+        const run = {
+          id,
+          deadline: Date.now() + (stopped ? 10000 : -1),
+          ended: null,
+          calls: [{ status: "pending" }],
+          missingReceipt: false,
+        };
+        writeFileSync(join(dir, "status.json"), JSON.stringify(run));
+        writeFileSync(join(dir, "workflow.json"), JSON.stringify({ run }));
+        if (stopped) writeFileSync(join(dir, "stop"), "operator");
+        const worker = projectWorker(home, "fake");
+        expect(worker.busy).toBe(false);
+        expect(readRun(home, id)).toMatchObject({
+          state: stopped ? "stopped" : "partial",
+          calls: [{ status: "unconfirmed", reason: "interrupted" }],
+          missingReceipt: true,
+        });
+        await worker.close();
+      } finally {
+        cleanup();
+      }
+    },
+  );

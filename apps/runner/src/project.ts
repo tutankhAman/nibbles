@@ -1,9 +1,10 @@
 import {
   projectGraph,
   loadWorkflow,
+  interruptPending,
   type AgentDependencies,
 } from "./project-graph";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createMetaProvider } from "../../../packages/workflows/src/meta";
 import { trial, type Snapshot } from "../../web/server/quick";
@@ -39,19 +40,22 @@ export function projectWorker(
   }
   for (const run of listRuns(home))
     if (!run.ended) {
+      const stopped = existsSync(join(runDirectory(home, run.id), "stop"));
       try {
         const state = loadWorkflow(home, run.id);
-        if (state && state.run.deadline > Date.now() && !active) {
+        if (!stopped && state && state.run.deadline > Date.now() && !active) {
           start(run.id, state);
           continue;
         }
       } catch {
         /* Leave legacy or unreadable jobs as partial reports. */
       }
+      interruptPending(run);
       run.ended = Date.now();
-      run.state = "partial";
-      run.activity =
-        "Runner interrupted. Review recorded results before restarting.";
+      run.state = stopped ? "stopped" : "partial";
+      run.activity = stopped
+        ? "Stopped by operator"
+        : "Runner interrupted. Review recorded results before restarting.";
       saveRun(home, run);
       cleanup(run.id);
     }
@@ -106,12 +110,7 @@ export function projectWorker(
       findings: [],
       notes: [],
     };
-    saveRun(home, run);
     const controller = new AbortController();
-    const timer = setTimeout(
-      () => controller.abort("deadline"),
-      Math.max(0, run.deadline - Date.now()),
-    );
     const { signal } = controller;
     function publish(activity: string) {
       run.activity = activity;
@@ -119,6 +118,11 @@ export function projectWorker(
     }
     const graph = projectGraph(home, key, run, signal, dependencies, previous);
     graph.save();
+    const timer = setTimeout(
+      () => controller.abort("deadline"),
+      Math.max(0, run.deadline - Date.now()),
+    );
+
     async function investigate() {
       try {
         const result = await dependencies.execute(
@@ -135,6 +139,7 @@ export function projectWorker(
             workflow: graph.workflow,
           },
         );
+        signal.throwIfAborted();
         if (!result.clean) {
           run.state = "failed";
           publish("Baseline did not pass");
@@ -189,7 +194,12 @@ export function projectWorker(
     },
     control(id: string, command: "launch" | "stop") {
       if (command === "launch") start(id);
-      else if (active?.id === id) active.controller.abort("operator");
+      else if (active?.id === id) {
+        writeFileSync(join(runDirectory(home, id), "stop"), "operator", {
+          mode: 0o600,
+        });
+        active.controller.abort("operator");
+      }
       return { id };
     },
     async close() {
