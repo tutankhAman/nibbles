@@ -25,6 +25,7 @@ export type Project = {
 };
 export type FailedTest = { file: string; name: string };
 export type TrialResult = {
+  dependencyHash?: string;
   file: string | null;
   elapsed: number;
   clean: boolean;

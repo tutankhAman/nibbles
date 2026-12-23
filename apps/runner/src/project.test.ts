@@ -411,3 +411,36 @@ for (const stopped of [true, false])
       }
     },
   );
+
+test("recovery refuses to mix evidence from different dependency locks", async () => {
+  const { home, id, cleanup } = fixture("trial");
+  try {
+    const worker = projectWorker(home, "fake", {
+      provider,
+      execute: async (_home, _s, _file, signal, _progress, agent) => {
+        agent!.baseline({ ...base, dependencyHash: "a".repeat(64) });
+        return new Promise((_, reject) =>
+          signal.addEventListener("abort", () => reject(Error())),
+        );
+      },
+    });
+    worker.control(id, "launch");
+    await worker.close();
+    const resumed = projectWorker(home, "fake", {
+      provider,
+      execute: async (_home, _s, _file, _signal, _progress, agent) => {
+        agent!.baseline({ ...base, dependencyHash: "b".repeat(64) });
+        return base;
+      },
+    });
+    for (let i = 0; i < 100 && resumed.busy; i++) await Bun.sleep(1);
+    expect(readRun(home, id)).toMatchObject({
+      state: "failed",
+      baseline: { dependencyHash: "a".repeat(64) },
+      notes: [expect.stringContaining("dependencies changed")],
+    });
+    await resumed.close();
+  } finally {
+    cleanup();
+  }
+});

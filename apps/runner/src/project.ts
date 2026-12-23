@@ -133,6 +133,16 @@ export function projectWorker(
           publish,
           {
             baseline(base) {
+              if (
+                previous &&
+                run.baseline &&
+                run.baseline.dependencyHash !== base.dependencyHash
+              ) {
+                run.notes.push(
+                  "Resolved dependencies changed. Earlier evidence was retained and the shift needs a fresh start.",
+                );
+                throw Error("Dependency environment changed");
+              }
               run.baseline = base;
               publish("Scanning source comparisons");
             },

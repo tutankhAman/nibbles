@@ -291,7 +291,7 @@ async function* candidates(
 
 // No repository commands, Git credentials or source files are available in the install container.
 const install =
-  "set -eu; cat > package.json; npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps --fetch-retries=1 --registry=https://registry.npmjs.org --cache=/tmp/npm";
+  "set -eu; cat > package.json; npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps --fetch-retries=1 --registry=https://registry.npmjs.org --cache=/tmp/npm >/dev/null; sha256sum package-lock.json";
 const harness = String.raw`
 const fs=require("node:fs"), cp=require("node:child_process");
 const {framework,mode,tests,change,pinned,draft}=JSON.parse(fs.readFileSync(0,"utf8"));
@@ -402,8 +402,9 @@ export async function trial(
   let message =
     "Dependency installation failed. Check Docker, network access and npm registry compatibility.";
   try {
-    if (!pinned)
-      await container(
+    let dependencyHash: string | undefined;
+    if (!pinned) {
+      const lock = await container(
         [
           "--mount",
           deps + ",dst=/home/node",
@@ -420,6 +421,9 @@ export async function trial(
           dependencies: s.deps,
         }),
       );
+      dependencyHash = lock.trim().split(/\s+/)[0];
+      if (!/^[a-f0-9]{64}$/.test(dependencyHash)) throw Error();
+    }
     progress("Baseline tests");
     message =
       "The test runner could not produce a report. Check framework configuration, dependencies and test selection.";
@@ -497,6 +501,7 @@ export async function trial(
     const base = await run();
     const { passed, failed, skipped, suites } = base;
     const result: TrialResult = {
+      dependencyHash,
       file,
       passed,
       failed,

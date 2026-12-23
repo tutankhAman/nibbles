@@ -38,6 +38,8 @@ function sandbox() {
           if (last === ".[].full_name") return name + "\ninvalid";
           return "true";
         }
+        if (argv[0] === "docker" && argv.includes("sh"))
+          return "b".repeat(64) + "  package-lock.json";
         if (argv[0] === "git") {
           if (argv.includes("init")) mkdirSync(join(cwd, "repo.git"));
           if (argv.includes("rev-parse")) return sha;
@@ -123,7 +125,7 @@ test("private repository checkout, clean baseline and retryable runner handoff",
     "error",
   );
   expect(await call({ action: "baseline", id, file: null })).toMatchObject({
-    result: { clean: true, passed: 1 },
+    result: { clean: true, passed: 1, dependencyHash: "b".repeat(64) },
   });
   const launch = { action: "launch", id, preset: "trial", file: null } as const;
   expect(await call(launch)).toHaveProperty("error");
