@@ -194,7 +194,7 @@ function Budget({
         <Wallet size={18} aria-hidden="true" />
         Usage and budget
       </h2>
-      <p>
+      <p aria-live="polite">
         Muse Ember 1.1{" "}
         {ember && (
           <>

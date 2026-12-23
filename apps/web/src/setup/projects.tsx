@@ -1,5 +1,6 @@
 import { useEffectEvent, useEffect, useRef, useState } from "react";
 import {
+  githubName,
   suggested,
   type Project,
   type ProjectApi,
@@ -225,6 +226,11 @@ export function ProjectFields({
     inspect,
     cancel,
   } = useProjectRequest(api, initial, initialUrl, initialFile);
+  const invalidUrl =
+    !!error &&
+    stage === "Repository access" &&
+    !githubName(url) &&
+    error.startsWith("Paste a GitHub");
   const rerun = state.rerun;
   const discoverAgain = useEffectEvent(inspect);
   useEffect(() => {
@@ -245,6 +251,8 @@ export function ProjectFields({
         <label className="setup-field">
           GitHub repository
           <input
+            aria-invalid={invalidUrl || undefined}
+            aria-describedby={invalidUrl ? "repository-error" : undefined}
             value={url}
             placeholder="https://github.com/owner/repository"
             disabled={!!busy}
@@ -314,7 +322,11 @@ export function ProjectFields({
           </button>
         </>
       )}
-      {error && <div role="alert">{error}</div>}
+      {error && (
+        <div id="repository-error" role="alert">
+          {error}
+        </div>
+      )}
       {project && (
         <>
           <ProjectSummary project={project} file={file || null} />

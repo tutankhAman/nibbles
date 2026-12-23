@@ -31,7 +31,7 @@ export function Usage({
       </p>
       {ember && (
         <>
-          <p>
+          <p aria-live="polite">
             {count(ember.requests)} recorded calls ·{" "}
             <strong>{usd.format(ember.usd)} estimated</strong>
           </p>
