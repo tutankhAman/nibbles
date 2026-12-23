@@ -2,9 +2,7 @@
 
 Nibbles finds gaps in your test suite. It changes one expression in a disposable copy of your code. If the suite still passes, Nibbles tries to write a test that catches the change.
 
-[![Nibbles morning report showing a verified boundary test that raised mutation detection from 95% to 100%](docs/dashboard/report.png)](docs/dashboard/README.md#check-the-result)
-
-*One-minute trial on `isWithinInterval`. Checking one millisecond past the interval caught the only change the original tests missed. [Inspect the test](examples/interval/README.md).*
+[![Morning report for the 6h 45m date-fns shift showing 448 mutations tested, 51 gaps found and 16 tests verified](docs/dashboard/overnight.png)](runs/9d5e465d-b8af-4aa7-87a6-129b9aacfae0/report.md)
 
 ## Overnight results
 
