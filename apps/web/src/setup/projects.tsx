@@ -414,16 +414,17 @@ export function ProjectReview({
           {preset === "trial" ? "5-minute trial" : "6-hour night shift"}
         </strong>
         <span>
-          Muse Ember 1.1 · Up to {limits.requests} requests ·{" "}
+          Muse Ember 1.1 and Tirion · Up to {limits.requests} requests ·{" "}
           {limits.tokens.toLocaleString("en-US")} tokens
         </span>
         <span>Local report · UTC · No commits or pull requests</span>
       </div>
       <p className="setup-note">
-        The runner tests isolated mutations. Omega receives file paths, line
-        numbers and comparison operators to prioritize tests and suggest
-        regressions. Model usage may incur charges. The run ends when the queue
-        finishes or time expires.
+        Omega sends repository and mutation metadata to Muse Ember 1.1. For
+        eligible survivors, Tirion receives the relevant source and test files
+        to propose a regression case. Nibbles checks it on both copies in
+        Docker. Start only if you can share these files with both providers.
+        Model usage may incur charges.
       </p>
       {error && <p role="alert">{error}</p>}
       <button

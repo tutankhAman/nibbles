@@ -243,13 +243,8 @@ export type RepositoryLab = {
   ): Promise<"verified" | "original failed" | "mutation escaped">;
 };
 export type Investigation = {
-  workflow?: (lab: RepositoryLab) => Promise<void>;
+  workflow: (lab: RepositoryLab) => Promise<void>;
   baseline: (base: TrialResult) => void;
-  prioritize: (changes: Change[]) => Promise<Change[]>;
-  finding: (
-    change: Change,
-    result: NonNullable<TrialResult["mutation"]>,
-  ) => Promise<void>;
 };
 async function* candidates(
   s: Snapshot,
@@ -577,26 +572,7 @@ export async function trial(
           };
         },
       };
-      if (agent.workflow) await agent.workflow(lab);
-      else {
-        let done = false;
-        while (!done) {
-          signal.throwIfAborted();
-          const batch: Change[] = [];
-          while (batch.length < 24) {
-            const item = await queue.next();
-            if (item.done) {
-              done = true;
-              break;
-            }
-            batch.push(item.value);
-          }
-          if (!batch.length) break;
-          for (const change of await agent.prioritize(batch)) {
-            await agent.finding(change, await lab.test(change));
-          }
-        }
-      }
+      await agent.workflow(lab);
     }
     result.elapsed = Date.now() - start;
     return result;

@@ -1,3 +1,4 @@
+import type { RepositoryLab } from "../../web/server/quick";
 import { AccountedRejection } from "../../../packages/contracts/src/rejection";
 import { readFailures } from "../../web/server/run-store";
 import { expect, test } from "bun:test";
@@ -51,6 +52,40 @@ function fixture(preset: ProjectPreset) {
     cleanup: () => rmSync(home, { recursive: true, force: true }),
   };
 }
+function lab(count = 8): RepositoryLab {
+  return {
+    queue: (async function* () {
+      for (let i = 0; i < count; i++)
+        yield {
+          line: i + 1,
+          file: "lib/calc.ts",
+          before: ">",
+          after: ">=",
+          offset: i,
+        };
+    })(),
+    async test(change) {
+      return { ...change, failed: 0, outcome: "Survived" };
+    },
+    async context() {
+      return { source: "", tests: "", bindings: ["calc"], file: "a.test.js" };
+    },
+    async verify() {
+      return "verified";
+    },
+  };
+}
+const prepare = () => async () => ({
+  title: "upper bound",
+  block: "it('upper bound', () => {});",
+  usage: { inputTokens: 16, outputTokens: 4 },
+});
+const provider = () => ({
+  generate: async ({ agent }: { agent: { id: string } }) => ({
+    content: agent.id === "planner" ? "boundary" : "1",
+    usage: { totalTokens: 20 },
+  }),
+});
 for (const preset of ["trial", "shift"] as const)
   test(
     "repository " +
@@ -59,41 +94,22 @@ for (const preset of ["trial", "shift"] as const)
     async () => {
       const { home, id, dir, cleanup } = fixture(preset);
       try {
-        let calls = 0,
-          executions = 0;
+        let executions = 0;
         const worker = projectWorker(home, "fake", {
-          provider: () => ({
-            generate: async () => ({
-              content: ++calls === 1 ? "1, 0" : "Test the boundary",
-              usage: { totalTokens: 20 },
-            }),
-          }),
+          provider,
+          prepare,
           execute: async (_home, snapshot, file, _signal, _progress, agent) => {
             executions++;
             expect(snapshot.project.name).toBe("demo/repo");
             expect(file).toBeNull();
             agent!.baseline(base);
-            const changes = Array.from({ length: 8 }, (_, line) => ({
-              line: line + 1,
-              file: "lib/calc.ts",
-              before: ">",
-              after: ">=",
-              offset: line,
-            }));
-            const sorted = await agent!.prioritize(changes);
-            expect(sorted[0].line).toBe(2);
-            for (const change of sorted)
-              await agent!.finding(change, {
-                ...change,
-                failed: 0,
-                outcome: "Survived",
-              });
+            await agent!.workflow(lab());
             return base;
           },
         });
         worker.control(id, "launch");
         worker.control(id, "launch");
-        for (let i = 0; i < 100 && worker.busy; i++) await Bun.sleep(1);
+        for (let i = 0; i < 2000 && worker.busy; i++) await Bun.sleep(1);
         const result = readRun(home, id)!;
         const requests = preset === "trial" ? 3 : 6;
         expect(result.deadline - result.started).toBe(
@@ -107,6 +123,14 @@ for (const preset of ["trial", "shift"] as const)
           missingReceipt: false,
         });
         expect(result.findings).toHaveLength(8);
+        expect(result.verified).toHaveLength(requests / 3);
+        expect(result.checkpoint).toBe("final");
+        expect(result.calls?.map((c) => c.role)).toEqual(
+          Array.from(
+            { length: requests / 3 },
+            () => ["planner", "investigator", "engineer"] as const,
+          ).flat(),
+        );
         expect(listRuns(home)).toEqual([result]);
         expect(existsSync(join(dir, "job.json"))).toBe(false);
         worker.control(id, "launch");
@@ -150,24 +174,12 @@ test("a missing usage receipt prevents follow-up requests while preserving local
       }),
       execute: async (_home, _snapshot, _file, _signal, _progress, agent) => {
         agent!.baseline(base);
-        const change = {
-          line: 1,
-          file: "lib/test.ts",
-          before: ">",
-          after: ">=",
-          offset: 9,
-        };
-        await agent!.prioritize([change]);
-        await agent!.finding(change, {
-          ...change,
-          failed: 0,
-          outcome: "Survived",
-        });
+        await agent!.workflow(lab(1));
         return base;
       },
     });
     worker.control(id, "launch");
-    for (let i = 0; i < 100 && worker.busy; i++) await Bun.sleep(1);
+    for (let i = 0; i < 2000 && worker.busy; i++) await Bun.sleep(1);
     expect(calls).toBe(1);
     expect(readRun(home, id)).toMatchObject({
       requests: 1,
@@ -193,25 +205,17 @@ test("a rejected model answer can still have a receipt and failed assertions loa
       }),
       execute: async (_home, _snapshot, _file, _signal, _progress, agent) => {
         agent!.baseline(base);
-        const change = {
-          file: "a.js",
-          line: 1,
-          before: ">",
-          after: ">=",
-          offset: 1,
-        };
-        await agent!.prioritize([change]);
-        await agent!.finding(change, {
-          ...change,
-          failed: 1,
-          outcome: "Detected",
-          failedTests,
+        await agent!.workflow({
+          ...lab(1),
+          async test(change) {
+            return { ...change, failed: 1, outcome: "Detected", failedTests };
+          },
         });
         return base;
       },
     });
     worker.control(id, "launch");
-    for (let i = 0; i < 100 && worker.busy; i++) await Bun.sleep(1);
+    for (let i = 0; i < 2000 && worker.busy; i++) await Bun.sleep(1);
     expect(readRun(home, id)).toMatchObject({
       tokens: 18,
       requests: 1,
@@ -225,6 +229,58 @@ test("a rejected model answer can still have a receipt and failed assertions loa
       replay: false,
     });
     await worker.close();
+  } finally {
+    cleanup();
+  }
+});
+
+test("restart resumes Omega without repeating charged calls or committed mutations", async () => {
+  const { home, id, cleanup } = fixture("trial");
+  let tested = 0,
+    attempts = 0;
+  const entered = Promise.withResolvers<void>();
+  const deps: NonNullable<Parameters<typeof projectWorker>[2]> = {
+    provider,
+    prepare,
+    execute: async (_home, _snapshot, _file, signal, _progress, agent) => {
+      agent!.baseline(base);
+      const fake = lab(4);
+      await agent!.workflow({
+        ...fake,
+        async test(change) {
+          tested++;
+          return fake.test(change);
+        },
+        async verify() {
+          if (++attempts === 1) {
+            entered.resolve();
+            await new Promise((_, reject) =>
+              signal.addEventListener("abort", () => reject(Error())),
+            );
+          }
+          return "verified";
+        },
+      });
+      return base;
+    },
+  };
+  try {
+    const worker = projectWorker(home, "fake", deps);
+    worker.control(id, "launch");
+    await entered.promise;
+    await worker.close();
+    const before = readRun(home, id)!;
+    expect(before.ended).toBeNull();
+    expect(before.requests).toBe(3);
+    const second = projectWorker(home, "fake", deps);
+    for (let i = 0; i < 2000 && second.busy; i++) await Bun.sleep(1);
+    const after = readRun(home, id)!;
+    expect(after.calls).toEqual(before.calls);
+    expect(after.deadline).toBe(before.deadline);
+    expect(after.verified).toHaveLength(1);
+    expect(after.checkpoint).toBe("final");
+    expect(tested).toBe(4);
+    await second.close();
   } finally {
     cleanup();
   }

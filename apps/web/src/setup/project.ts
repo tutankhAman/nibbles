@@ -91,7 +91,27 @@ export const projectLimits = {
   trial: { seconds: 300, requests: 3, tokens: 256000 },
   shift: { seconds: 21600, requests: 6, tokens: 512000 },
 };
+export type AgentCall = {
+  role: "planner" | "investigator" | "engineer";
+  provider: "meta" | "tirion";
+  started: number;
+  ended?: number;
+  status: "pending" | "received" | "rejected" | "unconfirmed";
+  tokens?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+};
+export type WorkflowLog = {
+  at: number;
+  step: string;
+  message: string;
+};
 export type ProjectRun = {
+  calls?: AgentCall[];
+  log?: WorkflowLog[];
+  checkpoint?: string;
+  verified?: { index: number; file: string; block: string; title: string }[];
+
   id: string;
   name: string;
   sha: string;
