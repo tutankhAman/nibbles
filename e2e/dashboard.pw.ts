@@ -373,7 +373,17 @@ test.describe("Live evidence", () => {
   }) => {
     await dashboard.advance();
     await expect(button(page, "Done reviewing")).toBeVisible();
-    const cursor = await dashboard.advance();
+    // Advance after the click has captured the displayed version. Otherwise
+    // a finishing snapshot refresh can legitimately display the new cursor first.
+    let cursor = 0;
+    await page.route(
+      "**/v1/shifts/*/markdown",
+      async (route) => {
+        cursor = await dashboard.advance();
+        await route.continue();
+      },
+      { times: 1 },
+    );
     let downloads = 0;
     page.on("download", () => downloads++);
     await button(page, "Export report").click();
