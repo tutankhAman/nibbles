@@ -1,7 +1,7 @@
 import { readFailures, readRun, listRuns, runDirectory } from "./run-store";
 
 import { get } from "../../../packages/adapters/src/signals";
-import { prepare } from "../../../packages/adapters/src/host/cache";
+import { dockerUser, prepare } from "../../../packages/adapters/src/host/cache";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, stat, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -30,8 +30,6 @@ import {
 const dockerFlags = [
   "--rm",
   "--read-only",
-  "--user",
-  "node",
   "--cap-drop=ALL",
   "--security-opt=no-new-privileges",
   "--pids-limit=192",
@@ -361,6 +359,8 @@ export async function trial(
     throw new Compatibility(
       "Too many paths for one test run. Select one file.",
     );
+  const user = pinned ? dockerUser() : "node";
+  const [uid, gid] = user === "node" ? ["1000", "1000"] : user.split(":");
   const volume = "nibbles-quick-" + randomUUID();
   const deps = pinned
     ? "type=bind,src=" + join(home, "cache/installed/target")
@@ -377,7 +377,17 @@ export async function trial(
     try {
       return await command(
         dir,
-        ["docker", "run", "--name", name, "-i", ...dockerFlags, ...args],
+        [
+          "docker",
+          "run",
+          "--name",
+          name,
+          "-i",
+          "--user",
+          user,
+          ...dockerFlags,
+          ...args,
+        ],
         signal,
         180000,
         input,
@@ -417,7 +427,7 @@ export async function trial(
           "--network",
           "none",
           "--tmpfs",
-          "/work:exec,uid=1000,gid=1000,size=768m",
+          `/work:exec,uid=${uid},gid=${gid},size=768m`,
           "-w",
           "/work",
           "--mount",
