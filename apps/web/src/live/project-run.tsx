@@ -1,6 +1,19 @@
+import {
+  ArrowUpRight,
+  CircleCheck,
+  CircleDashed,
+  FileSearch,
+  TestTubeDiagonal,
+  TriangleAlert,
+} from "lucide-react";
+import { HeroFrame } from "../hero";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { projectLimits, type ProjectApi } from "../setup/project";
+import {
+  projectLimits,
+  type ProjectRun,
+  type ProjectApi,
+} from "../setup/project";
 import "./project-run.css";
 type Props = { api?: ProjectApi };
 export function RunList({
@@ -42,6 +55,121 @@ function time(ms: number) {
     .map((x) => String(x).padStart(2, "0"))
     .join(":");
 }
+const outcomes = [
+  {
+    key: "Survived",
+    label: "Survived",
+    icon: CircleDashed,
+    tone: "gaps",
+    lane: 4,
+  },
+  {
+    key: "Detected",
+    label: "Detected",
+    icon: CircleCheck,
+    tone: "verified",
+    lane: 1,
+  },
+  {
+    key: "Inconclusive",
+    label: "Inconclusive",
+    icon: TriangleAlert,
+    tone: "review",
+    lane: 2,
+  },
+] as const;
+const tiles = [
+  {
+    key: "All",
+    label: "Mutations tested",
+    icon: TestTubeDiagonal,
+    tone: "tested",
+  },
+  ...outcomes,
+] as const;
+
+function MutationActivity({
+  run,
+  onOpen,
+}: {
+  run: ProjectRun;
+  onOpen: () => void;
+}) {
+  const latest = run.findings.slice(-50);
+  const first = run.findings.length - latest.length + 1;
+  const ticks = Array.from(
+    new Set([0, Math.floor((latest.length - 1) / 2), latest.length - 1]),
+  );
+  return (
+    <section className="activity">
+      <header className="activity-head">
+        <div>
+          <h2>Shift activity</h2>
+          <p>
+            {latest.length
+              ? "Mutation order · Latest " + latest.length
+              : "Mutation order"}
+          </p>
+        </div>
+        <button onClick={onOpen}>
+          View all <ArrowUpRight size={16} />
+        </button>
+      </header>
+      {latest.length ? (
+        <div className="activity-chart" aria-hidden="true">
+          <div className="activity-guides">
+            {ticks.map((i) => (
+              <span
+                key={i}
+                style={{
+                  left:
+                    latest.length === 1
+                      ? "0%"
+                      : (100 * i) / (latest.length - 1) + "%",
+                }}
+              >
+                <span>#{first + i}</span>
+              </span>
+            ))}
+          </div>
+          {outcomes.map(({ key, icon: Icon, lane }) => (
+            <div className={"activity-lane activity-lane-" + lane} key={key}>
+              <div className="activity-agent">
+                <span>
+                  <Icon size={15} />
+                </span>
+                {key}
+              </div>
+              <div className="activity-track">
+                {latest.map(
+                  (f, i) =>
+                    f.outcome === key && (
+                      <span
+                        key={i}
+                        className="activity-bar"
+                        title={`#${first + i} · ${key} · ${f.file}:${f.line}`}
+                        style={{
+                          left: (100 * i) / latest.length + "%",
+                          width: `min(28px, calc(${100 / latest.length}% - 1px))`,
+                        }}
+                      />
+                    ),
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="activity-empty">
+          {run.ended
+            ? "No mutations recorded"
+            : "Waiting for the first mutation result"}
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function RunPage({
   id,
   api,
@@ -72,6 +200,13 @@ export function RunPage({
           : "Opening your shift…"}
       </p>
     );
+  function showFindings(name: string) {
+    setFilter(name);
+    setLimit(50);
+    document
+      .getElementById("project-findings")
+      ?.scrollIntoView({ block: "start" });
+  }
   const elapsed = Math.max(0, (r.ended ?? Date.now()) - r.started);
   const count = (outcome: string) =>
     r.findings.filter((f) => f.outcome === outcome).length;
@@ -120,67 +255,88 @@ export function RunPage({
           Connection interrupted. Verify the current shift status.
         </p>
       )}
-      <header id="project-reports">
-        <small>
-          {r.preset === "trial" ? "5-minute trial" : "6-hour night shift"} ·{" "}
-          {r.sha.slice(0, 8)} · {r.state}
-        </small>
-        <h1>{r.name}</h1>
-        <p role="status">{r.activity}</p>
-        <progress
-          max={r.deadline - r.started}
-          value={elapsed}
-          aria-label="Time used"
+      <div id="project-reports">
+        <HeroFrame
+          metadata={[
+            r.preset === "trial" ? "5-minute trial" : "6-hour night shift",
+            r.name,
+            time(elapsed) + " elapsed",
+          ].join(" · ")}
+          title={
+            r.state === "running"
+              ? "Testing " + r.name.split("/").at(-1) + "."
+              : r.state === "partial"
+                ? "Partial results are available."
+                : "Shift " + r.state + "."
+          }
+          detail={r.activity}
+          live={!r.ended}
+          action={{ label: "View findings", icon: FileSearch }}
+          onAction={() => showFindings("All")}
+          tiles={tiles}
+          metrics={{
+            All: r.findings.length,
+            Detected: count("Detected"),
+            Survived: count("Survived"),
+            Inconclusive: count("Inconclusive"),
+          }}
+          onMetric={showFindings}
         />
-        <div>
-          {time(elapsed)} elapsed · {r.tests} test files ·{" "}
-          {r.file ?? "Whole repository"}
-        </div>
-      </header>
-      <div className="run-metrics">
-        {[
-          ["Mutations tested", r.findings.length],
-          ["Detected", count("Detected")],
-          ["Survived", count("Survived")],
-          ["Inconclusive", count("Inconclusive")],
-        ].map(([label, value]) => (
-          <div key={label}>
-            {label}
-            <strong>{value}</strong>
-          </div>
-        ))}
       </div>
-      <section>
-        <h2>Run details</h2>
-        <p>
-          {r.baseline
-            ? "Baseline · " +
-              r.baseline.passed +
-              " passed · " +
-              r.baseline.failed +
-              " failed · " +
-              r.baseline.skipped +
-              " skipped"
-            : "Baseline results pending"}
-        </p>
-        <p>
-          Muse Ember 1.1 · {r.requests} of {projectLimits[r.preset].requests}{" "}
-          requests · {r.tokens.toLocaleString()} recorded tokens
-        </p>
-        {r.missingReceipt && (
-          <p>
-            Model usage pending or unavailable. Further model requests are on
-            hold.
-          </p>
-        )}
-        {r.notes.map((note, i) => (
-          <p key={i}>
-            <b>Model assessment</b> ·{" "}
-            {note.replace(/^\s*\d+(?:,\s*\d+)+\s*\n/, "")}
-          </p>
-        ))}
-      </section>
-      <section id="project-findings">
+      <div className="overview">
+        <div className="ov-main">
+          <MutationActivity run={r} onOpen={() => showFindings("All")} />
+          {r.notes.length > 0 && (
+            <details className="ov-card run-notes">
+              <summary>Model assessment</summary>
+              {r.notes.map((note, i) => (
+                <p key={i}>{note.replace(/^\s*\d+(?:,\s*\d+)+\s*\n/, "")}</p>
+              ))}
+            </details>
+          )}
+        </div>
+        <div className="ov-side">
+          <section className="ov-card run-details">
+            <h2>Run details</h2>
+            <p>
+              {r.file ?? "Whole repository"} · {r.tests} test files ·{" "}
+              <code>{r.sha.slice(0, 8)}</code>
+            </p>
+            <progress
+              max={r.deadline - r.started}
+              value={elapsed}
+              aria-label="Time used"
+            />
+            <p>
+              {r.baseline ? (
+                <>
+                  Baseline · {r.baseline.passed} passed · {r.baseline.failed}{" "}
+                  failed · {r.baseline.skipped} skipped
+                </>
+              ) : r.ended ? (
+                "Baseline unavailable"
+              ) : (
+                "Baseline results pending"
+              )}
+            </p>
+          </section>
+          <section className="ov-card">
+            <h2>Muse Ember 1.1</h2>
+            <p>
+              {r.requests} of {projectLimits[r.preset].requests} requests ·{" "}
+              {r.tokens.toLocaleString()} recorded tokens
+            </p>
+            {r.missingReceipt && (
+              <p>
+                {r.ended
+                  ? "A usage receipt is missing. Recorded tokens may be incomplete."
+                  : "Model usage pending or unavailable. Further model requests are on hold."}
+              </p>
+            )}
+          </section>
+        </div>
+      </div>
+      <section className="ov-card" id="project-findings" tabIndex={-1}>
         <h2>Findings</h2>
         <div className="run-filters" role="group" aria-label="Filter mutations">
           {["All", "Survived", "Detected", "Inconclusive", "Suggestions"].map(
@@ -212,7 +368,7 @@ export function RunPage({
         )}
         {entries.slice(0, limit).map(({ finding: f, index }) => (
           <div className="run-finding" key={index}>
-            <strong>{f.outcome}</strong>{" "}
+            <strong data-outcome={f.outcome}>{f.outcome}</strong>{" "}
             <a
               href={
                 "https://github.com/" +

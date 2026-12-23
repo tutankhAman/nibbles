@@ -544,6 +544,17 @@ test.describe("Guided setup with simulated checks", () => {
         await button(page, "Shifts").click();
         await page.getByRole("button", { name: /Open live run/ }).click();
         await expect(button(page, "End shift")).toBeVisible();
+        await expect(
+          page.getByRole("heading", { name: "Testing tools." }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("heading", { name: "Shift activity" }),
+        ).toBeVisible();
+        await button(page, "Survived: 0").click();
+        await expect(button(page, "Survived")).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
         expect(
           await page.evaluate(
             () => document.documentElement.scrollWidth <= innerWidth,

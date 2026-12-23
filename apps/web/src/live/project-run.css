@@ -14,9 +14,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
 }
-.run-links button,
-.project-run section,
-.run-metrics > div {
+.run-links button {
   border: 1px solid var(--border);
   background: white;
   border-radius: 18px;
@@ -31,42 +29,40 @@
 .run-links button:hover {
   background: var(--canvas);
 }
-.project-run header {
-  background:
-    radial-gradient(ellipse at 86% 120%, #b2ddcf, transparent 62%),
-    linear-gradient(120deg, #f2f6e7, #eff5fe 55%, #d5e1f4);
-  padding: clamp(24px, 4vw, 54px);
-  border-radius: 24px;
+.project-run {
+  max-width: 1164px;
+  margin-inline: auto;
 }
-.project-run h1 {
-  font-size: clamp(26px, 4vw, 50px);
-  margin: 16px 0;
-  letter-spacing: -0.04em;
+.project-run .overview {
+  margin-top: 0;
 }
-.project-run h2 {
-  font-size: 21px;
-  margin: 0 0 16px;
+.run-notes summary {
+  cursor: pointer;
+  font-weight: 600;
 }
-.project-run p {
-  margin: 10px 0;
-  line-height: 1.55;
+.run-notes p,
+.run-finding p {
   white-space: pre-wrap;
 }
-.project-run progress {
+.run-details progress {
   width: 100%;
   height: 9px;
-  margin: 12px 0;
   accent-color: #266652;
+  margin-top: 12px;
 }
-.run-metrics {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
-  gap: 12px;
+#project-findings,
+#project-reports {
+  scroll-margin: 24px;
+  min-width: 0;
 }
-.run-metrics strong {
-  display: block;
-  font-size: 30px;
-  margin-top: 10px;
+.run-finding strong[data-outcome="Detected"] {
+  color: #167259;
+}
+.run-finding strong[data-outcome="Survived"] {
+  color: #a24a12;
+}
+.run-finding strong[data-outcome="Inconclusive"] {
+  color: #7656b6;
 }
 .run-finding {
   border-top: 1px solid var(--border);
@@ -81,23 +77,16 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 18px;
+  margin: 12px 0 18px;
 }
 .run-filters button[aria-pressed="true"] {
   color: white;
   background: var(--action);
 }
-.run-finding a {
+.ov-card .run-finding a {
+  display: inline;
+  padding: 0;
+  text-decoration: underline;
   color: inherit;
   text-underline-offset: 4px;
-}
-.project-run header small {
-  text-transform: capitalize;
-}
-.project-run section {
-  min-width: 0;
-}
-.project-run header,
-.project-run section {
-  scroll-margin: 24px;
 }

@@ -131,6 +131,53 @@ export function Hero(props: HeroProps) {
     .join(" · ");
 
   return (
+    <HeroFrame
+      metadata={metadata}
+      title={title}
+      detail={detail}
+      live={state === "running"}
+      sample={state === "sample"}
+      onSample={onSample}
+      action={{ label, icon: ActionIcon }}
+      onAction={onAction}
+      tiles={tiles}
+      metrics={metrics}
+      onMetric={onMetric}
+    />
+  );
+}
+
+export function HeroFrame<Key extends string>({
+  metadata,
+  title,
+  detail,
+  live,
+  sample,
+  onSample,
+  action: { label, icon: ActionIcon },
+  onAction,
+  tiles,
+  metrics,
+  onMetric,
+}: {
+  metadata: string;
+  title: string;
+  detail: string;
+  live?: boolean;
+  sample?: boolean;
+  onSample?: () => void;
+  action: { label: string; icon: typeof Sunrise };
+  onAction: () => void;
+  tiles: readonly {
+    key: Key;
+    label: string;
+    icon: typeof Sunrise;
+    tone?: MetricKey;
+  }[];
+  metrics: Record<Key, number | null>;
+  onMetric: (key: Key) => void;
+}) {
+  return (
     <section className="hero" aria-label="Night shift overview">
       <div className="hero-intro">
         <div className="hero-copy">
@@ -139,7 +186,7 @@ export function Hero(props: HeroProps) {
             <span>{metadata}</span>
           </div>
           <h1>{title}</h1>
-          {state === "sample" && onSample ? (
+          {sample && onSample ? (
             <button
               type="button"
               className="hero-sample"
@@ -149,11 +196,8 @@ export function Hero(props: HeroProps) {
               {detail}
               <ArrowUpRight size={16} aria-hidden="true" />
             </button>
-          ) : state !== "sample" ? (
-            <p
-              className="hero-detail"
-              role={state === "running" ? "status" : undefined}
-            >
+          ) : !sample ? (
+            <p className="hero-detail" role={live ? "status" : undefined}>
               {detail}
             </p>
           ) : null}
@@ -170,13 +214,13 @@ export function Hero(props: HeroProps) {
         </button>
       </div>
       <div className="hero-metrics">
-        {tiles.map(({ key, label: metricLabel, icon: Icon }) => {
+        {tiles.map(({ key, label: metricLabel, icon: Icon, tone }) => {
           const value = metrics[key];
           return (
             <button
               key={key}
               type="button"
-              className={`hero-metric hero-${key}`}
+              className={`hero-metric hero-${tone ?? key}`}
               aria-label={`${metricLabel}: ${value ?? "unknown"}`}
               disabled={value === null}
               onClick={() => onMetric(key)}
