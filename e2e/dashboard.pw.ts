@@ -560,6 +560,33 @@ test.describe("Guided setup with simulated checks", () => {
             () => document.documentElement.scrollWidth <= innerWidth,
           ),
         ).toBe(true);
+        if (!night) {
+          await button(page, "End shift").click();
+          await expect(
+            page.getByText("Trial time limit reached."),
+          ).toBeVisible();
+          await expect(
+            page.getByText(/unconfirmed for request 3/),
+          ).toBeVisible();
+          await button(page, "Detected: 1").click();
+          await page
+            .locator("summary")
+            .filter({ hasText: "1 test failed" })
+            .click();
+          await expect(page.getByText("accepts the upper bound")).toBeVisible();
+          await button(page, "Run full suite").click();
+          if (await button(page, "Use this account").isVisible())
+            await button(page, "Use this account").click();
+          await expect(page.getByLabel("Test scope")).toHaveValue("");
+          await expect(
+            page.getByRole("radio", { name: /Night shift/ }),
+          ).toBeChecked();
+          await button(page, "Review last archived result").click();
+          await expect(
+            page.getByRole("heading", { name: "Morning report" }),
+          ).toBeVisible();
+          await expect(page.getByText(/6h 45m/).first()).toBeVisible();
+        }
       },
     );
   test("keyboard return, Back, save, re-pair and resume preserve confirmed settings", async ({

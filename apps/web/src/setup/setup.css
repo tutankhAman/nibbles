@@ -653,3 +653,8 @@
 .project-picker [role="alert"] {
   color: #932f24;
 }
+.setup .setup-archive {
+  margin: 18px auto 0;
+  color: var(--muted);
+  font-weight: 500;
+}

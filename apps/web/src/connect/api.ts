@@ -34,6 +34,8 @@ export type ConnectApi = {
 };
 
 export type ConnectProps = {
+  rerun?: string;
+  onArchive?: () => void;
   onProjectStarted?: (id: string) => void;
   defaultPreset?: SetupDraft["preset"];
   startAtGitHub?: boolean;

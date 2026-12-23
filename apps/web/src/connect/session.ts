@@ -24,6 +24,7 @@ export function setupSession(
   publish: (view: SessionView) => void,
   startAtGitHub = false,
   defaultPreset?: SetupDraft["preset"],
+  rerun?: string,
 ) {
   let view: SessionView = {
     draft: initialDraft,
@@ -125,11 +126,20 @@ export function setupSession(
     try {
       const { account, checkout, draft } = await api.load(controller.signal);
       if (controller.signal.aborted || version !== revision) return;
+      const seed: SetupDraft = rerun
+        ? {
+            ...initialDraft,
+            preset: "shift",
+            repository: rerun,
+            login: draft?.login ?? null,
+            step: "repository",
+          }
+        : defaultPreset
+          ? { ...initialDraft, preset: defaultPreset }
+          : initialDraft;
       if (mode !== "launch" && !draft && !account) {
         update({
-          draft: defaultPreset
-            ? { ...initialDraft, preset: defaultPreset }
-            : initialDraft,
+          draft: seed,
           checkout,
           account,
           connected: true,
@@ -140,14 +150,16 @@ export function setupSession(
         return;
       }
       apply(
-        startAtGitHub
-          ? {
-              ...(draft ?? initialDraft),
-              preset: defaultPreset ?? draft?.preset ?? "trial",
-              step: "github",
-              editing: false,
-            }
-          : (draft ?? initialDraft),
+        rerun
+          ? seed
+          : startAtGitHub
+            ? {
+                ...(draft ?? initialDraft),
+                preset: defaultPreset ?? draft?.preset ?? "trial",
+                step: "github",
+                editing: false,
+              }
+            : (draft ?? initialDraft),
         {
           account,
           checkout,

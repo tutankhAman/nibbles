@@ -97,6 +97,45 @@ function simulatedSetup() {
   return setupService({
     project: async (request) => {
       const id = "bb0e5809-ae6c-4016-bf08-3022b7e98935";
+      if (
+        request.action === "failures" &&
+        request.id === id &&
+        request.index === 0
+      )
+        return {
+          failures: [{ file: "a.test.ts", name: "accepts the upper bound" }],
+          replay: true,
+        };
+      if (request.action === "stop" && request.id === id && run) {
+        run = {
+          ...run,
+          state: "partial",
+          activity: "Time limit reached",
+          ended: run.deadline,
+          baseline: {
+            file: null,
+            clean: true,
+            passed: 7,
+            failed: 0,
+            skipped: 0,
+            suites: 2,
+            elapsed: 1,
+          },
+          requests: 3,
+          missingReceipt: true,
+          findings: [
+            {
+              file: "a.ts",
+              line: 5,
+              before: "<",
+              after: "<=",
+              failed: 1,
+              outcome: "Detected",
+            },
+          ],
+        };
+        return { run };
+      }
       if (request.action === "runs") return { runs: run ? [run] : [] };
       if (request.action === "run" && request.id === id && run) return { run };
       if (

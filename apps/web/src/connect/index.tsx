@@ -72,6 +72,8 @@ function Feedback({
 function Page({
   onProjectStarted,
   defaultPreset,
+  onArchive,
+  rerun,
   startAtGitHub,
   mode,
   api,
@@ -91,10 +93,11 @@ function Page({
       (view) => setScreen({ session, view }),
       startAtGitHub,
       defaultPreset,
+      rerun,
     );
     queueMicrotask(() => void session.load());
     return session.dispose;
-  }, [mode, api, startAtGitHub, defaultPreset]);
+  }, [mode, api, startAtGitHub, defaultPreset, rerun]);
 
   if (!screen || screen.view.phase !== "ready")
     return (
@@ -166,6 +169,8 @@ function Page({
   const state: SetupProps = {
     onProjectStarted,
     projectApi: api.project,
+    onArchive,
+    rerun,
     ...view,
     notice,
     checkoutBusy: refreshing === "running",

@@ -56,7 +56,13 @@ function LiveWorkspace({
     staleTime: 30_000,
   });
   const [modal, setModal] = useState<
-    "night" | "onboarding" | "setup" | "launch" | "cli" | null
+    | { repository: string }
+    | "night"
+    | "onboarding"
+    | "setup"
+    | "launch"
+    | "cli"
+    | null
   >(null);
   const [reviewedId, setReviewedId] = useState<string | null>(null);
   const [resumeError, setResumeError] = useState(false);
@@ -160,12 +166,30 @@ function LiveWorkspace({
     }
   };
 
-  if (modal === "setup" || modal === "onboarding" || modal === "night")
+  const rerun =
+    modal && typeof modal === "object" ? modal.repository : undefined;
+  if (rerun || modal === "setup" || modal === "onboarding" || modal === "night")
     return (
       <Connect
         {...connectProps}
         startAtGitHub={modal !== "setup"}
-        defaultPreset={modal === "night" ? "shift" : undefined}
+        onArchive={
+          archives.length
+            ? () => {
+                const latest = archives.reduce((a, b) =>
+                  (b.ended ?? b.created) > (a.ended ?? a.created) ? b : a,
+                );
+                setModal(null);
+                onRoute({
+                  sample: true,
+                  view: "report",
+                  shiftId: latest.shiftId,
+                });
+              }
+            : undefined
+        }
+        rerun={rerun}
+        defaultPreset={rerun || modal === "night" ? "shift" : undefined}
         mode="setup"
       />
     );
@@ -227,6 +251,7 @@ function LiveWorkspace({
           <RunPage
             api={api.connect.project}
             id={route.runId}
+            onFullSuite={(repository) => setModal({ repository })}
             onHistory={actions.onHistory}
           />
         ) : route.view === "home" && loading ? (

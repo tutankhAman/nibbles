@@ -1,6 +1,6 @@
 import { ProjectFields, ProjectReview, ProjectSummary } from "./projects";
 import { useState, useEffect, useRef, type ReactNode } from "react";
-import { ArrowLeft, CircleAlert } from "lucide-react";
+import { History, ArrowLeft, CircleAlert } from "lucide-react";
 import { SetupProgress, steps } from "./progress";
 import { Horizon } from "./horizon";
 import { Brand } from "../shell";
@@ -19,6 +19,8 @@ import {
 export * from "./model";
 
 export type SetupProps = SetupState & {
+  rerun?: string;
+  onArchive?: () => void;
   onProjectStarted?: (id: string) => void;
   projectApi?: import("./project").ProjectApi;
   notice?: ReactNode;
@@ -224,6 +226,16 @@ export function Setup(props: SetupProps) {
                 }
               />
             )
+          )}
+          {props.onArchive && (step === "github" || step === "repository") && (
+            <button
+              type="button"
+              className="setup-archive"
+              onClick={props.onArchive}
+            >
+              <History size={17} />
+              Review last archived result
+            </button>
           )}
         </div>
       </main>

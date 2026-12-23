@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffectEvent, useEffect, useRef, useState } from "react";
 import {
   suggested,
   type Project,
@@ -225,6 +225,12 @@ export function ProjectFields({
     inspect,
     cancel,
   } = useProjectRequest(api, initial, initialUrl, initialFile);
+  const rerun = state.rerun;
+  const discoverAgain = useEffectEvent(inspect);
+  useEffect(() => {
+    if (rerun && !initial && initialUrl === rerun)
+      discoverAgain("https://github.com/" + rerun);
+  }, [rerun, initial, initialUrl]);
   useEffect(() => {
     if (project && project.name !== initialUrl) onDiscovered(project.name);
   }, [project, initialUrl, onDiscovered]);

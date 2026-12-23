@@ -1,4 +1,6 @@
 import {
+  ChevronDown,
+  Lightbulb,
   ArrowUpRight,
   CircleCheck,
   CircleDashed,
@@ -170,11 +172,147 @@ function MutationActivity({
   );
 }
 
+function FailedTests({
+  api,
+  id,
+  index,
+  count,
+}: {
+  api?: ProjectApi;
+  id: string;
+  index: number;
+  count: number;
+}) {
+  const [limit, setLimit] = useState(20);
+  const { data, isError, refetch } = useQuery({
+    queryKey: ["project-failures", id, index],
+    queryFn: async ({ signal }) => {
+      const reply = await api?.({ action: "failures", id, index }, signal);
+      if (!reply || !("failures" in reply)) throw Error();
+      return reply;
+    },
+    retry: 1,
+  });
+  if (isError)
+    return <button onClick={() => void refetch()}>Retry loading tests</button>;
+  if (!data) return <p role="status">Loading failed tests…</p>;
+  if (!data.failures.length)
+    return (
+      <p>This run saved the failure count only. Test names are unavailable.</p>
+    );
+  return (
+    <div className="run-tests">
+      <h3>
+        Failed tests {data.replay && <small>Local replay · same commit</small>}
+      </h3>
+      <ul>
+        {data.failures.slice(0, limit).map((t, i) => (
+          <li key={i}>
+            <span>{t.name}</span>
+            <code>{t.file}</code>
+          </li>
+        ))}
+      </ul>
+      {data.failures.length > limit && (
+        <button onClick={() => setLimit(limit + 50)}>
+          Show more tests ({limit} of {data.failures.length})
+        </button>
+      )}
+      {data.failures.length < count && (
+        <p>
+          Only {data.failures.length} of {count} names were recorded.
+        </p>
+      )}
+    </div>
+  );
+}
+function Finding({
+  run,
+  index,
+  api,
+}: {
+  run: ProjectRun;
+  index: number;
+  api?: ProjectApi;
+}) {
+  const f = run.findings[index];
+  const [open, setOpen] = useState(false);
+  const Icon = outcomes.find((o) => o.key === f.outcome)!.icon;
+  const href =
+    "https://github.com/" +
+    run.name +
+    "/blob/" +
+    run.sha +
+    "/" +
+    f.file.split("/").map(encodeURIComponent).join("/") +
+    "#L" +
+    f.line;
+  return (
+    <details
+      className="run-finding"
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary>
+        <strong data-outcome={f.outcome}>
+          <Icon size={17} aria-hidden="true" />
+          {f.outcome}
+        </strong>
+        <code>
+          {f.file}:{f.line}
+        </code>
+        <span className="run-change">
+          <code>{f.before}</code> → <code>{f.after}</code>
+        </span>
+        <span className="run-count">
+          {f.failed
+            ? f.failed.toLocaleString() +
+              " " +
+              (f.failed === 1 ? "test failed" : "tests failed")
+            : f.outcome === "Inconclusive"
+              ? "Unverified"
+              : "Tests passed"}
+        </span>
+        <ChevronDown className="run-chevron" size={16} aria-hidden="true" />
+      </summary>
+      <div className="run-explanation">
+        <p>
+          {f.before === "<" || f.before === ">"
+            ? "The changed comparison includes the boundary value."
+            : f.before === "<=" || f.before === ">="
+              ? "The changed comparison excludes the boundary value."
+              : "The change reverses the equality check."}{" "}
+          {f.outcome === "Detected"
+            ? "The original code passed. This change caused an assertion to fail, so the suite caught the mutation."
+            : f.outcome === "Survived"
+              ? "The tests still passed with this change. Check whether the two expressions behave differently for valid inputs."
+              : "The runner could not verify a comparable result. A timeout, test error or change in the number of tests can cause this."}
+        </p>
+        <a target="_blank" href={href} rel="noreferrer">
+          View original line on GitHub <ArrowUpRight size={14} />
+        </a>
+        {f.advice && (
+          <p>
+            <b>Suggested regression test</b> · {f.advice}
+          </p>
+        )}
+        {open && f.failed > 0 && (
+          <FailedTests api={api} id={run.id} index={index} count={f.failed} />
+        )}
+      </div>
+    </details>
+  );
+}
+
 export function RunPage({
   id,
   api,
   onHistory,
-}: Props & { id: string; onHistory: () => void }) {
+  onFullSuite,
+}: Props & {
+  onFullSuite: (repo: string) => void;
+  id: string;
+  onHistory: () => void;
+}) {
   const [error, setError] = useState(false);
   const [filter, setFilter] = useState("All");
   const [limit, setLimit] = useState(50);
@@ -207,6 +345,7 @@ export function RunPage({
       .getElementById("project-findings")
       ?.scrollIntoView({ block: "start" });
   }
+  const timedOut = r.ended && r.activity === "Time limit reached";
   const elapsed = Math.max(0, (r.ended ?? Date.now()) - r.started);
   const count = (outcome: string) =>
     r.findings.filter((f) => f.outcome === outcome).length;
@@ -265,11 +404,21 @@ export function RunPage({
           title={
             r.state === "running"
               ? "Testing " + r.name.split("/").at(-1) + "."
-              : r.state === "partial"
-                ? "Partial results are available."
-                : "Shift " + r.state + "."
+              : timedOut && r.baseline?.clean
+                ? r.preset === "trial"
+                  ? "Trial time limit reached."
+                  : "Night shift time limit reached."
+                : r.state === "partial"
+                  ? "Partial results are available."
+                  : "Shift " + r.state + "."
           }
-          detail={r.activity}
+          detail={
+            timedOut && r.baseline?.clean
+              ? "Baseline passed across " +
+                r.baseline.suites +
+                " test files. Mutation testing stopped at the time limit."
+              : r.activity
+          }
           live={!r.ended}
           action={{ label: "View findings", icon: FileSearch }}
           onAction={() => showFindings("All")}
@@ -285,6 +434,20 @@ export function RunPage({
       </div>
       <div className="overview">
         <div className="ov-main">
+          {r.ended && (
+            <section className="ov-card run-upgrade">
+              <div>
+                <h2>Run the full suite</h2>
+                <p>
+                  Test the whole repository with up to six hours for mutation
+                  checks. Review the settings before starting.
+                </p>
+              </div>
+              <button onClick={() => onFullSuite(r.name)}>
+                Run full suite <ArrowUpRight size={16} />
+              </button>
+            </section>
+          )}
           <MutationActivity run={r} onOpen={() => showFindings("All")} />
           {r.notes.length > 0 && (
             <details className="ov-card run-notes">
@@ -329,8 +492,10 @@ export function RunPage({
             {r.missingReceipt && (
               <p>
                 {r.ended
-                  ? "A usage receipt is missing. Recorded tokens may be incomplete."
-                  : "Model usage pending or unavailable. Further model requests are on hold."}
+                  ? `Token usage is unconfirmed for request ${r.requests}. The total includes confirmed usage only.`
+                  : r.activity.startsWith("Muse Ember")
+                    ? "Waiting for model usage…"
+                    : "Usage unconfirmed. Further model requests are on hold."}
               </p>
             )}
           </section>
@@ -338,9 +503,14 @@ export function RunPage({
       </div>
       <section className="ov-card" id="project-findings" tabIndex={-1}>
         <h2>Findings</h2>
+        <p>
+          Each mutation changes one operator in an isolated copy. A detected
+          mutation means a test caught that change. Expand a row to see the
+          evidence.
+        </p>
         <div className="run-filters" role="group" aria-label="Filter mutations">
-          {["All", "Survived", "Detected", "Inconclusive", "Suggestions"].map(
-            (name) => (
+          {[...tiles, { key: "Suggestions", icon: Lightbulb }].map(
+            ({ key: name, icon: Icon }) => (
               <button
                 type="button"
                 className="shell-pill"
@@ -351,6 +521,7 @@ export function RunPage({
                   setLimit(50);
                 }}
               >
+                <Icon size={16} aria-hidden="true" />
                 {name}
                 {name === "Suggestions"
                   ? " · " + r.findings.filter((f) => f.advice).length
@@ -366,38 +537,8 @@ export function RunPage({
               : "No mutations recorded yet."}
           </p>
         )}
-        {entries.slice(0, limit).map(({ finding: f, index }) => (
-          <div className="run-finding" key={index}>
-            <strong data-outcome={f.outcome}>{f.outcome}</strong>{" "}
-            <a
-              href={
-                "https://github.com/" +
-                r.name +
-                "/blob/" +
-                r.sha +
-                "/" +
-                f.file.split("/").map(encodeURIComponent).join("/") +
-                "#L" +
-                f.line
-              }
-              rel="noreferrer"
-              target="_blank"
-            >
-              <code>
-                {f.file}:{f.line}
-              </code>
-            </a>{" "}
-            ·{" "}
-            <code>
-              {f.before} → {f.after}
-            </code>{" "}
-            · {f.failed} failed tests
-            {f.advice && (
-              <p>
-                <b>Suggested regression test</b> · {f.advice}
-              </p>
-            )}
-          </div>
+        {entries.slice(0, limit).map(({ index }) => (
+          <Finding key={index} index={index} api={api} run={r} />
         ))}
         {entries.length > limit && (
           <button className="shell-pill" onClick={() => setLimit(limit + 50)}>
