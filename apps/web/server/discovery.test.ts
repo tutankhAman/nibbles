@@ -70,3 +70,21 @@ test("mutation targets an imported source comparison, ignoring comments", () => 
     boundary(path, "// a == b\nconst size=(n:number)=>n >= 5"),
   ).toMatchObject({ line: 2, before: ">=", after: ">" });
 });
+
+import { testBindings } from "./discovery";
+test("only runtime bindings from the mutated file can be proposed", () => {
+  expect(
+    testBindings(
+      "tests/a.test.ts",
+      `import {read as get,type T} from "../src/a.js";import {other} from "./b";import type {C} from "../src/a";`,
+      "src/a.ts",
+    ),
+  ).toEqual(["get"]);
+  expect(
+    testBindings(
+      "a.spec.js",
+      'const {compute: f}=require("./a")',
+      "a/index.js",
+    ),
+  ).toEqual(["f"]);
+});

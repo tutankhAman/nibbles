@@ -178,3 +178,55 @@ export function related(test: string, source: string, paths: Set<string>) {
       }
   return [...result];
 }
+
+// Only call bindings the selected test already imports from the mutated module.
+export function testBindings(test: string, code: string, source: string) {
+  const result = new Set<string>();
+  const base = posix.dirname(test);
+  const target = source.replace(/\.[cm]?[jt]sx?$/, "");
+  const same = (path: string) => {
+    if (!path.startsWith(".")) return false;
+    const key = posix.join(base, path).replace(/\.[cm]?[jt]sx?$/, "");
+    return key === target || key + "/index" === target;
+  };
+  const ast = parse(code, {
+    sourceType: "unambiguous",
+    plugins: ["typescript", "jsx"],
+  });
+  for (const n of ast.program.body) {
+    if (
+      n.type === "ImportDeclaration" &&
+      n.importKind !== "type" &&
+      same(n.source.value)
+    ) {
+      for (const spec of n.specifiers) {
+        if (
+          spec.type === "ImportNamespaceSpecifier" ||
+          (spec.type === "ImportSpecifier" && spec.importKind === "type")
+        )
+          continue;
+        result.add(spec.local.name);
+      }
+    }
+    if (n.type === "VariableDeclaration")
+      for (const { init, id } of n.declarations) {
+        if (
+          init?.type !== "CallExpression" ||
+          init.callee.type !== "Identifier" ||
+          init.callee.name !== "require" ||
+          init.arguments[0]?.type !== "StringLiteral" ||
+          !same(init.arguments[0].value)
+        )
+          continue;
+        if (id.type === "Identifier") result.add(id.name);
+        if (id.type === "ObjectPattern")
+          for (const prop of id.properties)
+            if (
+              prop.type === "ObjectProperty" &&
+              prop.value.type === "Identifier"
+            )
+              result.add(prop.value.name);
+      }
+  }
+  return [...result].filter((x) => /^[a-zA-Z_$][\w$]*$/.test(x));
+}

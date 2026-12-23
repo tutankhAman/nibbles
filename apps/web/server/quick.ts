@@ -19,7 +19,13 @@ import {
   type ProjectApi,
   type TrialResult,
 } from "../src/setup/project";
-import { boundaries, Compatibility, discover, related } from "./discovery";
+import {
+  boundaries,
+  Compatibility,
+  discover,
+  related,
+  testBindings,
+} from "./discovery";
 
 const dockerFlags = [
   "--rm",
@@ -221,7 +227,23 @@ async function inspect(
 }
 
 export type Change = ReturnType<typeof boundaries>[number];
+export type DraftTest = { file: string; block: string; title: string };
+export type RepositoryLab = {
+  queue: AsyncGenerator<Change>;
+  test(change: Change): Promise<NonNullable<TrialResult["mutation"]>>;
+  context(
+    change: Change,
+  ): Promise<
+    | { file: string; tests: string; source: string; bindings: string[] }
+    | undefined
+  >;
+  verify(
+    change: Change,
+    draft: DraftTest,
+  ): Promise<"verified" | "original failed" | "mutation escaped">;
+};
 export type Investigation = {
+  workflow?: (lab: RepositoryLab) => Promise<void>;
   baseline: (base: TrialResult) => void;
   prioritize: (changes: Change[]) => Promise<Change[]>;
   finding: (
@@ -233,6 +255,7 @@ async function* candidates(
   s: Snapshot,
   file: string | null,
   signal: AbortSignal,
+  links: Map<string, string[]>,
 ) {
   const read = (path: string) =>
     command(s.repo, [...git, "show", s.project.sha + ":" + path], signal, 5000);
@@ -252,7 +275,12 @@ async function* candidates(
   for (const test of file ? [file] : s.project.tests) {
     signal.throwIfAborted();
     const source = await read(test).catch(() => "");
-    for (const path of related(test, source, s.paths)) yield* scan(path);
+    for (const path of related(test, source, s.paths)) {
+      const matches = links.get(path) ?? [];
+      matches.push(test);
+      links.set(path, matches);
+      yield* scan(path);
+    }
   }
   if (file === null)
     for (const path of s.paths) {
@@ -272,7 +300,7 @@ const install =
   "set -eu; cat > package.json; npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps --fetch-retries=1 --registry=https://registry.npmjs.org --cache=/tmp/npm";
 const harness = String.raw`
 const fs=require("node:fs"), cp=require("node:child_process");
-const {framework,mode,tests,change,pinned}=JSON.parse(fs.readFileSync(0,"utf8"));
+const {framework,mode,tests,change,pinned,draft}=JSON.parse(fs.readFileSync(0,"utf8"));
 cp.execFileSync("tar",["--no-same-owner","-xf","/source.tar"]);
 if(fs.existsSync("node_modules"))process.exit(3);
 if(pinned)fs.symlinkSync("/deps/node_modules","node_modules","dir");else{fs.mkdirSync("node_modules");for(const name of fs.readdirSync("/deps/node_modules"))fs.symlinkSync("/deps/node_modules/"+name,"node_modules/"+name);}
@@ -282,6 +310,10 @@ if(pinned){
  if(fs.existsSync("/deps/"+dir+"/node_modules"))cp.execFileSync("cp",["-a","/deps/"+dir+"/node_modules",dir+"/node_modules"]);
  }
  fs.writeFileSync("/tmp/nibbles.mjs","export default {test:{include:['pkgs/*/src/**/test.ts','pkgs/*/src/**/tests.ts','pkgs/tz/test/edge/*.test.ts'],isolate:false,pool:'forks'}}");
+}
+if(draft){
+ if(!tests.includes(draft.file)||!fs.lstatSync(draft.file).isFile())process.exit(7);
+ fs.appendFileSync(draft.file,draft.block);
 }
 if(change){
  const {file,offset,before,after}=change;
@@ -313,7 +345,9 @@ for(const suite of results){
 const failures=results.flatMap(x=>x.assertionResults??[]).filter(x=>x.status==="failed");
 const assertion=failures.some(t=>t.failureMessages?.some(m=>/AssertionError|expect\(|Expected:|toBe\(|toEqual\(/i.test(m)));
 const clean=attempted===tests.length && proc.status===0 && r.success && r.numFailedTests===0 && r.numPassedTests>0;
-console.log(JSON.stringify({failedTests,passed:r.numPassedTests,failed:r.numFailedTests,skipped:r.numPendingTests??0,suites:attempted,clean,detected:proc.status===1&&assertion&&r.numFailedTests>0}));
+const proposed=draft ? results.filter(x=>x.name.replace(/^\/work\//,"")===draft.file).flatMap(x=>x.assertionResults??[]).filter(t=>t.title===draft.title) : [];
+const proposal=proposed.length!==1?"absent":proposed[0].status==="passed"?"passed":proposed[0].status==="failed"&&proposed[0].failureMessages?.some(m=>/AssertionError|expect\(|Expected:|toEqual\(/i.test(m))?"assertion":"other";
+console.log(JSON.stringify({proposal,failedTests,passed:r.numPassedTests,failed:r.numFailedTests,skipped:r.numPendingTests??0,suites:attempted,clean,detected:proc.status===1&&assertion&&r.numFailedTests>0}));
 `;
 export async function trial(
   home: string,
@@ -382,7 +416,7 @@ export async function trial(
     message =
       "The test runner could not produce a report. Check framework configuration, dependencies and test selection.";
     signal.throwIfAborted();
-    const run = async (change?: Change) => {
+    const run = async (change?: Change, draft?: DraftTest) => {
       const raw = await container(
         [
           "--network",
@@ -413,6 +447,7 @@ export async function trial(
           mode: project.mode,
           pinned,
           tests,
+          draft,
           change,
         }),
       );
@@ -441,6 +476,7 @@ export async function trial(
         },
       );
       return r as {
+        proposal: string;
         failedTests: import("../src/setup/project").FailedTest[];
         passed: number;
         failed: number;
@@ -463,21 +499,57 @@ export async function trial(
     };
     agent?.baseline(result);
     if (base.clean && agent) {
-      const queue = candidates(s, file, signal);
-      let done = false;
-      while (!done) {
-        signal.throwIfAborted();
-        const batch: Change[] = [];
-        while (batch.length < 24) {
-          const item = await queue.next();
-          if (item.done) {
-            done = true;
-            break;
+      const links = new Map<string, string[]>();
+      const queue = candidates(s, file, signal, links);
+      const read = (path: string) =>
+        command(
+          s.repo,
+          [...git, "show", s.project.sha + ":" + path],
+          signal,
+          5000,
+        );
+      const lab: RepositoryLab = {
+        queue,
+        async context(change) {
+          for (const path of links.get(change.file) ?? []) {
+            const tests = await read(path);
+            let bindings: string[];
+            try {
+              bindings = testBindings(path, tests, change.file);
+            } catch {
+              continue;
+            }
+            if (!bindings.length) continue;
+            return {
+              file: path,
+              source: await read(change.file),
+              tests,
+              bindings,
+            };
           }
-          batch.push(item.value);
-        }
-        if (!batch.length) break;
-        for (const change of await agent.prioritize(batch)) {
+        },
+        async verify(change, draft) {
+          if (!tests.includes(draft.file)) throw Error();
+          const original = await run(undefined, draft);
+          if (
+            !original.clean ||
+            original.suites !== suites ||
+            original.skipped !== skipped ||
+            original.passed !== passed + 1 ||
+            original.proposal !== "passed"
+          )
+            return "original failed";
+          const mutated = await run(change, draft);
+          return mutated.suites === suites &&
+            mutated.skipped === skipped &&
+            mutated.passed === passed &&
+            mutated.failed === 1 &&
+            mutated.detected &&
+            mutated.proposal === "assertion"
+            ? "verified"
+            : "mutation escaped";
+        },
+        async test(change) {
           signal.throwIfAborted();
           progress("Mutation check");
           const { file, line, before, after } = change;
@@ -494,7 +566,7 @@ export async function trial(
                   ? "Detected"
                   : "Inconclusive"
               : "Inconclusive";
-          await agent.finding(change, {
+          return {
             file,
             line,
             before,
@@ -502,7 +574,27 @@ export async function trial(
             outcome,
             failed: next?.failed ?? 0,
             failedTests: next?.failedTests,
-          });
+          };
+        },
+      };
+      if (agent.workflow) await agent.workflow(lab);
+      else {
+        let done = false;
+        while (!done) {
+          signal.throwIfAborted();
+          const batch: Change[] = [];
+          while (batch.length < 24) {
+            const item = await queue.next();
+            if (item.done) {
+              done = true;
+              break;
+            }
+            batch.push(item.value);
+          }
+          if (!batch.length) break;
+          for (const change of await agent.prioritize(batch)) {
+            await agent.finding(change, await lab.test(change));
+          }
         }
       }
     }
