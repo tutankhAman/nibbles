@@ -79,8 +79,11 @@ export async function openRunner(
   let closing: Promise<void> | undefined;
   async function release() {
     try {
-      await rpc?.close();
-      await worker?.close();
+      try {
+        await rpc?.close();
+      } finally {
+        await worker?.close();
+      }
     } finally {
       try {
         await engine.close();
