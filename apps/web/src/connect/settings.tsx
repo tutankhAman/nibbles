@@ -64,8 +64,14 @@ export function Settings({
         <section aria-labelledby="connect-defaults">
           <div className="connect-settings-card">
             <h2 id="connect-defaults">Run defaults</h2>
-            <PresetFields state={state} />
-            <p>Local patches only · UTC · No pull requests</p>
+            {state.draft.repository && (
+              <p>{state.draft.repository} · Whole repository by default</p>
+            )}
+            <PresetFields
+              state={state}
+              repositoryScope={!!state.draft.repository}
+            />
+            <p>Local results only · UTC · No pull requests</p>
             <p>
               Changes apply to future runs. A short queue can finish well before
               its time limit.
@@ -99,7 +105,7 @@ export function Settings({
             Recheck providers
           </button>
         </div>
-        <CheckList state={state} />
+        <CheckList state={state} providersOnly={!!state.draft.repository} />
       </section>
     </div>
   );

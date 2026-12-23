@@ -4,11 +4,12 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const prefix = "bun --no-env-file dist/nibbles.js";
 
 type Props = {
+  runId?: string;
   id?: string;
   onClose: () => void;
 };
 
-export function CliDialog({ id, onClose }: Props) {
+export function CliDialog({ runId, id, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const [selection, setSelection] = useState("status");
@@ -16,13 +17,16 @@ export function CliDialog({ id, onClose }: Props) {
   const [copying, setCopying] = useState(false);
   const validId = id !== undefined && uuid.test(id) ? id : undefined;
   const operation = validId ? selection : "status";
-  const command = !validId
-    ? `${prefix} status`
-    : operation === "logs"
-      ? `${prefix} logs ${validId} --follow`
-      : operation === "report"
-        ? `${prefix} report ${validId} --markdown`
-        : `${prefix} status ${validId}`;
+  const command =
+    runId && uuid.test(runId)
+      ? `${prefix} project-report ${runId}`
+      : !validId
+        ? `${prefix} status`
+        : operation === "logs"
+          ? `${prefix} logs ${validId} --follow`
+          : operation === "report"
+            ? `${prefix} report ${validId} --markdown`
+            : `${prefix} status ${validId}`;
 
   useEffect(() => {
     const element = dialog.current;
@@ -67,7 +71,9 @@ export function CliDialog({ id, onClose }: Props) {
             disabled={!validId || copying}
             onChange={(event) => setSelection(event.currentTarget.value)}
           >
-            <option value="status">Status</option>
+            <option value="status">
+              {runId ? "Repository report (JSON)" : "Status"}
+            </option>
             {validId && <option value="logs">Follow logs</option>}
             {validId && <option value="report">Markdown report</option>}
           </select>

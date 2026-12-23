@@ -38,7 +38,7 @@ test("settings expose a local account, future scope, provider readiness and expl
     "Configure",
     "Sign out",
     "Open setup",
-    "Trial module",
+    "Agent focus",
     "isWithinInterval",
     "Omega",
     "Tirion",

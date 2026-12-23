@@ -22,6 +22,8 @@ export function setupSession(
   api: Api,
   mode: "setup" | "settings" | "launch",
   publish: (view: SessionView) => void,
+  startAtGitHub = false,
+  defaultPreset?: SetupDraft["preset"],
 ) {
   let view: SessionView = {
     draft: initialDraft,
@@ -67,9 +69,15 @@ export function setupSession(
       help: undefined,
       checks: { ...view.checks, [id]: { key, status: "running" } },
     });
-    let passed = false;
+    let passed = false,
+      baseline,
+      reason;
     try {
-      ({ passed } = await api.check(id, draft, controller.signal));
+      ({ passed, baseline, reason } = await api.check(
+        id,
+        draft,
+        controller.signal,
+      ));
     } catch {
       if (controller.signal.aborted) return;
     }
@@ -83,7 +91,7 @@ export function setupSession(
     update({
       checks: {
         ...view.checks,
-        [id]: { key, status: passed ? "passed" : "failed" },
+        [id]: { key, baseline, reason, status: passed ? "passed" : "failed" },
       },
     });
   }
@@ -98,7 +106,9 @@ export function setupSession(
     }
     update({ ...patch, draft, checks, help: undefined });
     if (disposed || mode === "launch") return;
-    for (const id of mode === "settings" ? checkIds : pendingChecks(view)) {
+    const ids =
+      mode === "settings" ? settingsChecks(draft) : pendingChecks(view);
+    for (const id of ids) {
       if (!view.checks[id]) void check(id, checkKey(id, draft), "run");
     }
   }
@@ -117,7 +127,9 @@ export function setupSession(
       if (controller.signal.aborted || version !== revision) return;
       if (mode !== "launch" && !draft && !account) {
         update({
-          draft: initialDraft,
+          draft: defaultPreset
+            ? { ...initialDraft, preset: defaultPreset }
+            : initialDraft,
           checkout,
           account,
           connected: true,
@@ -127,12 +139,22 @@ export function setupSession(
         if (view.refreshing === "failed") apply(view.draft);
         return;
       }
-      apply(draft ?? initialDraft, {
-        account,
-        checkout,
-        connected: true,
-        phase: "ready",
-      });
+      apply(
+        startAtGitHub
+          ? {
+              ...(draft ?? initialDraft),
+              preset: defaultPreset ?? draft?.preset ?? "trial",
+              step: "github",
+              editing: false,
+            }
+          : (draft ?? initialDraft),
+        {
+          account,
+          checkout,
+          connected: true,
+          phase: "ready",
+        },
+      );
     } catch {
       if (!controller.signal.aborted && version === revision)
         update({ phase: "error" });
@@ -175,7 +197,18 @@ export function setupSession(
     }): Promise<boolean> => {
       if (disposed) return false;
       try {
-        await api.save(draft, lifetime.signal);
+        // Checkouts are ephemeral. Re-discover the selected repository on resume.
+        const { selection, ...stored } = draft;
+        await api.save(
+          selection
+            ? {
+                ...stored,
+                step: draft.step === "github" ? "github" : "repository",
+                editing: false,
+              }
+            : stored,
+          lifetime.signal,
+        );
         if (disposed || version !== revision) return false;
         update({ saving: "saved" });
         return true;
@@ -213,9 +246,16 @@ export function setupSession(
     pending = undefined;
   }
 
+  function settingsChecks(draft: SetupDraft) {
+    return draft.repository
+      ? checkIds.filter(
+          (id) => id === "runner" || id === "omega" || id === "tirion",
+        )
+      : checkIds;
+  }
   function recheck() {
     if (disposed || mode !== "settings") return;
-    for (const id of checkIds) {
+    for (const id of settingsChecks(view.draft)) {
       if (checkStatus(view, id) !== "running")
         void check(id, checkKey(id, view.draft), "retry");
     }

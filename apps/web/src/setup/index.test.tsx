@@ -90,7 +90,19 @@ test("repository exposes the only personal fork, pinned test command and presets
     "differenceInDays",
   ])
     expect(text).toContain(item);
-  expect(html).toMatch(/type="search"/);
+  expect(html).not.toMatch(/type="search"/);
+  expect(text).toContain("Local checkout ready");
+  expect(button(html, "Continue")).not.toContain("disabled");
+  const missing = render({ ...props, checkout: false });
+  expect(missing).toContain("bun run nibbles prepare");
+  expect(missing).not.toContain("Local checkout ready");
+  expect(button(missing, "Recheck checkout")).not.toContain("disabled");
+  expect(
+    button(
+      render({ ...props, checkout: false, checkoutBusy: true }),
+      "Checking…",
+    ),
+  ).toContain("disabled");
   expect(button(render({ ...props, checkout: false }), "Continue")).toContain(
     "disabled",
   );

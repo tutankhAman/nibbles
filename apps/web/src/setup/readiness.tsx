@@ -67,9 +67,18 @@ function CheckRow({ state, id }: { state: SetupProps; id: CheckId }) {
           <span className="setup-optional">Optional</span>
         )}
         <span className="setup-check-status">{status}</span>
+        {state.checks[id]?.reason && (
+          <p className="setup-note">{state.checks[id]?.reason}</p>
+        )}
         {state.help === id && status === "failed" && (
           <p className="setup-note" role="status">
-            {guidance[id]}
+            {state.draft.selection && id === "baseline"
+              ? "Check Docker, public npm dependencies and the selected tests. Return to Repository to refresh an expired checkout."
+              : state.draft.selection && id === "github"
+                ? "Check GitHub CLI access and write permissions for this repository."
+                : state.draft.selection && id === "sonar"
+                  ? "Check the public SonarCloud project and analysis for this commit."
+                  : guidance[id]}
           </p>
         )}
       </div>
@@ -107,17 +116,32 @@ function CheckRow({ state, id }: { state: SetupProps; id: CheckId }) {
   );
 }
 
-export function CheckList({ state }: Pick<StepProps, "state">) {
+export function CheckList({
+  state,
+  providersOnly = false,
+}: Pick<StepProps, "state"> & { providersOnly?: boolean }) {
   return (
     <>
       <ul className="setup-check-list">
-        {checkIds.map((id) => (
-          <CheckRow key={id} id={id} state={state} />
-        ))}
+        {checkIds
+          .filter(
+            (id) =>
+              !providersOnly ||
+              id === "runner" ||
+              id === "omega" ||
+              id === "tirion",
+          )
+          .map((id) => (
+            <CheckRow key={id} id={id} state={state} />
+          ))}
       </ul>
       <p className="setup-note">
-        These checks use no model requests. The full Vitest suite runs in Docker
-        in UTC.
+        These checks use no model requests.{" "}
+        {providersOnly
+          ? "Open setup to check the repository, permissions and test suite."
+          : state.draft.selection
+            ? "The selected tests run in Docker in UTC."
+            : "The full Vitest suite runs in Docker in UTC."}
       </p>
     </>
   );

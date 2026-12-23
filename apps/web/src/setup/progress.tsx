@@ -23,14 +23,16 @@ export function SetupProgress({ step, onReturn }: SetupProgressProps) {
     <nav className="setup-rail" aria-label="Setup steps">
       <div className="setup-rail-heading">
         <span>Workspace setup</span>
-        <span className="setup-rail-count">Step {current + 1} of 4</span>
+        <span className="setup-rail-count">
+          Step {current + 1} of {steps.length}
+        </span>
       </div>
       <div
         className="setup-rail-track"
         role="progressbar"
         aria-label="Setup progress"
         aria-valuemin={1}
-        aria-valuemax={4}
+        aria-valuemax={steps.length}
         aria-valuenow={current + 1}
       >
         {steps.map((id, index) => (

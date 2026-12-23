@@ -1,4 +1,3 @@
-import { useState } from "react";
 import {
   GitBranch,
   GitFork,
@@ -11,9 +10,7 @@ import {
   Terminal,
   ChevronDown,
   KeyRound,
-  Search,
   ShieldCheck,
-  X,
 } from "lucide-react";
 import type { StepProps } from "./index";
 import { presetFor, modules } from "./model";
@@ -94,7 +91,10 @@ export function Account({ state, advance }: StepProps) {
   );
 }
 
-export function PresetFields({ state }: Pick<StepProps, "state">) {
+export function PresetFields({
+  state,
+  repositoryScope = false,
+}: Pick<StepProps, "state"> & { repositoryScope?: boolean }) {
   const { draft, onChange } = state;
   const { requestLimit, tokenLimit } = presetFor(draft);
   const choices = [
@@ -135,9 +135,9 @@ export function PresetFields({ state }: Pick<StepProps, "state">) {
           })}
         </div>
       </fieldset>
-      {draft.preset === "trial" ? (
+      {repositoryScope ? null : draft.preset === "trial" ? (
         <label className="setup-field">
-          <span>Trial module</span>
+          <span>Agent focus</span>
           <span className="setup-select">
             <select
               value={draft.module}
@@ -169,7 +169,8 @@ export function PresetFields({ state }: Pick<StepProps, "state">) {
           <span>{tokenLimit.toLocaleString("en-US")} tokens</span>
         </div>
         <div>
-          <ShieldCheck size={15} aria-hidden="true" /> Local patches only{" "}
+          <ShieldCheck size={15} aria-hidden="true" />{" "}
+          {repositoryScope ? "Local report only" : "Local patches only"}{" "}
           <span aria-hidden="true">·</span> UTC
         </div>
       </div>
@@ -178,51 +179,42 @@ export function PresetFields({ state }: Pick<StepProps, "state">) {
 }
 
 export function Repository({ state, advance }: StepProps) {
-  const [query, setQuery] = useState("");
-  const { checkout, draft } = state;
-  const matches = repository.toLowerCase().includes(query.trim().toLowerCase());
+  const { checkout, draft, connected, checkoutBusy, onReconnect } = state;
 
   return (
     <section className="setup-repository">
       <div className="setup-field">
-        <label htmlFor="setup-repository-search">Find a repository</label>
-        <div className="setup-search">
-          <Search size={17} aria-hidden="true" />
-          <input
-            id="setup-repository-search"
-            type="search"
-            autoComplete="off"
-            placeholder="Search by owner or name"
-            value={query}
-            onChange={(event) => setQuery(event.currentTarget.value)}
-          />
-          {query && (
+        <strong>Supported repository</strong>
+        <div className="setup-repository-card">
+          <GitFork size={20} aria-hidden="true" />
+          <div>
+            <strong>{repository}</strong>
+            <span>
+              <GitBranch size={14} aria-hidden="true" /> main ·{" "}
+              {checkout ? "Local checkout ready" : "Setup required"}
+            </span>
+          </div>
+          {checkout && <CircleCheck size={18} aria-hidden="true" />}
+        </div>
+        <p className="setup-note">
+          These agent presets use the pinned date-fns checkout.
+        </p>
+        {!checkout && (
+          <div className="setup-prepare" id="checkout-help">
+            <strong>Prepare the checkout to enable Continue</strong>
+            <p>
+              Start Docker, then run this command from the Nibbles project
+              folder. It downloads the pinned source and installs dependencies.
+            </p>
+            <code>bun run nibbles prepare</code>
             <button
               type="button"
-              aria-label="Clear search"
-              onClick={() => setQuery("")}
+              className="setup-secondary"
+              disabled={!connected || checkoutBusy}
+              onClick={onReconnect}
             >
-              <X size={16} />
+              {checkoutBusy ? "Checking…" : "Recheck checkout"}
             </button>
-          )}
-        </div>
-        {matches ? (
-          <div className="setup-repository-card">
-            <GitFork size={20} aria-hidden="true" />
-            <div>
-              <strong>{repository}</strong>
-              <span>
-                <GitBranch size={14} aria-hidden="true" /> main · Personal fork
-              </span>
-            </div>
-            <CircleCheck size={18} aria-hidden="true" />
-          </div>
-        ) : (
-          <div role="status">No matching repository. Try {repository}.</div>
-        )}
-        {!checkout && (
-          <div role="alert">
-            Local checkout not found. Check out {repository} to continue.
           </div>
         )}
       </div>
@@ -239,7 +231,8 @@ export function Repository({ state, advance }: StepProps) {
         <button
           type="button"
           className="setup-primary"
-          disabled={!state.connected || !matches || !checkout}
+          disabled={!connected || !checkout || checkoutBusy}
+          aria-describedby={!checkout ? "checkout-help" : undefined}
           onClick={() => advance(draft)}
         >
           Continue <ArrowRight size={17} aria-hidden="true" />

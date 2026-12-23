@@ -6,6 +6,7 @@ type Loaded = Account & { draft: SetupDraft | null };
 type Receipt = { shiftId: string; kind: "accepted" | "existing" | "conflict" };
 
 export type ConnectApi = {
+  project?: import("../setup/project").ProjectApi;
   load: (signal: AbortSignal) => Promise<Loaded>;
   account: (signal: AbortSignal) => Promise<Account>;
   save: (
@@ -16,7 +17,11 @@ export type ConnectApi = {
     id: CheckId,
     draft: SetupDraft,
     signal: AbortSignal,
-  ) => Promise<{ passed: boolean }>;
+  ) => Promise<{
+    passed: boolean;
+    baseline?: import("../setup/project").TrialResult;
+    reason?: string;
+  }>;
   preflight: (
     settings: LaunchSettings,
     signal: AbortSignal,
@@ -29,6 +34,9 @@ export type ConnectApi = {
 };
 
 export type ConnectProps = {
+  onProjectStarted?: (id: string) => void;
+  defaultPreset?: SetupDraft["preset"];
+  startAtGitHub?: boolean;
   mode: "setup" | "launch" | "settings";
   api: ConnectApi;
   onClose: () => void;
