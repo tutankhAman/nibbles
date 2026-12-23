@@ -137,6 +137,7 @@ export function setupService({
 }: Dependencies) {
   let generation = 0;
   const passedChecks = new Set<CheckId>();
+  const attempts = new Map<CheckId, symbol>();
   let scope = "",
     expires = 0;
   const scopeKey = (id: string, file: string | null, preset: string) =>
@@ -189,18 +190,19 @@ export function setupService({
     const input = parsed.data;
     switch (input.action) {
       case "launch": {
-        if (
-          !project ||
-          scope !== scopeKey(input.id, input.file, input.preset) ||
-          now() > expires ||
-          !["runner", "omega", "tirion", "baseline"].every((id) =>
+        const authorized = () =>
+          active() &&
+          !signal.aborted &&
+          scope === scopeKey(input.id, input.file, input.preset) &&
+          now() < expires &&
+          ["runner", "omega", "tirion", "baseline"].every((id) =>
             passedChecks.has(id as CheckId),
-          )
-        )
+          );
+        if (!project || !authorized())
           return {
             error: "Setup has changed or expired. Run the checks again.",
           };
-        return guarded(() => project(input, signal));
+        return guarded(() => project(input, signal, authorized));
       }
       case "failures":
       case "runs":
@@ -236,14 +238,23 @@ export function setupService({
           if (!project) invalid();
           const selection = draft.selection;
           const key = scopeKey(selection.id, selection.file, draft.preset);
-          if (scope !== key) {
+          if (scope !== key || now() >= expires) {
+            attempts.clear();
             scope = key;
             passedChecks.clear();
             expires = now() + 900000;
           }
           passedChecks.delete(id);
+          const attempt = Symbol(id);
+          attempts.set(id, attempt);
           const record = (passed: boolean) => {
-            if (passed && scope === key) passedChecks.add(id);
+            if (
+              attempts.get(id) !== attempt ||
+              scope !== key ||
+              now() >= expires
+            )
+              return { passed: false };
+            if (passed) passedChecks.add(id);
             return { passed };
           };
           if (id === "runner" || id === "omega" || id === "tirion")

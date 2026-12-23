@@ -32,8 +32,8 @@ export function dashboardService({
       ),
   });
   const setup = setupService({
-    project: quickChecks(home, toolchain, (id, command) =>
-      sendRunner(home, { op: "project", id, command }),
+    project: quickChecks(home, toolchain, (id, command, signal, authorized) =>
+      sendRunner(home, { op: "project", id, command }, signal, authorized),
     ),
     probes,
     load: () => loadDraft(home),

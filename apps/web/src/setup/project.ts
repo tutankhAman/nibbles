@@ -84,6 +84,7 @@ export type ProjectResponse =
 export type ProjectApi = (
   request: ProjectRequest,
   signal: AbortSignal,
+  authorized?: () => boolean,
 ) => Promise<ProjectResponse>;
 
 export type ProjectPreset = "trial" | "shift";

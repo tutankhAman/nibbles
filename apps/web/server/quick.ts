@@ -586,7 +586,12 @@ export async function trial(
 export function quickChecks(
   home: string,
   toolchain?: string,
-  control?: (id: string, command: "launch" | "stop") => Promise<unknown>,
+  control?: (
+    id: string,
+    command: "launch" | "stop",
+    signal: AbortSignal,
+    authorized?: () => boolean,
+  ) => Promise<unknown>,
 ): ProjectApi {
   let snapshot: Snapshot | undefined,
     busy = false,
@@ -602,12 +607,12 @@ export function quickChecks(
     clearTimeout(expiry);
     if (old) await rm(old.dir, { recursive: true, force: true });
   }
-  return async (request, abort) => {
+  return async (request, abort, authorized) => {
     if (request.action === "failures")
       return readFailures(home, request.id, request.index);
     if (request.action === "runs") return { runs: listRuns(home) };
     if (request.action === "run" || request.action === "stop") {
-      if (request.action === "stop") await control?.(request.id, "stop");
+      if (request.action === "stop") await control?.(request.id, "stop", abort);
       const run = readRun(home, request.id);
       return run ? { run } : { error: "Could not load this run." };
     }
@@ -750,7 +755,9 @@ export function quickChecks(
         await rename(source, dir);
         snapshot.dir = dir;
         try {
-          await control(id, "launch");
+          signal.throwIfAborted();
+          if (authorized && !authorized()) throw Error("Expired launch");
+          await control(id, "launch", signal, authorized);
         } catch {
           if (!readRun(home, id)) {
             await rename(dir, source);

@@ -329,4 +329,24 @@ test("a project launch requires current checks for the exact preset, snapshot an
   clock += 900001;
   expect(await request(launch)).toHaveProperty("error");
   expect(starts).toBe(1);
+  const check = (id: CheckId) => request({ action: "check", id, draft });
+  await check("runner");
+  expect(await request(launch)).toHaveProperty("error");
+  for (const id of required) await check(id);
+  expect(await request(launch)).toEqual({ started: id });
+  const stale = Promise.withResolvers<boolean>();
+  let first = true;
+  f.probes.check = async () => {
+    if (first) {
+      first = false;
+      return stale.promise;
+    }
+    return false;
+  };
+  const earlier = check("omega");
+  expect(await check("omega")).toEqual({ passed: false });
+  stale.resolve(true);
+  expect(await earlier).toEqual({ passed: false });
+  expect(await request(launch)).toHaveProperty("error");
+  expect(starts).toBe(2);
 });
