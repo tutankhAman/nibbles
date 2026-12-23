@@ -1,4 +1,4 @@
-import { readRun, listRuns, runDirectory } from "./run-store";
+import { readFailures, readRun, listRuns, runDirectory } from "./run-store";
 
 import { get } from "../../../packages/adapters/src/signals";
 import { prepare } from "../../../packages/adapters/src/host/cache";
@@ -301,10 +301,19 @@ const names=[...new Set(results.map(x=>x.name.replace(/^\/work\//,"")))];
 const attempted=names.filter(n=>tests.includes(n)).length;
 
 if(!attempted || names.length!==attempted || !r.numTotalTests)process.exit(6);
+const failedTests=[];
+for(const suite of results){
+ for(const t of suite.assertionResults??[]){
+  if(t.status==="failed" && failedTests.length<5000){
+   const name= t.fullName || [...(t.ancestorTitles??[]),t.title].join(" › ");
+   failedTests.push({file:suite.name.replace(/^\/work\//,""),name:String(name).slice(0,300)});
+  }
+ }
+}
 const failures=results.flatMap(x=>x.assertionResults??[]).filter(x=>x.status==="failed");
 const assertion=failures.some(t=>t.failureMessages?.some(m=>/AssertionError|expect\(|Expected:|toBe\(|toEqual\(/i.test(m)));
 const clean=attempted===tests.length && proc.status===0 && r.success && r.numFailedTests===0 && r.numPassedTests>0;
-console.log(JSON.stringify({passed:r.numPassedTests,failed:r.numFailedTests,skipped:r.numPendingTests??0,suites:attempted,clean,detected:proc.status===1&&assertion&&r.numFailedTests>0}));
+console.log(JSON.stringify({failedTests,passed:r.numPassedTests,failed:r.numFailedTests,skipped:r.numPendingTests??0,suites:attempted,clean,detected:proc.status===1&&assertion&&r.numFailedTests>0}));
 `;
 export async function trial(
   home: string,
@@ -414,7 +423,25 @@ export async function trial(
         )
       )
         throw Error();
+      if (
+        !Array.isArray(r.failedTests) ||
+        r.failedTests.length > Math.min(r.failed, 5000)
+      )
+        throw Error();
+      const allowed = new Set(tests);
+      r.failedTests = r.failedTests.map(
+        ({ name, file }: import("../src/setup/project").FailedTest) => {
+          if (
+            !allowed.has(file) ||
+            typeof name !== "string" ||
+            name.length > 300
+          )
+            throw Error();
+          return { file, name: name.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim() };
+        },
+      );
       return r as {
+        failedTests: import("../src/setup/project").FailedTest[];
         passed: number;
         failed: number;
         skipped: number;
@@ -474,6 +501,7 @@ export async function trial(
             after,
             outcome,
             failed: next?.failed ?? 0,
+            failedTests: next?.failedTests,
           });
         }
       }
@@ -507,6 +535,8 @@ export function quickChecks(
     if (old) await rm(old.dir, { recursive: true, force: true });
   }
   return async (request, abort) => {
+    if (request.action === "failures")
+      return readFailures(home, request.id, request.index);
     if (request.action === "runs") return { runs: listRuns(home) };
     if (request.action === "run" || request.action === "stop") {
       if (request.action === "stop") await control?.(request.id, "stop");

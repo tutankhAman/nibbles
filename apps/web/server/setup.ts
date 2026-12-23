@@ -60,6 +60,11 @@ const requestSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("runs"),
   }),
+  z.strictObject({
+    action: z.literal("failures"),
+    id: z.uuid(),
+    index: z.int().nonnegative(),
+  }),
   z.strictObject({ action: z.literal("run"), id: z.uuid() }),
   z.strictObject({ action: z.literal("stop"), id: z.uuid() }),
   z.strictObject({
@@ -197,6 +202,7 @@ export function setupService({
           };
         return guarded(() => project(input, signal));
       }
+      case "failures":
       case "runs":
       case "run":
       case "stop":

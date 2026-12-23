@@ -23,6 +23,7 @@ export type Project = {
   sources: number;
   mode?: string;
 };
+export type FailedTest = { file: string; name: string };
 export type TrialResult = {
   file: string | null;
   elapsed: number;
@@ -36,6 +37,7 @@ export type TrialResult = {
     line: number;
     before: string;
     after: string;
+    failedTests?: FailedTest[];
     outcome: "Detected" | "Survived" | "Inconclusive";
     failed: number;
   };
@@ -55,6 +57,7 @@ export type Stage = (typeof setupStages)[number] | (typeof testStages)[number];
 export type ProjectRequest =
   | { action: "launch"; id: string; file: string | null; preset: ProjectPreset }
   | { action: "run" | "stop"; id: string }
+  | { action: "failures"; id: string; index: number }
   | { action: "runs" }
   | { action: "progress"; job: string }
   | { action: "discover"; job?: string; url: string }
@@ -69,6 +72,7 @@ export type ProjectRequest =
   | { action: "repositories" };
 export type ProjectResponse =
   | { run: ProjectRun }
+  | { failures: FailedTest[]; replay: boolean }
   | { runs: ProjectRun[] }
   | { started: string }
   | { stage: Stage | null }

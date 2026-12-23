@@ -1,3 +1,4 @@
+import { AccountedRejection } from "../../../packages/contracts/src/rejection";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -7,6 +8,7 @@ import {
 } from "../../../packages/workflows/src/meta";
 import { trial, type Snapshot, type Change } from "../../web/server/quick";
 import {
+  saveFailures,
   saveRun,
   runDirectory,
   readRun,
@@ -103,6 +105,21 @@ export function projectWorker(
       run.activity = activity;
       saveRun(home, run);
     }
+    function recordUsage(tokens: {
+      inputTokens?: number;
+      outputTokens?: number;
+      totalTokens?: number;
+    }) {
+      const total =
+        tokens.totalTokens ??
+        (tokens.inputTokens !== undefined && tokens.outputTokens !== undefined
+          ? tokens.inputTokens + tokens.outputTokens
+          : undefined);
+      if (total !== undefined && Number.isSafeInteger(total)) {
+        run.missingReceipt = false;
+        run.tokens += total;
+      }
+    }
     async function ask(prompt: string) {
       if (
         run.missingReceipt ||
@@ -129,17 +146,13 @@ export function projectWorker(
           maxOutputTokens: 450,
           signal,
         });
-        const tokens = metaTokens(response.usage);
-        const total =
-          tokens.totalTokens ??
-          (tokens.inputTokens ?? 0) + (tokens.outputTokens ?? 0);
-        if (total > 0) {
-          run.missingReceipt = false;
-          run.tokens += total;
-        }
+        recordUsage(metaTokens(response.usage));
         if (typeof response.content === "string")
           return response.content.trim().slice(0, 1300);
-      } catch {
+      } catch (error) {
+        // A rejected answer may still carry valid billable usage.
+        if (error instanceof AccountedRejection && error.provider === "meta")
+          recordUsage(error.usage);
         signal.throwIfAborted();
       } finally {
         saveRun(home, run);
@@ -180,7 +193,9 @@ export function projectWorker(
                   .filter((i) => i < batch.length) ?? [];
               return [...new Set([...ids.map((i) => batch[i]), ...batch])];
             },
-            async finding(change, item) {
+            async finding(change, { failedTests, ...item }) {
+              if (failedTests?.length)
+                saveFailures(home, id, run.findings.length, failedTests);
               run.findings.push(item);
               publish("Checked " + run.findings.length + " mutations");
               if (

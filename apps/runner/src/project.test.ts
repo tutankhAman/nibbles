@@ -1,3 +1,5 @@
+import { AccountedRejection } from "../../../packages/contracts/src/rejection";
+import { readFailures } from "../../web/server/run-store";
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import {
@@ -173,6 +175,55 @@ test("a missing usage receipt prevents follow-up requests while preserving local
       state: "partial",
     });
     expect(readRun(home, id)?.findings).toHaveLength(1);
+    await worker.close();
+  } finally {
+    cleanup();
+  }
+});
+
+test("a rejected model answer can still have a receipt and failed assertions load separately", async () => {
+  const { home, id, cleanup } = fixture("trial");
+  try {
+    const failedTests = [{ file: "a.test.js", name: "checks equality" }];
+    const worker = projectWorker(home, "fake", {
+      provider: () => ({
+        generate: async () => {
+          throw new AccountedRejection("meta", { totalTokens: 18 });
+        },
+      }),
+      execute: async (_home, _snapshot, _file, _signal, _progress, agent) => {
+        agent!.baseline(base);
+        const change = {
+          file: "a.js",
+          line: 1,
+          before: ">",
+          after: ">=",
+          offset: 1,
+        };
+        await agent!.prioritize([change]);
+        await agent!.finding(change, {
+          ...change,
+          failed: 1,
+          outcome: "Detected",
+          failedTests,
+        });
+        return base;
+      },
+    });
+    worker.control(id, "launch");
+    for (let i = 0; i < 100 && worker.busy; i++) await Bun.sleep(1);
+    expect(readRun(home, id)).toMatchObject({
+      tokens: 18,
+      requests: 1,
+      state: "completed",
+      missingReceipt: false,
+      notes: [],
+    });
+    expect(readRun(home, id)!.findings[0].failedTests).toBeUndefined();
+    expect(readFailures(home, id, 0)).toEqual({
+      failures: failedTests,
+      replay: false,
+    });
     await worker.close();
   } finally {
     cleanup();
