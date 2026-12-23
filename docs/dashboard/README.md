@@ -28,14 +28,22 @@ Choose **Set up a run** to open the four steps.
 
 1. **GitHub** confirms the account detected by GitHub CLI.
 2. **Repository** accepts a GitHub repository URL, a recent repository from **My repositories**, or the suggested date-fns checkout. The default scope includes every eligible test file discovered across the repository. Choose one file to narrow the scope. Select **Trial** for up to five minutes and three model requests or **Night shift** for up to six hours and six requests. Projects need Vitest or Jest in the root package manifest. For custom projects, setup uses the default branch and npm registry dependencies with install scripts disabled. Browser and example folders are excluded.
-3. **Checks** verifies local runner and Omega readiness, Tirion configuration, baseline tests in Docker, GitHub write permission and public SonarCloud analysis for the checked-out commit. The last two are optional for local testing. Private repository names stay out of public analysis lookups. Setup makes no model requests.
+3. **Checks** verifies local runner and Omega readiness, Tirion configuration, baseline tests in Docker, GitHub write permission and public SonarCloud analysis for the checked-out commit. The last two are optional for local testing. Private repository names stay out of public analysis lookups. The Omega check executes an offline workflow with a checkpoint. The Tirion check reads CLI authentication and configuration. Neither check spends a model request.
 4. **Review** shows the checkout, scope and baseline results. Select **Start 5-minute trial** or **Start 6-hour night shift** to authorize model use. The dashboard opens the live run automatically. Before launch, the prepared checkout expires after 15 minutes of inactivity.
 
 ### Follow a repository run
 
-The runner owns the checkout after launch. It installs dependencies in Docker, reruns the baseline, then tests comparison changes in disposable offline containers. Muse Ember 1.1 receives file paths, line numbers and operators to prioritize the first set of changes and suggest regression cases for survivors. Suggestions need review. No model-generated code is executed or committed. When a model receipt is missing, the runner suspends further model calls and continues local tests.
+The trial and night shift use the same Omega workflow. The trial allows three requests across both providers. The night shift allows six. A shift may finish early. Neither preset guarantees exhaustive mutation coverage.
 
-You can close the browser or dashboard. Keep the local runner and Docker running and the computer awake. The run finishes when the queue is exhausted, the time limit is reached or you choose **End shift**. Stopping the runner interrupts the run. Recorded findings remain available under **Shifts**. Reopen the live page or choose **Export report** after completion. From the project root, `bun --no-env-file dist/nibbles.js project-report <run-id>` reads the same saved JSON.
+1. The runner prepares dependencies and checks the selected baseline in Docker. Omega’s planner asks Muse Ember 1.1 for a ranking focus. The scanner tests comparison changes in disposable offline containers.
+2. Omega’s investigator selects from surviving changes with a matching test import. Muse Ember receives repository and mutation metadata. A surviving mutation means the existing tests still pass after the change. Some changes are equivalent for valid inputs.
+3. For an eligible survivor, Omega delegates a proposed regression case to Tirion. **Only start a run if you can share the relevant source and test files with Tirion and its configured provider.** Oversized or credential-like context can prevent generation. The CLI has tools disabled and returns structured data. Nibbles renders a test using an existing imported binding and JSON arguments.
+4. The verifier requires one additional passing test on the original and a failure at that test’s assertion on the changed copy. A failed proposal can receive one repair if the remaining budget allows. The publisher exposes only verified snippets. Review and download them locally. No repository changes or pull requests are made.
+5. Open **Omega workflow** for handoffs and checkpoints. Expand a **Model usage** row for the provider receipt. Missing counts suspend further model calls while local checks continue. Older reports retain their original evidence. They cannot supply missing receipts or new verification records.
+
+You can close the browser or dashboard. Keep Docker running and the computer awake. On runner restart, an unfinished job with a valid checkpoint and time remaining rebuilds its baseline, restores Omega and skips recorded mutations. Time spent offline still counts. An interrupted provider request without a receipt is held. Choose **End shift** to stop the run permanently.
+
+Reopen **Shifts** to view the report or select **Export report** after completion. From the project root, `bun --no-env-file dist/nibbles.js project-report <run-id>` reads the same saved JSON.
 
 ### Advanced date-fns agent presets
 
