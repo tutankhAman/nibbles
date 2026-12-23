@@ -31,7 +31,7 @@ export function Pair({ onPair, onSample, expired }: PairProps) {
     const field = input.current;
     if (!field || request.current) return;
 
-    const code = field.value.trim();
+    const code = field.value.trim().replace(/^Pairing code\s*·\s*/i, "");
     field.value = "";
 
     if (!/^[0-9a-f]{32}$/.test(code)) {
@@ -71,10 +71,11 @@ export function Pair({ onPair, onSample, expired }: PairProps) {
           <div className="pair-tile" aria-hidden="true">
             <Terminal size={25} strokeWidth={1.8} />
           </div>
-          <h1 id="pair-title">Pair your dashboard</h1>
+          <h1 id="pair-title">Pair your live runner</h1>
           <p className="pair-intro" id="pair-instructions">
-            Paste the code from the terminal running{" "}
-            <code>nibbles dashboard</code>. Press Enter there for a new code.
+            In the terminal running <code>nibbles dashboard</code>, copy the{" "}
+            <strong>Pairing code</strong> line and paste it below. Each code
+            works once for two minutes.
           </p>
           {expired && (
             <p className="pair-expired" role="status">
@@ -94,7 +95,7 @@ export function Pair({ onPair, onSample, expired }: PairProps) {
                 autoComplete="off"
                 autoCapitalize="none"
                 spellCheck={false}
-                placeholder="Paste your code"
+                placeholder="Paste the code or the entire line"
                 disabled={pending}
                 aria-invalid={Boolean(error)}
                 aria-describedby={
@@ -115,6 +116,10 @@ export function Pair({ onPair, onSample, expired }: PairProps) {
               <ArrowUpRight size={19} strokeWidth={2} aria-hidden="true" />
             </button>
           </form>
+          <p className="pair-help">
+            Need a new code? Press <kbd>Enter</kbd> in the dashboard terminal.
+            Pairing enables live controls. It won’t start a shift.
+          </p>
           <div className="pair-footer">
             <button
               className="pair-sample"
@@ -122,10 +127,10 @@ export function Pair({ onPair, onSample, expired }: PairProps) {
               onClick={onSample}
               disabled={pending}
             >
-              Explore sample report
+              View archived report
               <ArrowUpRight size={15} strokeWidth={1.8} aria-hidden="true" />
             </button>
-            <span className="pair-readonly">Read only</span>
+            <span className="pair-readonly">No code needed</span>
           </div>
         </section>
       </main>

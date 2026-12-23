@@ -45,6 +45,7 @@ test("only blank lines renew a terminal code, and abort removes the listener", a
   terminal.stdin.write("\n");
   expect(issued()).toBe(2);
   expect(printed).toContain("Dashboard · http://127.0.0.1:3210/\n");
+  expect(printed).toContain("Live controls · http://127.0.0.1:3210/pair\n");
   expect(printed).toContain("Pairing code · 2\n");
   controller.abort();
   terminal.stdin.write("\n");
