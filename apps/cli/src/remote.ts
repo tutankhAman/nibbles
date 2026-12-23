@@ -34,7 +34,7 @@ type Io = {
 };
 type CommandRequest = Exclude<
   RequestData,
-  { op: "report" | "findings" | "proof" }
+  { op: "project" | "report" | "findings" | "proof" }
 >;
 export const remoteHelp = [
   "  health | status [id] | history",

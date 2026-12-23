@@ -39,6 +39,16 @@ async function main(args: string[]) {
       out: (line) => console.log(line),
       progress: (line) => console.error(line),
     };
+    if (command === "project-report") {
+      const { readRun } = await import("../../web/server/run-store");
+      const run = args.length === 2 ? readRun(io.dataRoot, args[1]) : undefined;
+      if (!run) {
+        io.progress("Expected project-report <repository run ID>");
+        return 1;
+      }
+      io.out(JSON.stringify(run));
+      return 0;
+    }
     if (clients.has(command)) return await remote(args, io);
     if (command === "dashboard") {
       const { dashboard } = await import("./dashboard");

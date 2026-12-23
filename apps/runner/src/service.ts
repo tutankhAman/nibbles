@@ -1,3 +1,4 @@
+import { projectWorker } from "./project";
 import { join } from "node:path";
 import { ensureDirectory, location } from "../../../packages/storage/src/owner";
 import { openRunnerVault, vaultDiagnostic } from "./vault";
@@ -11,9 +12,19 @@ async function dispatch(
   engine: Engine,
   req: RequestData,
   read: ReturnType<typeof createReportReader>,
+  worker?: ReturnType<typeof projectWorker>,
 ) {
   const q = engine.queue;
   switch (req.op) {
+    case "project": {
+      if (
+        !worker ||
+        !engine.ready ||
+        (req.command === "launch" && q.status()?.ended === null)
+      )
+        throw new RunnerError("unavailable");
+      return worker.control(req.id, req.command);
+    }
     case "health":
       return { live: true, ready: engine.ready, pid: process.pid };
     case "checks":
@@ -31,6 +42,7 @@ async function dispatch(
     case "events":
       return q.events(req.shiftId, req.after, req.limit);
     case "start":
+      if (worker?.busy) throw new RunnerError("unavailable");
       if (req.plan.output !== "local" && !engine.publishing)
         throw new RunnerError("invalid");
       return engine.start(req.key, req.plan);
@@ -47,16 +59,22 @@ async function dispatch(
   }
 }
 
-export async function openRunner(home: string, machine: Machine) {
+export async function openRunner(
+  home: string,
+  machine: Machine,
+  projectKey?: string,
+) {
   const root = location(home);
   ensureDirectory(root);
   const vault = openRunnerVault(join(root, "state"));
   const engine = new Engine(vault, machine);
+  let worker: ReturnType<typeof projectWorker> | undefined;
   let rpc: ReturnType<typeof serveRunner> | undefined;
   let closing: Promise<void> | undefined;
   async function release() {
     try {
       await rpc?.close();
+      await worker?.close();
     } finally {
       try {
         await engine.close();
@@ -67,7 +85,8 @@ export async function openRunner(home: string, machine: Machine) {
   }
   try {
     const read = createReportReader(engine.queue, vault);
-    rpc = serveRunner(root, (req) => dispatch(engine, req, read));
+    if (projectKey) worker = projectWorker(root, projectKey);
+    rpc = serveRunner(root, (req) => dispatch(engine, req, read, worker));
     await engine.boot();
     return {
       ready: () => engine.ready,
@@ -93,6 +112,7 @@ async function run(io: IO) {
   const service = await openRunner(
     io.dataRoot,
     driver(io.dataRoot, io.toolchain, key),
+    key,
   );
   const stop = Promise.withResolvers<void>();
   const check = setInterval(() => {

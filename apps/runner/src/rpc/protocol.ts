@@ -50,6 +50,11 @@ const count = z.int().nonnegative();
 const { shiftId, jobId: key } = eventSchema.shape;
 const commands = z.enum(["pause", "resume", "end"]);
 const request = z.discriminatedUnion("op", [
+  z.strictObject({
+    op: z.literal("project"),
+    id: z.uuid(),
+    command: z.enum(["launch", "stop"]),
+  }),
   z.strictObject({ op: z.literal("health") }),
   z.strictObject({ op: z.literal("status"), shiftId: shiftId.optional() }),
   z.strictObject({ op: z.literal("checks"), shiftId }),
@@ -173,6 +178,7 @@ const status = snapshot
   })
   .refine((s) => !s.latest || s.latest.shiftId === s.shiftId);
 const replies = {
+  project: z.strictObject({ id: z.uuid() }),
   health: z.strictObject({
     live: z.boolean(),
     ready: z.boolean(),
