@@ -25,7 +25,10 @@ type Account = { login: string; canList: boolean };
 type Options = {
   home: string;
   toolchain: string;
-  health: (s: AbortSignal) => Promise<{ live: boolean; ready: boolean }>;
+  health: (
+    s: AbortSignal,
+    omega?: boolean,
+  ) => Promise<{ live: boolean; ready: boolean }>;
 };
 type Dependencies = {
   exec: Execute;
@@ -215,8 +218,8 @@ export function machineProbes(
     return true;
   }
 
-  async function live(s: AbortSignal): Promise<boolean> {
-    return serviceSchema.safeParse(await health(s)).success;
+  async function live(s: AbortSignal, omega: boolean): Promise<boolean> {
+    return serviceSchema.safeParse(await health(s, omega)).success;
   }
 
   function check(
@@ -229,7 +232,7 @@ export function machineProbes(
       switch (id) {
         case "runner":
         case "omega":
-          return live(s);
+          return live(s, id === "omega");
         case "github":
           return github(login, s);
         case "baseline":

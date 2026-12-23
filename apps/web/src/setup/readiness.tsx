@@ -23,7 +23,7 @@ import { repository } from "./selection";
 
 const checkNames: Record<CheckId, string> = {
   runner: "Local runner",
-  omega: "Omega model",
+  omega: "Omega workflow",
   tirion: "Tirion",
   baseline: "Baseline tests",
   github: "GitHub PR permission",
@@ -67,6 +67,17 @@ function CheckRow({ state, id }: { state: SetupProps; id: CheckId }) {
           <span className="setup-optional">Optional</span>
         )}
         <span className="setup-check-status">{status}</span>
+        {id === "omega" && (
+          <p className="setup-note">
+            Offline agent handoff and checkpoint check. No paid request.
+          </p>
+        )}
+        {id === "tirion" && (
+          <p className="setup-note">
+            CLI sign-in and model settings. Test generation starts only for
+            eligible survivors.
+          </p>
+        )}
         {state.checks[id]?.reason && (
           <p className="setup-note">{state.checks[id]?.reason}</p>
         )}

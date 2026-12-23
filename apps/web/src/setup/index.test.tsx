@@ -115,7 +115,7 @@ test("checks offer named repairs while only required failures block review", () 
   const html = render(props);
   for (const name of [
     "Local runner",
-    "Omega model",
+    "Omega workflow",
     "Tirion",
     "Baseline tests",
     "GitHub",

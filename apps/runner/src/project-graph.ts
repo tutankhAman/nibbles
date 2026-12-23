@@ -419,3 +419,46 @@ export function projectGraph(
   }
   return { workflow, event, save };
 }
+
+// Exercise the same SDK graph and checkpoint callback without a provider request,
+// a repository checkout, or any writes to the user's shift history.
+export async function omegaReady(): Promise<boolean> {
+  const ref = digest("readiness");
+  let saved = false;
+  try {
+    const result = await runTrialGraph(
+      "offline readiness",
+      crypto.randomUUID(),
+      {
+        id: "offline",
+        supports: ["text"],
+        async generate({ agent }) {
+          return { content: agent.id === "planner" ? "comparison" : "NONE" };
+        },
+      },
+      {
+        async scan() {
+          return { ref, candidates: [] };
+        },
+        async engineer() {
+          return ref;
+        },
+        async verify() {
+          return ref;
+        },
+        async publish() {
+          return ref;
+        },
+      },
+      {
+        signal: AbortSignal.timeout(4000),
+        onCheckpoint(cp) {
+          if (cp.completedNodeIds.includes("publish")) saved = true;
+        },
+      },
+    );
+    return result.status === "succeeded" && result.ref === ref && saved;
+  } catch {
+    return false;
+  }
+}

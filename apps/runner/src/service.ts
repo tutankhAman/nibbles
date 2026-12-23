@@ -1,3 +1,4 @@
+import { omegaReady } from "./project-graph";
 import { projectWorker } from "./project";
 import { join } from "node:path";
 import { ensureDirectory, location } from "../../../packages/storage/src/owner";
@@ -26,7 +27,12 @@ async function dispatch(
       return worker.control(req.id, req.command);
     }
     case "health":
-      return { live: true, ready: engine.ready, pid: process.pid };
+      return {
+        live: true,
+        ready:
+          engine.ready && (!req.omega || (!!worker && (await omegaReady()))),
+        pid: process.pid,
+      };
     case "checks":
       return recordedChecks(engine.vault, q, req.shiftId);
     case "report":

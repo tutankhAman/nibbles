@@ -491,7 +491,7 @@ test.describe("Guided setup with simulated checks", () => {
     await step(page, 3);
     for (const name of [
       "Local runner",
-      "Omega model",
+      "Omega workflow",
       "Tirion",
       "Baseline tests",
       "GitHub PR permission",

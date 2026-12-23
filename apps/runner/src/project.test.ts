@@ -330,3 +330,8 @@ for (const preset of ["trial", "shift"] as const)
       }
     },
   );
+
+test("offline readiness exercises the actual Omega workflow", async () => {
+  const { omegaReady } = await import("./project-graph");
+  expect(await omegaReady()).toBe(true);
+});

@@ -24,7 +24,12 @@ export function dashboardService({
   const probes = machineProbes({
     home,
     toolchain,
-    health: (signal) => sendRunner(home, { op: "health" }, signal),
+    health: (signal, omega) =>
+      sendRunner(
+        home,
+        omega ? { op: "health", omega: true } : { op: "health" },
+        signal,
+      ),
   });
   const setup = setupService({
     project: quickChecks(home, toolchain, (id, command) =>
