@@ -53,7 +53,7 @@ function words(html: string) {
 test("four guided steps share a heading, active indicator and draft exit", () => {
   for (const step of ["github", "repository", "checks", "review"] as const) {
     const html = render(fixture(step));
-    expect(html).toContain("Nibbles");
+    expect(html).toContain("nibbles");
     expect(html.match(/aria-current="step"/g)).toHaveLength(1);
     expect(html).toMatch(/<h1\b[^>]*tab[Ii]ndex="-1"/);
     expect(words(html)).toContain("Save and exit");

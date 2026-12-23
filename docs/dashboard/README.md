@@ -1,43 +1,89 @@
 # Follow a shift from the browser
 
-Build once from the checkout root with Bun 1.5.0. Open a terminal on the same machine as the runner.
+From the checkout root on macOS or Linux, run these commands in a terminal.
 
 ```sh
 bun install --frozen-lockfile
-bun run build
-bun --no-env-file dist/nibbles.js dashboard
+bun run dashboard
 ```
 
-Open the address printed in the terminal. The default is `http://127.0.0.1:4318/`. Use `dashboard --port 0` for a free port. The dashboard opens the latest archived shift without a code. Select **Connect live runner** or open `/pair` for live controls. After pairing, **Shifts** lists archived and local work together.
+The command builds the dashboard and opens a connected browser tab. The first launch opens setup. Returning users see their workspace. Connecting does not start a shift.
 
-### Archived shifts
+| Goal | Action |
+| --- | --- |
+| Browse recorded reports | Open [the local dashboard](http://127.0.0.1:4318/) without pairing, or select **Shifts** after pairing. |
+| Connect manually | Open [the pairing page](http://127.0.0.1:4318/pair) and follow the steps below. |
+| Skip automatic browser launch | Run `NIBBLES_NO_OPEN=1 bun run dashboard`. |
+| Choose a browser on macOS | Run `NIBBLES_BROWSER=Safari bun run dashboard`. |
+| Use a free port | Run `bun run dashboard --port 0` and use the address printed in the terminal. |
 
-The build verifies the overnight, held-request and restart exports and includes the two shorter recordings. Archived rows open read-only reports, findings and timelines. No archive is written into the runner database. The separate cleanup receipt annotates the overnight report without changing its original status or duration.
+The default address `http://localhost:4318/` redirects to `http://127.0.0.1:4318/` so both use the same paired session.
 
-## Pair with the local runner
+## Archived shifts
 
-1. [Prepare the checkout and start the runner](../../README.md#run-an-independent-shift) in a separate terminal. Use the same private `NIBBLES_HOME` for both processes. Only the runner needs the model credentials.
-2. Copy the **Pairing code** line from the dashboard terminal and paste it into **Pairing code**. Select **Pair dashboard**. It works once for two minutes. Press Enter in the dashboard terminal to issue a fresh code after a reload. Keep codes out of links, screenshots and recordings.
+The dashboard verifies the overnight, held-request and restart exports during the build. Each archive opens a read-only report with findings and a timeline. The dashboard reads the separate cleanup receipt without changing the original status, duration or runner database.
+
+## Connect to the dashboard
+
+1. Use the same private `NIBBLES_HOME` for the terminal, dashboard and runner. Pairing and setup work before the runner starts.
+2. Use the automatically opened tab. If you are using an unpaired browser or automatic connection failed, open `/pair`. Press Enter in the dashboard terminal for a fresh **Pairing code**. Paste the line and select **Pair dashboard**. Each code works once for two minutes. Keep codes out of links, screenshots and recordings.
 3. If a shift is running, select **View live shift**. Otherwise choose **Connect repository** or open the repository menu to edit setup. Stopping the dashboard with Ctrl+C leaves the runner working.
+
+The launcher opens a private temporary HTML file. It submits a single-use ticket directly to the local dashboard. The ticket expires after two minutes and never appears in the URL. Reloads and new tabs in the same browser profile resume a valid session using an HttpOnly cookie and a separate origin-specific CSRF value in local storage. Both are required. On a fixed port, each paired browser profile reconnects after restarts using the same `NIBBLES_HOME`. The dashboard keeps only hashed browser credentials in a private file, remembers up to 32 profiles per port and renews trust for a year on return. Sign out to revoke the current profile. Clearing site data, switching profiles or changing ports requires a new connection. Temporary ports (`--port 0`) keep sessions in memory for at most 12 hours. Browsers that block storage may require pairing after a refresh. Your saved provider key stays in the OS keychain.
 
 ![A completed two-function shift with six gaps, two verified tests and four remaining items](home.png)
 
 ## Choose the work
 
-Choose **Set up a run** to open the four steps.
+First-time users enter setup after pairing. Reopen it through **Settings** or run `bun run setup`. Both interfaces share provider settings and the last repository. Returning to an unfinished verification requires a fresh checkout and checks. You can exit to the dashboard without launching.
 
-1. **GitHub** confirms the account detected by GitHub CLI.
-2. **Repository** accepts a GitHub repository URL, a recent repository from **My repositories**, or the suggested date-fns checkout. The default scope includes every eligible test file discovered across the repository. Choose one file to narrow the scope. Select **Trial** for up to five minutes and three model requests or **Night shift** for up to six hours and six requests. Projects need Vitest or Jest in the root package manifest. For custom projects, setup uses the default branch and npm registry dependencies with install scripts disabled. Browser and example folders are excluded.
-3. **Checks** verifies local runner and Omega readiness, Tirion configuration, baseline tests in Docker, GitHub write permission and public SonarCloud analysis for the checked-out commit. The last two are optional for local testing. Private repository names stay out of public analysis lookups. The Omega check executes an offline workflow with a checkpoint. The Tirion check reads CLI authentication and configuration. Neither check spends a model request.
-4. **Review** shows the checkout, scope and baseline results. Select **Start 5-minute trial** or **Start 6-hour night shift** to authorize model use. The dashboard opens the live run automatically. Before launch, the prepared checkout expires after 15 minutes of inactivity.
+1. **Environment** checks Git, Bun, Node.js, Docker, GitHub CLI, the selected provider and the runner. `bun run nibbles doctor` reports the same diagnostics. Download the pinned Docker image if necessary. Other system installations remain under your control.
+2. **AI provider** accepts a provider, API key and exact model ID. Select **Save and test connection** to make a small, potentially billable JSON request. The model must return usable text and token counts. Start the local runner when ready. Starting it can resume unfinished work and model requests.
+3. **Repository** accepts a GitHub URL, a recent repository, the suggested date-fns project or an absolute path to a local Git checkout. Local runs use committed HEAD. Commit changes before testing them. Custom GitHub projects use the default branch. Projects need a root package manifest with Vitest or Jest and compatible public npm dependencies. The install disables lifecycle scripts. Browser and example folders are excluded. The default includes all eligible test files. The dashboard can narrow the scope to one file.
+4. **Verification** checks runner health, an offline Omega handoff, credentials for tested agent models (or the legacy Tirion CLI), baseline tests in Docker, GitHub write permission and public SonarQube analysis. The last two are optional and skipped for local repositories. Private repositories are excluded from public analysis lookups.
+5. **First run** reviews the checkout, model assignments, baseline and budget. Select **Start 5-minute trial** or **Start 6-hour night shift** to authorize model use and open live progress. Checkout and verification are temporary. Refresh the checkout after expiry or settings changes.
+
+### Manage models
+
+Use **Settings → AI providers** or these commands. The list shows profile IDs. Leave out the ID for interactive selection.
+
+```sh
+bun run nibbles config
+bun run nibbles providers
+bun run nibbles providers add
+bun run nibbles providers test
+bun run nibbles providers use
+bun run nibbles providers edit
+bun run nibbles providers assign
+bun run nibbles providers remove
+bun run nibbles run
+```
+
+One default model covers planning, investigation, engineering and repair. **Agent configuration** can assign any tested profile to each role. To use two models from one vendor, add two profiles. Changing defaults affects future runs. A private checkpoint preserves the original assignments through restarts. End work using a credential before deleting or replacing it. Verification and publishing run locally.
+
+| Preset | Optional environment source |
+| --- | --- |
+| OpenAI | `OPENAI_API_KEY` |
+| Anthropic (Claude) | `ANTHROPIC_API_KEY` |
+| Google Gemini | `GEMINI_API_KEY` |
+| Meta | `OMEGA_MODEL_API_KEY` |
+| OpenRouter | `OPENROUTER_API_KEY` |
+| Groq | `GROQ_API_KEY` |
+| Mistral | `MISTRAL_API_KEY` |
+| Ollama | Local server on port 11434, optional key |
+| Custom endpoint | Enter a key directly or choose no authentication |
+
+Enter each provider key once. The dashboard and CLI reuse it from the OS keychain after restarts under the same OS account and `NIBBLES_HOME`. Changing the endpoint or authentication method requires a new credential. Each browser profile needs its own initial connection for live controls. If the keychain is unavailable, unlock it or use a preset environment variable. Leave the key field empty to use a preset variable on a new profile. Keep `.env.local` private. Start both processes with the same environment and restart the runner when idle after changing environment variables. With only the legacy Meta variable and no saved profiles, Nibbles keeps the original Meta and Tirion workflow.
+
+Custom endpoints accept Chat Completions, OpenAI Responses or Anthropic Messages. Supply a base URL without the operation suffix, for example `https://gateway.example/v1` for Chat Completions. Choose bearer, `x-api-key` or no authentication. HTTPS is required except for loopback HTTP. Redirects are refused. An endpoint change requires a new credential when using authentication. Keep secrets out of model names, URLs and display names.
 
 ### Follow a repository run
 
-The trial and night shift use the same Omega workflow. The trial allows three requests across both providers. The night shift allows six. A shift may finish early. Neither preset guarantees exhaustive mutation coverage.
+The trial and night shift use the same Omega workflow. The trial allows three requests across all roles. The night shift allows six. A shift may finish early. Neither preset guarantees exhaustive mutation coverage.
 
-1. The runner prepares dependencies and checks the selected baseline in Docker. Omega’s planner asks Muse Ember 1.1 for a ranking focus. The scanner tests comparison changes in disposable offline containers.
-2. Omega’s investigator selects from surviving changes with a matching test import. Muse Ember receives repository and mutation metadata. A surviving mutation means the existing tests still pass after the change. Some changes are equivalent for valid inputs.
-3. For an eligible survivor, Omega delegates a proposed regression case to Tirion. **Only start a run if you can share the relevant source and test files with Tirion and its configured provider.** Oversized or credential-like context can prevent generation. The CLI has tools disabled and returns structured data. Nibbles renders a test using an existing imported binding and JSON arguments.
+1. The runner prepares dependencies and checks the selected baseline in Docker. Omega’s planner asks its model for a ranking focus. The scanner tests comparison changes in disposable offline containers.
+2. Omega’s investigator selects from surviving changes with a matching test import. The selected models receive repository and mutation metadata. A surviving mutation means the existing tests still pass after the change. Some changes are equivalent for valid inputs.
+3. For an eligible survivor, Omega requests a regression case from the engineer. **Only start a run if you can share the relevant source and tests with the assigned engineering and repair providers.** Oversized or credential-like context can prevent generation. Nibbles accepts only structured proposal data. Nibbles renders a test using an existing imported binding and JSON arguments.
 4. The verifier requires one additional passing test on the original and a failure at that test’s assertion on the changed copy. A failed proposal can receive one repair if the remaining budget allows. The publisher exposes only verified snippets. Review and download them locally. No repository changes or pull requests are made.
 5. Open **Omega workflow** for handoffs and checkpoints. Expand a **Model usage** row for the provider receipt. Missing counts suspend further model calls while local checks continue. Older reports retain their original evidence. They cannot supply missing receipts or new verification records.
 
@@ -47,7 +93,7 @@ Reopen **Shifts** to view the report or select **Export report** after completio
 
 ### Advanced date-fns agent presets
 
-The agent presets use the prepared date-fns fork. Choose **Advanced date-fns agent presets** in Step 2 to configure a model-backed shift. If necessary, start Docker, run `bun run nibbles prepare` and select **Recheck checkout**.
+The agent presets use the prepared date-fns fork. Choose **Advanced date-fns agent presets** in the repository step to configure a model-backed shift. If necessary, start Docker, run `bun run nibbles prepare` and select **Recheck checkout**.
 
 ![Run setup with the pinned fork, trial scope and request limits](setup.png)
 
@@ -56,7 +102,7 @@ The agent presets use the prepared date-fns fork. Choose **Advanced date-fns age
 | Trial | Either function, initially `isWithinInterval` | 5 minutes | 3 | 256,000 |
 | Night shift | `isWithinInterval` and `differenceInDays` | 6 hours | 6 | 512,000 |
 
-Both presets save local patches with a zero pull request limit. A shift ends as soon as the queue finishes or a limit stops it. These two short queues cannot establish six hours of work. Use the [CLI plan workflow](../../README.md#rank-more-than-one-module) for a larger screened queue or regional cases.
+Both presets save local patches with a zero pull request limit. A shift ends as soon as the queue finishes or a limit stops it. These two short queues cannot establish six hours of work. Use the [CLI plan workflow](../usage.md#rank-more-than-one-module) for a larger screened queue or regional cases.
 
 **Checks** verifies the runner, model configuration, Tirion and baseline. A night shift also needs SonarQube data at the pinned fork revision. Open **Fix** for instructions and **Retry** after correcting a problem. **Save and exit** keeps the current choices in the private runner home.
 

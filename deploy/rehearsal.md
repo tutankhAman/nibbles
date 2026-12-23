@@ -4,7 +4,7 @@ Use a disposable rehearsal queue to estimate the time, resources and paid reques
 
 ## Verify the build
 
-Use the [workspace prerequisites](../README.md#replay-without-api-keys). Start in an empty checkout of the candidate commit. Run the [workspace checks](../README.md#verify-the-workspace) and the offline replay. Run `bun run test:dashboard` and `bun run test:preview` locally with Chrome available. Run `bun run build` again before hashing the release. Keep every JavaScript chunk and the paired web assets from the same build.
+Use the [workspace prerequisites](../README.md#replay-without-api-keys). Start in an empty checkout of the candidate commit. Run the [workspace checks](../docs/usage.md#verify-the-workspace) and the offline replay. Run `bun run test:dashboard` and `bun run test:preview` locally with Chrome available. Run `bun run build` again before hashing the release. Keep every JavaScript chunk and the paired web assets from the same build.
 
 The following isolated cases run without live model calls. Each path names a test file for `bun test`.
 
@@ -24,7 +24,7 @@ The following isolated cases run without live model calls. Each path names a tes
 
 1. Verify the CLI and browser show the same trial ID and can open the patch, report and event export. In a separate trial, terminate the controller during a local worker step, restart with the same home, then compare job IDs, checkpoints, receipts and the two exports. Preserve the actual interruption.
 2. Choose fresh functions and time zones where calendar behavior differs. Exclude wrappers, unsupported argument shapes and prior trials. Check the full baseline in each region and verify the latest fork analysis against the pinned base. Review the [two revision roles](publishing.md#which-revision-a-shift-uses).
-3. Start a 30–45 minute local shift with the [live prerequisites](../README.md#try-a-live-module) and a reviewed plan. Set `output` to `local` and `prLimit` to zero. Choose a unique request key and reuse it only for the same launch. Record the plan, release, workflow version, model profiles, image and machine clock. Compare provider headroom with the caps. The historical plan is evidence of an earlier attempt. It authorizes no future spend.
+3. Start a 30–45 minute local shift with the [live prerequisites](../docs/usage.md#try-a-live-module) and a reviewed plan. Set `output` to `local` and `prLimit` to zero. Choose a unique request key and reuse it only for the same launch. Record the plan, release, workflow version, model profiles, image and machine clock. Compare provider headroom with the caps. The historical plan is evidence of an earlier attempt. It authorizes no future spend.
 4. Record resource pressure, disk growth, concurrency and missing samples alongside the event log. Keep observers read-only. For this [Linux measurement](../examples/rehearsal/README.md), sample the process tree, available memory and filesystem space about once a second. For worker containers, read CPU, memory high water and OOM counters from their cgroups. Track unique container IDs so the same worker is counted once. Record gaps and exits during sampling.
 5. After the shift ends, set `id` to the accepted UUID and `proof` to an unused path outside Git. Export the records from the running controller.
 
@@ -38,7 +38,7 @@ mkdir -m 700 "$proof" &&
   bun --no-env-file dist/nibbles.js report "$id" --markdown > "$proof/report.md"
 ```
 
-Keep the original launch receipt, reviewed plan and per-study files. Confirm report totals, all referenced artifacts and zero held requests. Replay a verified study with the pinned worker. Stop the idle runner, take a [manual backup](../README.md#backup-and-restore) and restore it under an unused home. Compare the recovered events, checks, study digests and report with the exports before switching homes.
+Keep the original launch receipt, reviewed plan and per-study files. Confirm report totals, all referenced artifacts and zero held requests. Replay a verified study with the pinned worker. Stop the idle runner, take a [manual backup](../docs/usage.md#backup-and-restore) and restore it under an unused home. Compare the recovered events, checks, study digests and report with the exports before switching homes.
 
 ## Size a fresh plan
 

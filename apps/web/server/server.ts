@@ -6,10 +6,15 @@ import {
   type DashboardApi,
   type DashboardBridge,
 } from "./routes";
+import { browserTrust } from "./trust";
 import { Sessions } from "./session";
 
 export type { DashboardApi } from "./routes";
-export type DashboardOptions = DashboardBridge & { root: string; port: number };
+export type DashboardOptions = DashboardBridge & {
+  root: string;
+  port: number;
+  trustHome?: string;
+};
 
 const policy = [
   "default-src 'none'",
@@ -48,10 +53,38 @@ export function startDashboard(options: DashboardOptions) {
   let api: DashboardApi;
   let closing: Promise<void> | undefined;
 
+  async function launch(request: Request) {
+    const code = await sessions.exchange(request);
+    if (code instanceof Response) return code;
+    const index = assets(new URL("/", request.url))!;
+    const html = await index.text();
+    return new Response(
+      code
+        ? html.replace(
+            "<head>",
+            `<head><meta name="nibbles-launch" content="${code}">`,
+          )
+        : html,
+      {
+        status: code ? 200 : 403,
+        headers: index.headers,
+      },
+    );
+  }
+
   function handle(request: Request) {
     if (request.url.length > 4096) return failure(400, "invalid");
-    if (closing || !sessions.local(request)) return failure(403, "forbidden");
-    const url = new URL(request.url);
+    if (closing) return failure(403, "forbidden");
+    const url = URL.parse(request.url);
+    if (!url) return failure(403, "forbidden");
+    if (url.pathname === "/launch" && request.method === "POST")
+      return launch(request);
+    if (!sessions.local(request)) {
+      const location = sessions.redirectLocalhost(request);
+      return location
+        ? new Response(null, { status: 302, headers: { location } })
+        : failure(403, "forbidden");
+    }
     if (url.pathname.startsWith("/v1/")) return api.fetch(request);
     if (request.method !== "GET") return failure(405, "method_not_allowed");
     if (
@@ -82,7 +115,13 @@ export function startDashboard(options: DashboardOptions) {
   const bound = server.port;
   try {
     if (!bound) throw new Error("Missing port");
-    sessions = new Sessions(bound);
+    sessions = new Sessions(
+      bound,
+      Date.now,
+      options.trustHome && port
+        ? browserTrust(options.trustHome, bound)
+        : undefined,
+    );
     // The baseline alone can take a minute. Each probe has its own deadline.
     api = createApi(sessions, options, (request) => server.timeout(request, 0));
   } catch {
@@ -92,6 +131,10 @@ export function startDashboard(options: DashboardOptions) {
 
   return {
     port: bound,
+    issueLaunch() {
+      if (closing) throw new Error("Dashboard closed");
+      return sessions.issueLaunch();
+    },
     issue() {
       if (closing) throw new Error("Dashboard closed");
       return sessions.issue();

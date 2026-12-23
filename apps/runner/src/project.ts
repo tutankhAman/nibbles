@@ -1,3 +1,9 @@
+import { credentials } from "../../../packages/credentials/src";
+import {
+  bindings,
+  withLaunchBindings,
+  type Bindings,
+} from "../../../packages/config/src";
 import {
   projectGraph,
   loadWorkflow,
@@ -25,6 +31,18 @@ const defaultDependencies: ProjectDependencies = {
   execute: trial,
   provider: createMetaProvider,
 };
+export function pendingProject(home: string) {
+  if (!existsSync(home)) return;
+  const run = listRuns(home).find((r) => !r.ended);
+  if (!run) return;
+  try {
+    return loadWorkflow(home, run.id)?.bindings ? "configured" : "legacy";
+  } catch {
+    // A terminal checkpoint can precede its status file after a crash.
+    // Let the worker reconcile it instead of blocking the whole runner.
+    return;
+  }
+}
 export function projectWorker(
   home: string,
   key: string,
@@ -59,7 +77,11 @@ export function projectWorker(
       saveRun(home, run);
       cleanup(run.id);
     }
-  function start(id: string, previous?: ReturnType<typeof loadWorkflow>) {
+  function start(
+    id: string,
+    previous?: ReturnType<typeof loadWorkflow>,
+    revision?: string,
+  ) {
     if (!previous && readRun(home, id)) return;
     if (active) throw Error("A run is already active");
     const dir = runDirectory(home, id);
@@ -97,6 +119,7 @@ export function projectWorker(
       preset,
       file,
       name: project.name,
+      ...(project.localPath ? { local: true } : {}),
       sha: project.sha,
       tests: file ? 1 : project.tests.length,
       started,
@@ -116,8 +139,25 @@ export function projectWorker(
       run.activity = activity;
       saveRun(home, run);
     }
-    const graph = projectGraph(home, key, run, signal, dependencies, previous);
-    graph.save();
+    // Resolve the tested selection once. Recovery reads the private checkpoint,
+    // never the current profile defaults or an endpoint supplied over RPC.
+    const initialize = (selected?: Bindings) => {
+      if (!selected && !key) throw Error("Provider configuration required");
+      const graph = projectGraph(
+        home,
+        key,
+        run,
+        signal,
+        dependencies,
+        previous,
+        selected,
+      );
+      graph.save();
+      return graph;
+    };
+    const graph = revision
+      ? withLaunchBindings(home, revision, initialize)
+      : initialize(previous?.bindings);
     const timer = setTimeout(
       () => controller.abort("deadline"),
       Math.max(0, run.deadline - Date.now()),
@@ -199,11 +239,23 @@ export function projectWorker(
     active = { id, controller, done };
   }
   return {
+    async ready(revision: string) {
+      try {
+        const routes = bindings(home, revision);
+        if (!routes) return false;
+        const vault = credentials();
+        for (const binding of new Set(Object.values(routes)))
+          await vault.read(binding);
+        return true;
+      } catch {
+        return false;
+      }
+    },
     get busy() {
       return !!active;
     },
-    control(id: string, command: "launch" | "stop") {
-      if (command === "launch") start(id);
+    control(id: string, command: "launch" | "stop", revision?: string) {
+      if (command === "launch") start(id, undefined, revision);
       else if (active?.id === id) {
         writeFileSync(join(runDirectory(home, id), "stop"), "operator", {
           mode: 0o600,

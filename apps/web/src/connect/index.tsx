@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Setup, type SetupProps, activeStep } from "../setup";
 import { setupSession, type SessionView } from "./session";
+import { GuidedSetup, Configuration } from "./guided";
 import { Settings } from "./settings";
 import { ConfirmLaunch } from "./modal";
 import type { ConnectProps } from "./api";
@@ -123,7 +124,10 @@ function Page({
     setSwitching(false);
     void session.refresh();
   }
-  const accountStep = mode === "setup" && activeStep(view) === "github";
+  const accountStep =
+    mode === "setup" &&
+    (!view.onboarding || draft.step === "github") &&
+    activeStep(view) === "github";
   const repositoryStep = mode === "setup" && activeStep(view) === "repository";
   const notice = (
     <div className="connect-notice" aria-live="polite">
@@ -192,9 +196,14 @@ function Page({
       if (await session.save(next)) setConfirm(true);
     },
   };
+  const guided =
+    view.onboarding && api.onboarding
+      ? { initial: view.onboarding, api: api.onboarding }
+      : undefined;
   if (mode === "settings")
     return (
       <Settings
+        configuration={guided ? <Configuration {...guided} /> : undefined}
         state={state}
         saving={saving}
         onLogout={onLogout}
@@ -205,7 +214,22 @@ function Page({
     );
   return (
     <>
-      <Setup {...state} />
+      {guided && api.project ? (
+        <GuidedSetup
+          {...guided}
+          state={state}
+          onLegacy={() =>
+            session.change({
+              ...draft,
+              step: "github",
+              selection: undefined,
+              repository: undefined,
+            })
+          }
+        />
+      ) : (
+        <Setup {...state} />
+      )}
       {confirm && (
         <ConfirmLaunch
           api={api}

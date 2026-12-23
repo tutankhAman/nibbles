@@ -55,7 +55,8 @@ const statusIcons = {
 function CheckRow({ state, id }: { state: SetupProps; id: CheckId }) {
   const status = checkStatus(state, id);
   const Icon = statusIcons[status];
-  const name = checkNames[id];
+  const configured = !!state.onboarding?.profiles.length;
+  const name = id === "tirion" && configured ? "AI provider" : checkNames[id];
   const run = (action: "run" | "fix" | "retry") =>
     state.onCheck(id, checkKey(id, state.draft), action);
   return (
@@ -74,8 +75,9 @@ function CheckRow({ state, id }: { state: SetupProps; id: CheckId }) {
         )}
         {id === "tirion" && (
           <p className="setup-note">
-            CLI sign-in and model settings. Test generation starts only for
-            eligible survivors.
+            {configured
+              ? "Checks that the runner can access each agent’s saved model."
+              : "CLI sign-in and model settings. Test generation starts only for eligible survivors."}
           </p>
         )}
         {state.checks[id]?.reason && (
@@ -83,13 +85,15 @@ function CheckRow({ state, id }: { state: SetupProps; id: CheckId }) {
         )}
         {state.help === id && status === "failed" && (
           <p className="setup-note" role="status">
-            {state.draft.selection && id === "baseline"
-              ? "Check Docker, public npm dependencies and the selected tests. Return to Repository to refresh an expired checkout."
-              : state.draft.selection && id === "github"
-                ? "Check GitHub CLI access and write permissions for this repository."
-                : state.draft.selection && id === "sonar"
-                  ? "Check the public SonarCloud project and analysis for this commit."
-                  : guidance[id]}
+            {id === "tirion" && configured
+              ? "Step 2 tests the connection from the dashboard. This check runs in the background runner and sends no model request."
+              : state.draft.selection && id === "baseline"
+                ? "Check Docker, public npm dependencies and the selected tests. Return to Repository to refresh an expired checkout."
+                : state.draft.selection && id === "github"
+                  ? "Check GitHub CLI access and write permissions for this repository."
+                  : state.draft.selection && id === "sonar"
+                    ? "Check the public SonarCloud project and analysis for this commit."
+                    : guidance[id]}
           </p>
         )}
       </div>

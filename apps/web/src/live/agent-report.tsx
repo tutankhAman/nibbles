@@ -1,3 +1,4 @@
+import { presets } from "../../../../packages/providers/src/presets";
 import { BadgeCheck, Workflow, ArrowDownToLine } from "lucide-react";
 import { projectLimits, type ProjectRun } from "../setup/project";
 
@@ -15,8 +16,12 @@ export function Usage({ run }: { run: ProjectRun }) {
         <details key={i}>
           <summary>
             <span>
-              {call.provider === "meta" ? "Muse Ember 1.1" : "Tirion"} ·{" "}
-              {call.role}
+              {call.provider === "tirion"
+                ? "Tirion"
+                : call.model
+                  ? presets[call.provider].name + " · " + call.model
+                  : "Muse Ember 1.1"}{" "}
+              · {call.role}
             </span>
             <b>{call.tokens?.toLocaleString() ?? call.status}</b>
           </summary>

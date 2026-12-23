@@ -17,16 +17,24 @@
   overflow: hidden;
   position: relative;
   align-items: center;
-  padding-inline: clamp(28px, 3.125vw, 40px);
+  --rail-padding: clamp(28px, 3.125vw, 40px);
+  padding-inline: var(--rail-padding);
   background: var(--canvas);
 }
-.setup-horizon {
-  align-self: end;
-  width: 100%;
-  position: absolute;
-  inset: auto 0 0;
-  max-height: calc(100% - 487px);
+.setup-sidebar::after {
+  content: "";
+  grid-row: 3;
+  align-self: stretch;
+  margin-inline: calc(-1 * var(--rail-padding));
   pointer-events: none;
+  mask-image: linear-gradient(transparent, #000 56%);
+  background:
+    radial-gradient(ellipse 68% 48% at 5% 99%, #93efdf 4%, transparent 93%),
+    radial-gradient(ellipse 72% 52% at 99% 100%, #acacfc 10%, transparent 96%),
+    radial-gradient(ellipse 65% 47% at 67% 87%, #82bcff 12%, transparent 90%),
+    radial-gradient(ellipse 51% 33% at 93% 36%, #ffbad5 4%, transparent 90%),
+    radial-gradient(ellipse 49% 31% at 48% 56%, #ffedc4 4%, transparent 93%),
+    linear-gradient(143deg, #e6f7fa 12%, #cbf4ef 42%, #ffdbcb 58%, #e3ccff 76%);
 }
 .setup-sidebar nav {
   align-self: start;
@@ -538,7 +546,11 @@
     min-height: 56px;
   }
   .setup-sidebar {
-    overflow: hidden;
+    position: sticky;
+    top: 12px;
+    align-self: start;
+    height: calc(100dvh - 24px);
+    min-height: min-content;
   }
 }
 @media (max-width: 800px) {
@@ -551,9 +563,12 @@
     margin: 0;
     border-radius: 0;
     padding: 0 var(--gutter) 18px;
-    background: linear-gradient(110deg, var(--canvas) 45%, #edf4fa);
+    background:
+      radial-gradient(ellipse 56% 106% at 95% 120%, #ddd6ff, transparent),
+      radial-gradient(ellipse 52% 68% at 48% 115%, #ffebd5, transparent),
+      linear-gradient(115deg, var(--canvas) 25%, #def7f4);
   }
-  .setup-horizon {
+  .setup-sidebar::after {
     display: none;
   }
   .setup-sidebar nav {

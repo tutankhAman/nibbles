@@ -2,6 +2,7 @@ import type { SetupProps } from "../setup";
 import { CheckList } from "../setup/readiness";
 import { PresetFields } from "../setup/selection";
 type SettingsProps = {
+  configuration?: React.ReactNode;
   state: SetupProps;
   saving: "idle" | "saving" | "saved" | "failed";
   onLogout: () => void;
@@ -11,6 +12,7 @@ type SettingsProps = {
 };
 
 export function Settings({
+  configuration,
   state,
   saving,
   onLogout,
@@ -34,6 +36,7 @@ export function Settings({
           Sign out
         </button>
       </header>
+      {configuration}
       <div className="connect-settings-grid">
         <section aria-labelledby="connect-identity">
           <h2 id="connect-identity">GitHub identity</h2>
@@ -69,7 +72,7 @@ export function Settings({
             )}
             <PresetFields
               state={state}
-              repositoryScope={!!state.draft.repository}
+              repositoryScope={!!configuration || !!state.draft.repository}
             />
             <p>Local results only · UTC · No pull requests</p>
             <p>
@@ -98,15 +101,17 @@ export function Settings({
           </div>
         </section>
       </div>
-      <section aria-labelledby="connect-providers">
-        <div className="connect-settings-header">
-          <h2 id="connect-providers">Provider checks</h2>
-          <button type="button" onClick={onRecheck}>
-            Recheck providers
-          </button>
-        </div>
-        <CheckList state={state} providersOnly={!!state.draft.repository} />
-      </section>
+      {!configuration && (
+        <section aria-labelledby="connect-providers">
+          <div className="connect-settings-header">
+            <h2 id="connect-providers">Provider checks</h2>
+            <button type="button" onClick={onRecheck}>
+              Recheck providers
+            </button>
+          </div>
+          <CheckList state={state} providersOnly={!!state.draft.repository} />
+        </section>
+      )}
     </div>
   );
 }

@@ -41,7 +41,13 @@ export type Io = TrialOutput & {
 import { remoteHelp } from "./remote";
 import { snapshotHelp } from "./snapshots";
 const help = [
-  "Nibbles · local mutation trials",
+  "Nibbles · guided setup",
+  "  setup | run   (interactive, whole repository by default)",
+  "  doctor | config | providers   [--json]",
+  "  providers add | assign",
+  "  providers edit | test | use | remove   [provider-id]",
+  "  project-report <repository run ID>",
+  "Local mutation trials",
   "  prepare [--json]",
   "  trial --live [--module name] [--json]   (default: isWithinInterval, UTC)",
   "  replay <study.json> [--json]             (offline)",

@@ -54,10 +54,12 @@ const request = z.discriminatedUnion("op", [
     op: z.literal("project"),
     id: z.uuid(),
     command: z.enum(["launch", "stop"]),
+    revision: z.uuid().optional(),
   }),
   z.strictObject({
     op: z.literal("health"),
     omega: z.literal(true).optional(),
+    providers: z.uuid().optional(),
   }),
   z.strictObject({ op: z.literal("status"), shiftId: shiftId.optional() }),
   z.strictObject({ op: z.literal("checks"), shiftId }),

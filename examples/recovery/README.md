@@ -25,7 +25,7 @@ bun run nibbles replay examples/recovery/study.json
 
 ## Reproduce the interruption
 
-Use a separate private data directory and the [live prerequisites](../../README.md#try-a-live-module). Disable [automatic restarts](../../deploy/runner.md) for this demonstration. Use both terminals on the same machine, from the same checkout. This trial can spend up to three model requests. Only the first terminal needs the model key.
+Use a separate private data directory and the [live prerequisites](../../docs/usage.md#try-a-live-module). Disable [automatic restarts](../../deploy/runner.md) for this demonstration. Use both terminals on the same machine, from the same checkout. This trial can spend up to three model requests. Only the first terminal needs the model key.
 
 **Terminal A** starts the controller. Keep it in the foreground and note its PID.
 

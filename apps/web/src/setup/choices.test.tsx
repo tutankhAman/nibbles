@@ -34,7 +34,7 @@ test("Account shows the detected login and explains access", () => {
   expect(html).toContain("octo");
   expect(html).toContain("Use this account");
   expect(html).toContain("Switch account");
-  const access = disclosure(html, "What can Nibbles access?");
+  const access = disclosure(html, "What can nibbles access?");
   expect(access).toContain("pull requests");
   expect(access).toContain("repository");
 });

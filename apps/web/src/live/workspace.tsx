@@ -108,6 +108,17 @@ function LiveWorkspace({
     };
   }, [shiftId]);
 
+  // Only the authenticated home page may open setup automatically.
+  // Dismissing it leaves the current session free to browse existing reports.
+  const offered = useRef(false);
+  useEffect(() => {
+    if (offered.current || !connection || route.sample || route.view !== "home")
+      return;
+    offered.current = true;
+    if (connection.onboarding && connection.onboarding.step < 6)
+      setModal((previous) => previous ?? "onboarding");
+  }, [connection, route]);
+
   const onboarding = () => setModal("onboarding");
   const showSetup = () => setModal("setup");
   const showLaunch = () => setModal(api.connect.project ? "night" : "launch");

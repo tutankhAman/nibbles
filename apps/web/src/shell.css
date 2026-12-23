@@ -72,6 +72,12 @@ body {
   letter-spacing: -0.065em;
 }
 
+.brand-mark {
+  width: 40px;
+  height: 40px;
+  background: url("./charcoal-logo.svg?inline") center / contain no-repeat;
+}
+
 .shell-actions {
   min-width: 0;
   justify-content: flex-end;
@@ -254,7 +260,7 @@ body {
     font-size: 21px;
   }
 
-  .brand svg {
+  .brand-mark {
     width: 34px;
     height: 34px;
   }

@@ -1,12 +1,15 @@
 # Check an exported local shift
 
-Use a checkout that contains this checker with its locked dependencies installed. From the repository root, set `SHIFT_ID` to one published run ID and run
+From the repository root, install the locked dependencies with Bun 1.5.0. The verifier works offline after installation.
 
 ```sh
-bun --no-env-file apps/cli/src/verify-run.ts "runs/$SHIFT_ID"
+bun install --frozen-lockfile
+bun --no-env-file apps/cli/src/verify-run.ts runs/9d5e465d-b8af-4aa7-87a6-129b9aacfae0
 ```
 
-Use an exact checkout-relative name under `runs/`, `examples/held/` or `examples/restart/`, followed by the shift UUID. The CLI selects an existing directory from that list. Absolute paths, aliases and links are rejected.
+Compare the output with the [saved result](../runs/9d5e465d-b8af-4aa7-87a6-129b9aacfae0/verification.json). The command succeeds when the evidence is consistent, even if the shift itself failed.
+
+For another export, use an exact checkout-relative name under `runs/`, `examples/held/` or `examples/restart/`, followed by the shift UUID. The CLI selects an existing directory from that list. Absolute paths, aliases and links are rejected.
 
 The command reads one closed local shift or trial. It uses the runner’s ledger in memory and makes no provider, network, controller or container calls. It prints a JSON summary on success. An error exits with code 1 and a short diagnostic, including the event sequence when available.
 

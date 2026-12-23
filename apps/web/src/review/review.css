@@ -1005,3 +1005,29 @@
     padding: 10px;
   }
 }
+
+.ev-findings-detection {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  align-items: center;
+  gap: 24px;
+  padding: clamp(16px, 2vw, 26px);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: linear-gradient(112deg, #f5faf9, #f6f6ff 56%, #eefaf4);
+  font-variant-numeric: tabular-nums;
+}
+.ev-findings-detection p {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+}
+#project-findings .ev-findings-detection {
+  margin-block: 14px;
+}
+@media (max-width: 760px) {
+  .ev-findings-detection {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+}

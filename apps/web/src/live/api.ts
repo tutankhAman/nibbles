@@ -44,6 +44,14 @@ export function dashboardApi(
   }).v1;
 
   const connect: ConnectApi = {
+    onboarding(command, signal) {
+      return read(
+        api.setup.post(
+          { action: "onboarding", ...command },
+          { fetch: { signal } },
+        ),
+      );
+    },
     project(request, signal) {
       return read(api.setup.post(request, { fetch: { signal } }));
     },

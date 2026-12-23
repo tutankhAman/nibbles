@@ -206,3 +206,25 @@ for (const before of [true, false])
     expect(calls).toHaveLength(before ? 0 : 1);
     expect(session.paired()).toBe(false);
   });
+
+test("resume requires server confirmation and discards expired proofs", async () => {
+  const removed: string[] = [];
+  const storage = {
+    remember: () => {},
+    forget: (value: string) => removed.push(value),
+  };
+  for (const status of [401, 403, 500, 200, 204]) {
+    const session = createSession(
+      async (path, init) => {
+        expect(path).toBe("/v1/session");
+        secure(init);
+        return new Response(null, { status });
+      },
+      undefined,
+      storage,
+    );
+    expect(await session.resume(csrf, signal())).toBe(status === 204);
+    expect(session.paired()).toBe(status === 204);
+  }
+  expect(removed).toEqual([csrf, csrf]);
+});

@@ -1,8 +1,17 @@
 /// <reference types="vite/client" />
-import { lazy, Suspense, useCallback, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { usePage } from "../src/page";
+import { takeLaunchCode } from "../src/live/launch";
+import { remember, remembered, forget } from "../src/live/resume";
 import { Pair } from "../src/live/pair";
 import { createSession } from "../src/live/session";
 import { dashboardApi } from "../src/live/api";
@@ -10,6 +19,9 @@ import "./live.css";
 
 declare const __ARCHIVE_ROWS__: import("../src/shifts").ShiftRow[];
 declare const __SAMPLE_SHIFT__: string;
+
+const launching = location.pathname === "/launch";
+let launchCode = takeLaunchCode(window);
 
 const Sample = lazy(() => import("./sample"));
 const Workspace = lazy(() =>
@@ -32,6 +44,9 @@ function App() {
     navigate,
     back,
   } = usePage(false);
+  const [connecting, setConnecting] = useState(() =>
+    Boolean(launchCode || (!launching && !route?.sample && remembered())),
+  );
   const [expired, setExpired] = useState(false);
   const [client] = useState(
     () =>
@@ -61,6 +76,7 @@ function App() {
     createSession(
       (path, init) => fetch(path, init),
       () => clearSession(true),
+      { remember, forget },
     ),
   );
   const [api] = useState(() => dashboardApi(location.origin, session));
@@ -89,6 +105,31 @@ function App() {
     }
   }
 
+  const connect = useEffectEvent(async () => {
+    const signal = AbortSignal.timeout(10_000);
+    if (launchCode) {
+      const code = launchCode;
+      launchCode = undefined;
+      await onPair(code, signal);
+      return;
+    }
+    const proof = remembered();
+    if (proof && (await session.resume(proof, signal))) {
+      setPaired(true);
+      if (route?.view === "home" && route.pair)
+        navigate({ sample: false, view: "home" });
+    }
+  });
+
+  useEffect(() => {
+    if (!connecting) return;
+    void connect()
+      .catch(() => {
+        // Keep live controls locked when the local server is unavailable.
+      })
+      .finally(() => setConnecting(false));
+  }, [connecting]);
+
   async function onLogout() {
     clearSession(false);
     try {
@@ -97,6 +138,13 @@ function App() {
       // Keep the local workspace closed even when the server is offline.
     }
   }
+
+  if (connecting)
+    return (
+      <p className="live-notice" role="status">
+        Connecting to your dashboard…
+      </p>
+    );
 
   const browse =
     route?.sample || (route?.view === "home" && !route.pair && !expired);

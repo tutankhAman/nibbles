@@ -62,3 +62,14 @@ test("a page from another recording cannot open proof in this shift", () => {
   expect(html).not.toContain(draft.report.highlights[0]!.title!);
   expect(html).toContain('role="status"');
 });
+
+test("filtering findings keeps both detection scores scoped to the entire shift", () => {
+  const { summary } = recovery.report;
+  const html = render({ offset: 0, limit: 1, metric: "gaps" }, recovery);
+  expect(html).toContain("Before detection");
+  expect(html).toContain("After detection");
+  expect(html).toContain(summary.killed + " of " + summary.eligible);
+  expect(html).toContain(
+    summary.killed + summary.detected + " of " + summary.eligible,
+  );
+});

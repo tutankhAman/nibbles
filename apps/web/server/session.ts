@@ -1,4 +1,6 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { trustedSeconds } from "../session-policy";
+import type { browserTrust, TrustedBrowser } from "./trust";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readBody } from "./body";
 import { Loopback, sessionSeconds } from "./loopback";
 
@@ -17,10 +19,8 @@ interface Pairing {
   failures: number;
 }
 
-interface Session {
-  token: string;
-  csrf: string;
-  expires: number;
+function digest(value: string) {
+  return createHash("sha256").update(value).digest("hex");
 }
 
 type Lease = { active: () => boolean };
@@ -66,11 +66,25 @@ export class Sessions {
   readonly #now: () => number;
   #last: number | undefined;
   #pending: Pairing | undefined;
-  #session: Session | undefined;
+  #launch:
+    { stage: "ticket" | "pair"; code: string; expires: number } | undefined;
+  #sessions = new Map<string, TrustedBrowser>();
 
-  constructor(port: number, now: () => number = Date.now) {
-    this.#loopback = new Loopback(port);
+  constructor(
+    port: number,
+    now: () => number = Date.now,
+    private readonly trust?: ReturnType<typeof browserTrust>,
+  ) {
+    this.#loopback = new Loopback(port, !!trust);
     this.#now = now;
+    for (const session of trust?.load() ?? [])
+      this.#sessions.set(session.token, session);
+    this.#tick();
+  }
+
+  #save(next: Map<string, TrustedBrowser>) {
+    this.trust?.save([...next.values()]);
+    this.#sessions = next;
   }
 
   #tick(): number {
@@ -80,12 +94,14 @@ export class Sessions {
       (this.#last !== undefined && now < this.#last)
     ) {
       this.revoke();
+      this.trust?.save([]);
     }
     this.#last = now;
     if (this.#pending && now >= this.#pending.expires)
       this.#pending = undefined;
-    if (this.#session && now >= this.#session.expires)
-      this.#session = undefined;
+    if (this.#launch && now >= this.#launch.expires) this.#launch = undefined;
+    for (const [id, session] of this.#sessions)
+      if (now >= session.expires) this.#sessions.delete(id);
     return now;
   }
 
@@ -93,13 +109,44 @@ export class Sessions {
     const now = this.#tick();
     if (!Number.isFinite(now)) throw new RangeError("Invalid clock");
     const code = randomBytes(16).toString("hex");
+    this.#launch = undefined;
     this.#pending = { code, expires: now + pairLifetime, failures: 0 };
     return code;
   }
 
+  issueLaunch(): string {
+    const now = this.#tick();
+    if (!Number.isFinite(now)) throw new RangeError("Invalid clock");
+    const code = randomBytes(16).toString("hex");
+    this.#launch = { stage: "ticket", code, expires: now + pairLifetime };
+    return code;
+  }
+
+  async exchange(request: Request) {
+    if (!this.#loopback.launch(request)) return forbidden();
+    const body = await readBody(request, "ticket=".length + 32);
+    this.#tick();
+    const grant = this.#launch;
+    if (
+      request.signal.aborted ||
+      grant?.stage !== "ticket" ||
+      !body?.startsWith("ticket=") ||
+      !matches(body.slice(7), grant.code, codePattern)
+    )
+      return;
+    const code = randomBytes(16).toString("hex");
+    this.#launch = { stage: "pair", code, expires: grant.expires };
+    return code;
+  }
+
   revoke(): void {
+    this.#launch = undefined;
     this.#pending = undefined;
-    this.#session = undefined;
+    this.#sessions.clear();
+  }
+
+  redirectLocalhost(request: Request) {
+    return this.#loopback.redirectLocalhost(request);
   }
 
   local(request: Request): boolean {
@@ -109,27 +156,24 @@ export class Sessions {
   authorize(request: Request): Response | Lease {
     if (!this.#loopback.api(request)) return forbidden();
     this.#tick();
-    const session = this.#session;
+    const token = this.#loopback.token(request);
+    const session = token && this.#sessions.get(digest(token));
+    if (!session) return unauthorized();
+    const csrf = request.headers.get("x-nibbles-csrf");
     if (
-      !session ||
-      !matches(this.#loopback.token(request), session.token, tokenPattern)
-    ) {
-      return unauthorized();
-    }
-    // Loopback cookies span ports. Require the independent in-memory key on reads too.
-    if (
-      !matches(
-        request.headers.get("x-nibbles-csrf"),
-        session.csrf,
-        tokenPattern,
-      )
+      !csrf ||
+      !tokenPattern.test(csrf) ||
+      !matches(digest(csrf), session.csrf, tokenPattern)
     )
       return forbidden();
 
     return {
       active: () => {
         this.#tick();
-        return !request.signal.aborted && this.#session === session;
+        return (
+          !request.signal.aborted &&
+          this.#sessions.get(session.token) === session
+        );
       },
     };
   }
@@ -137,31 +181,50 @@ export class Sessions {
   async #pair(request: Request): Promise<Response> {
     this.#tick();
     const pending = this.#pending;
-    if (!pending) return forbidden();
+    const launch = this.#launch;
+    if (!pending && launch?.stage !== "pair") return forbidden();
     const body = await readBody(request, bodyLimit);
     const code = body === undefined ? undefined : pairBody.exec(body)?.[1];
     const now = this.#tick();
-    if (!code || request.signal.aborted || this.#pending !== pending)
-      return forbidden();
+    if (!code || request.signal.aborted) return forbidden();
 
-    if (!matches(code, pending.code, codePattern)) {
-      pending.failures++;
-      if (pending.failures >= 5) this.#pending = undefined;
-      return forbidden();
+    const automatic =
+      launch?.stage === "pair" &&
+      this.#launch === launch &&
+      matches(code, launch.code, codePattern);
+    if (!automatic) {
+      if (!pending || this.#pending !== pending) return forbidden();
+      if (!matches(code, pending.code, codePattern)) {
+        pending.failures++;
+        if (pending.failures >= 5) this.#pending = undefined;
+        return forbidden();
+      }
     }
 
     this.#pending = undefined;
-    const session: Session = {
-      token: randomBytes(32).toString("hex"),
-      csrf: randomBytes(32).toString("hex"),
-      expires: now + sessionSeconds * 1000,
+    this.#launch = undefined;
+    const token = randomBytes(32).toString("hex");
+    const csrf = randomBytes(32).toString("hex");
+    const lifetime = this.trust ? trustedSeconds : sessionSeconds;
+    const session = {
+      token: digest(token),
+      csrf: digest(csrf),
+      expires: now + lifetime * 1000,
     };
-    this.#session = session;
-    return reply(
-      200,
-      { csrf: session.csrf },
-      this.#loopback.cookie(session.token, sessionSeconds),
-    );
+    const next = this.trust
+      ? new Map(this.#sessions)
+      : new Map<string, TrustedBrowser>();
+    const previous = this.#loopback.token(request);
+    if (previous) next.delete(digest(previous));
+    if (next.size >= 32) {
+      const oldest = [...next.values()].sort(
+        (a, b) => a.expires - b.expires,
+      )[0];
+      next.delete(oldest.token);
+    }
+    next.set(session.token, session);
+    this.#save(next);
+    return reply(200, { csrf }, this.#loopback.cookie(token, lifetime));
   }
 
   async route(request: Request): Promise<Response | undefined> {
@@ -186,14 +249,34 @@ export class Sessions {
     if (lease instanceof Response) return lease;
     if (path === "/v1/session") {
       if (!lease.active()) return unauthorized();
-      return reply(204);
+      if (!this.trust) return reply(204);
+      const token = this.#loopback.token(request)!;
+      const session = this.#sessions.get(digest(token))!;
+      const expires = this.#now() + trustedSeconds * 1000;
+      if (expires - session.expires >= 86400000) {
+        const previous = session.expires;
+        session.expires = expires;
+        try {
+          this.#save(this.#sessions);
+        } catch (error) {
+          session.expires = previous;
+          throw error;
+        }
+      }
+      return reply(
+        204,
+        undefined,
+        this.#loopback.cookie(token, trustedSeconds),
+      );
     }
 
     const body = await readBody(request, bodyLimit);
     if (body === undefined || !logoutBody.test(body) || request.signal.aborted)
       return forbidden();
     if (!lease.active()) return unauthorized();
-    this.revoke();
+    const next = new Map(this.#sessions);
+    next.delete(digest(this.#loopback.token(request)!));
+    this.#save(next);
     return reply(204, undefined, this.#loopback.cookie(null, 0));
   }
 }

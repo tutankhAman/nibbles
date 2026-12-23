@@ -1,7 +1,10 @@
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createInterface, type Interface } from "node:readline";
 import { startDashboard } from "../../web/server/server";
 import type { Io } from "./commands";
+import { launchFile } from "./dashboard-launch";
 import { dashboardService } from "./dashboard-service";
 
 type DashboardIo = Pick<Io, "dataRoot" | "toolchain" | "out" | "progress"> & {
@@ -64,7 +67,7 @@ export async function operatorSession(
     stderr.write("Dashboard · http://127.0.0.1:" + server.port + "/\n");
     stderr.write("Live controls · http://127.0.0.1:" + server.port + "/pair\n");
     stderr.write(
-      "Each code works once for two minutes." +
+      "Use the code only if prompted. It expires after two minutes or when connected." +
         (input ? " Press Enter for a new code." : "") +
         " Ctrl+C stops the dashboard.\n",
     );
@@ -78,6 +81,35 @@ export async function operatorSession(
   }
 }
 
+function openDashboard(server: ReturnType<typeof startDashboard>) {
+  if (
+    !process.stdin.isTTY ||
+    process.env.CI ||
+    process.env.NIBBLES_NO_OPEN === "1"
+  )
+    return;
+  let file: ReturnType<typeof launchFile> | undefined;
+  try {
+    file = launchFile(server.port, server.issueLaunch());
+    const browser = spawn(
+      process.platform === "darwin" ? "open" : "xdg-open",
+      process.platform === "darwin" && process.env.NIBBLES_BROWSER
+        ? ["-a", process.env.NIBBLES_BROWSER, file.path]
+        : [file.path],
+      { stdio: "ignore", detached: true },
+    );
+    browser.once("error", file.close);
+    browser.once("exit", (code) => {
+      if (code !== 0) file?.close();
+    });
+    browser.unref();
+    return file.close;
+  } catch {
+    // The terminal always includes a manual fallback, even without an opener.
+    file?.close();
+  }
+}
+
 export async function dashboard(args: string[], io: DashboardIo) {
   const port = dashboardPort(args);
   if (port === undefined || !process.stderr.isTTY) {
@@ -88,16 +120,38 @@ export async function dashboard(args: string[], io: DashboardIo) {
   }
   if (io.signal.aborted) return 0;
   try {
+    if (
+      (Bun.main.endsWith("/nibbles.ts") ||
+        !existsSync(resolve("dist/web/.vite/manifest.json"))) &&
+      existsSync(resolve("apps/web/client/build.ts"))
+    ) {
+      io.progress("Building the dashboard…");
+      const build = Bun.spawn(
+        [process.execPath, "--no-env-file", "apps/web/client/build.ts"],
+        { signal: io.signal, stdout: "ignore", stderr: "ignore" },
+      );
+      if ((await build.exited) !== 0)
+        throw Error("Dashboard assets unavailable");
+    }
+    const service = dashboardService(io);
     const server = startDashboard({
       port,
       root: resolve("dist/web"),
-      ...dashboardService(io),
+      ...service,
     });
+    let cleanup: (() => void) | undefined;
     try {
-      await operatorSession(process, server, io.signal);
+      const terminal = operatorSession(process, server, io.signal);
+      if (!io.signal.aborted) cleanup = openDashboard(server);
+      await terminal;
       return 0;
     } finally {
-      await server.close();
+      cleanup?.();
+      try {
+        await server.close();
+      } finally {
+        await service.dispose();
+      }
     }
   } catch (error) {
     let message = "Dashboard unavailable. Check the port and terminal.";

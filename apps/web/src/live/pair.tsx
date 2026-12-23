@@ -71,11 +71,11 @@ export function Pair({ onPair, onSample, expired }: PairProps) {
           <div className="pair-tile" aria-hidden="true">
             <Terminal size={25} strokeWidth={1.8} />
           </div>
-          <h1 id="pair-title">Pair your live runner</h1>
+          <h1 id="pair-title">Pair your dashboard</h1>
           <p className="pair-intro" id="pair-instructions">
-            In the terminal running <code>nibbles dashboard</code>, copy the{" "}
-            <strong>Pairing code</strong> line and paste it below. Each code
-            works once for two minutes.
+            In the terminal where you started <code>nibbles dashboard</code>,
+            press <kbd>Enter</kbd>. Paste the <strong>Pairing code</strong> line
+            below. The code works once for two minutes.
           </p>
           {expired && (
             <p className="pair-expired" role="status">
@@ -117,8 +117,8 @@ export function Pair({ onPair, onSample, expired }: PairProps) {
             </button>
           </form>
           <p className="pair-help">
-            Need a new code? Press <kbd>Enter</kbd> in the dashboard terminal.
-            Pairing enables live controls. It won’t start a shift.
+            You can pair before starting the runner. Pairing enables live
+            controls without starting a shift.
           </p>
           <div className="pair-footer">
             <button

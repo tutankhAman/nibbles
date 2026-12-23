@@ -1,9 +1,11 @@
+import { info } from "../../../packages/config/src";
+import { onboarding } from "../../../packages/setup/src";
 import {
   ensureDirectory,
   guard,
   location,
 } from "../../../packages/storage/src/owner";
-import { sendRunner } from "../../runner/src/rpc";
+import { RunnerError, sendRunner } from "../../runner/src/rpc";
 import { dashboardBridge } from "../../web/server/bridge";
 import { loadDraft, saveDraft } from "../../web/server/draft";
 import { machineProbes } from "../../web/server/probes";
@@ -31,17 +33,54 @@ export function dashboardService({
         signal,
       ),
   });
+  const project = quickChecks(
+    home,
+    toolchain,
+    (id, command, signal, authorized) => {
+      const config = info(home);
+      const revision =
+        command === "launch" && config.defaultId ? config.revision : undefined;
+      return sendRunner(
+        home,
+        { op: "project", id, command, ...(revision ? { revision } : {}) },
+        signal,
+        authorized,
+      );
+    },
+  );
   const setup = setupService({
-    project: quickChecks(home, toolchain, (id, command, signal, authorized) =>
-      sendRunner(home, { op: "project", id, command }, signal, authorized),
-    ),
+    project,
+    profiles: {
+      read: () => info(home),
+      execute: (cmd, signal, active) => onboarding(home, cmd, signal, active),
+      ready: async (revision, signal) => {
+        try {
+          return (
+            await sendRunner(
+              home,
+              { op: "health", providers: revision },
+              signal,
+            )
+          ).ready;
+        } catch (error) {
+          signal.throwIfAborted();
+          return error instanceof RunnerError && error.code === "invalid"
+            ? ("unsupported" as const)
+            : ("unavailable" as const);
+        }
+      },
+    },
     probes,
     load: () => loadDraft(home),
     save: (draft) => saveDraft(home, draft),
   });
 
-  return dashboardBridge({
-    setup,
-    send: (request, signal) => sendRunner(home, request, signal),
-  });
+  return {
+    trustHome: home,
+    dispose: project.dispose,
+    ...dashboardBridge({
+      setup,
+      send: (request, signal) => sendRunner(home, request, signal),
+    }),
+  };
 }

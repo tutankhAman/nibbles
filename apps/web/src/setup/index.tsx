@@ -2,7 +2,6 @@ import { ProjectFields, ProjectReview, ProjectSummary } from "./projects";
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import { History, ArrowLeft, CircleAlert } from "lucide-react";
 import { SetupProgress, steps } from "./progress";
-import { Horizon } from "./horizon";
 import { Brand } from "../shell";
 import { Account, Repository } from "./selection";
 import { Checks, Review } from "./readiness";
@@ -125,7 +124,6 @@ export function Setup(props: SetupProps) {
             navigate({ ...draft, step: target, editing: false })
           }
         />
-        <Horizon />
       </aside>
       <main className="setup-main">
         <header className="setup-topbar">

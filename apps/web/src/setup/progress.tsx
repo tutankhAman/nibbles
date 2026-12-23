@@ -17,14 +17,32 @@ type SetupProgressProps = {
 };
 
 export function SetupProgress({ step, onReturn }: SetupProgressProps) {
-  const current = steps.indexOf(step);
-
+  return (
+    <ProgressRail
+      items={steps.map((id) => details[id])}
+      current={steps.indexOf(step)}
+      onReturn={(index) => {
+        const id = steps[index];
+        if (id !== "review") onReturn(id);
+      }}
+    />
+  );
+}
+export function ProgressRail({
+  items,
+  current,
+  onReturn,
+}: {
+  items: readonly { label: string; caption: string }[];
+  current: number;
+  onReturn: (index: number) => void;
+}) {
   return (
     <nav className="setup-rail" aria-label="Setup steps">
       <div className="setup-rail-heading">
         <span>Workspace setup</span>
         <span className="setup-rail-count">
-          Step {current + 1} of {steps.length}
+          Step {current + 1} of {items.length}
         </span>
       </div>
       <div
@@ -32,22 +50,25 @@ export function SetupProgress({ step, onReturn }: SetupProgressProps) {
         role="progressbar"
         aria-label="Setup progress"
         aria-valuemin={1}
-        aria-valuemax={steps.length}
+        aria-valuemax={items.length}
         aria-valuenow={current + 1}
+        aria-valuetext={
+          items[current].label + " · " + (current + 1) + " of " + items.length
+        }
       >
-        {steps.map((id, index) => (
+        {items.map(({ label }, index) => (
           <span
-            key={id}
+            key={label}
             className="setup-rail-segment"
             data-filled={index <= current}
           />
         ))}
       </div>
       <ol className="setup-steps">
-        {steps.map((id, index) => {
+        {items.map(({ label, caption }, index) => {
           const complete = index < current;
           const active = index === current;
-          const { label, caption } = details[id];
+
           const content = (
             <>
               <span className="setup-step-number" aria-hidden="true">
@@ -62,19 +83,19 @@ export function SetupProgress({ step, onReturn }: SetupProgressProps) {
 
           return (
             <li
-              key={id}
+              key={label}
               className="setup-step"
               aria-current={active ? "step" : undefined}
               data-state={
                 complete ? "complete" : active ? "active" : "upcoming"
               }
             >
-              {complete && id !== "review" ? (
+              {complete ? (
                 <button
                   type="button"
                   className="setup-step-content"
                   aria-label={`Return to ${label}`}
-                  onClick={() => onReturn(id)}
+                  onClick={() => onReturn(index)}
                 >
                   {content}
                 </button>

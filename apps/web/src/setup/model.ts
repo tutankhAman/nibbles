@@ -13,7 +13,7 @@ export type CheckId = (typeof checkIds)[number];
 
 export type SetupDraft = {
   repository?: string;
-  selection?: { id: string; file: string | null };
+  selection?: { id: string; file: string | null; revision?: string };
   step: SetupStep;
   login: string | null;
   preset: "trial" | "shift";
@@ -37,6 +37,7 @@ type Check = {
 };
 
 export type SetupState = {
+  onboarding?: import("../../../../packages/setup/src/types").SetupInfo;
   account: { login: string; canList: boolean } | null;
   connected: boolean;
   checkout: boolean;
@@ -66,6 +67,7 @@ export function checkKey(id: CheckId, draft: SetupDraft): string {
       draft.preset,
       draft.selection.id,
       draft.selection.file,
+      draft.selection.revision,
     ]);
   switch (id) {
     case "baseline":
@@ -104,8 +106,8 @@ export function activeStep(state: SetupState): SetupStep {
   const { account, checkout, draft } = state;
   if (
     draft.step === "github" ||
-    !account?.canList ||
-    account.login !== draft.login
+    (!(state.onboarding && draft.selection) &&
+      (!account?.canList || account.login !== draft.login))
   ) {
     return "github";
   }

@@ -13,6 +13,7 @@ export function githubName(value: string) {
   return match[1] + "/" + repo;
 }
 export type Project = {
+  localPath?: string;
   id: string;
   name: string;
   sha: string;
@@ -94,8 +95,9 @@ export const projectLimits = {
   shift: { seconds: 21600, requests: 6, tokens: 512000 },
 };
 export type AgentCall = {
-  role: "planner" | "investigator" | "engineer";
-  provider: "meta" | "tirion";
+  role: import("../../../../packages/setup/src/types").Role;
+  provider: import("../../../../packages/setup/src/types").Kind | "tirion";
+  model?: string;
   started: number;
   ended?: number;
   reason?: "interrupted" | "provider error" | "incomplete counts";
@@ -110,6 +112,7 @@ export type WorkflowLog = {
   message: string;
 };
 export type ProjectRun = {
+  local?: boolean;
   calls?: AgentCall[];
   log?: WorkflowLog[];
   checkpoint?: string;

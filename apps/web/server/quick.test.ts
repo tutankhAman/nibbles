@@ -200,3 +200,37 @@ test("failed Docker cleanup leaves a retry for runner startup", async () => {
   await recoverContainers(fixture.home);
   expect(fixture.calls).toHaveBeenCalledTimes(3);
 });
+
+test("a local checkout skips remote lookups and can be selected again by run ID", async () => {
+  using fixture = sandbox();
+  const { home, calls } = fixture;
+  const api = quickChecks(home, undefined, async () => {});
+  const call = (request: ProjectRequest) =>
+    api(request, new AbortController().signal);
+  const url = join(home, "Local tools");
+  const data = await call({ action: "discover", url });
+  if (!("project" in data)) throw Error("local discovery failed");
+  const { id } = data.project;
+  expect(data.project).toMatchObject({
+    name: "local/Local_tools",
+    localPath: url,
+  });
+  for (const action of ["analysis", "permission"] as const)
+    expect(await call({ action, id, login: null })).toHaveProperty("error");
+  expect(
+    await call({ action: "launch", id, preset: "trial", file: null }),
+  ).toEqual({ started: id });
+  writeFileSync(
+    join(runDirectory(home, id), "status.json"),
+    JSON.stringify({ id, local: true }),
+  );
+  expect(
+    await call({ action: "discover", url: "local-run:" + id }),
+  ).toMatchObject({ project: { localPath: url } });
+  const commands = calls.mock.calls.map(([c]) => c.argv);
+  expect(commands.some((a) => a[0] === "gh")).toBe(false);
+  expect(commands.find((a) => a.includes("fetch"))?.slice(-2)).toEqual([
+    url,
+    "HEAD",
+  ]);
+});

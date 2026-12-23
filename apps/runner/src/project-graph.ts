@@ -1,3 +1,9 @@
+import {
+  complete,
+  ProviderRejection,
+  type Bindings,
+} from "../../../packages/config/src";
+import { presets } from "../../../packages/providers/src/presets";
 import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { digest } from "../../../packages/contracts/src/identity";
@@ -35,8 +41,14 @@ type Cycle = {
   replies: Record<string, string>;
   done?: boolean;
 };
-type State = { run: ProjectRun; changes: Change[]; cycle: Cycle };
+type State = {
+  bindings?: Bindings;
+  run: ProjectRun;
+  changes: Change[];
+  cycle: Cycle;
+};
 export type AgentDependencies = {
+  complete?: typeof complete;
   provider: (
     key: string,
   ) => Pick<ReturnType<typeof createMetaProvider>, "generate">;
@@ -73,8 +85,23 @@ export function projectGraph(
   signal: AbortSignal,
   deps: AgentDependencies,
   previous?: State,
+  selected?: Bindings,
 ) {
-  const state = previous ?? ({ run, changes: [], cycle: fresh(1) } as State);
+  const state: State = previous ?? {
+    run,
+    changes: [],
+    cycle: fresh(1),
+    bindings: selected,
+  };
+  const routes = state.bindings;
+  const invoke = deps.complete ?? complete;
+  const label = (role: AgentCall["role"]) => {
+    const binding = routes?.[role];
+    if (binding) return presets[binding.kind].name + " · " + binding.model;
+    return role === "engineer" || role === "repair"
+      ? "Tirion"
+      : "Muse Ember 1.1";
+  };
   const limits = projectLimits[run.preset];
   const calls = (run.calls ??= []);
   const log = (run.log ??= []);
@@ -94,7 +121,7 @@ export function projectGraph(
     interruptPending(run);
     event("resume", "Runner restarted · restoring saved work");
   }
-  function allowed(provider: AgentCall["provider"]) {
+  function allowed(provider: keyof typeof modelReserve) {
     return (
       !signal.aborted &&
       !run.missingReceipt &&
@@ -116,7 +143,10 @@ export function projectGraph(
     send: () => Promise<T>,
     accept: (response: T) => void,
   ) {
-    const provider = role === "engineer" ? "tirion" : "meta";
+    // Preserve the existing reservation windows by task, independent of vendor.
+    const provider =
+      role === "engineer" || role === "repair" ? "tirion" : "meta";
+    const binding = routes?.[role];
     if (!allowed(provider)) {
       event(
         role,
@@ -128,7 +158,8 @@ export function projectGraph(
     }
     const call: AgentCall = {
       role,
-      provider,
+      provider: binding?.kind ?? provider,
+      ...(binding ? { model: binding.model } : {}),
       started: Date.now(),
       status: "pending",
     };
@@ -136,9 +167,9 @@ export function projectGraph(
     run.requests++;
     event(
       role,
-      role === "engineer"
-        ? "Tirion is proposing a regression test"
-        : "Omega " + role + " is consulting Muse Ember 1.1",
+      provider === "tirion"
+        ? label(role) + " is proposing a regression test"
+        : "Omega " + role + " is consulting " + label(role),
     );
     let response: T | undefined;
     let usage: T["usage"];
@@ -146,7 +177,10 @@ export function projectGraph(
       response = await send();
       usage = response.usage;
     } catch (error) {
-      if (error instanceof AccountedRejection && error.provider === provider)
+      if (
+        (error instanceof AccountedRejection && error.provider === provider) ||
+        error instanceof ProviderRejection
+      )
         usage = error.usage;
     }
     let counts: ReturnType<typeof metaTokens> = {};
@@ -233,17 +267,31 @@ export function projectGraph(
       });
       const session = run.id + "-" + c.number;
       const provider: Parameters<typeof runTrialGraph>[2] = {
-        id: "meta",
+        id: routes ? "configured" : "meta",
         supports: ["text"],
         async generate(req) {
           const role = req.agent.id === "planner" ? "planner" : "investigator";
           if (c.replies[role]) return { content: c.replies[role] };
+          const binding = routes?.[role];
           const reply = await request(
             role,
             () =>
-              deps
-                .provider(key)
-                .generate({ ...req, signal, maxOutputTokens: 256 }),
+              binding
+                ? invoke(binding, {
+                    system: req.messages
+                      .filter((m) => m.role === "system")
+                      .map((m) => m.content)
+                      .join("\n"),
+                    prompt: String(req.messages.at(-1)?.content),
+                    signal: AbortSignal.any([
+                      signal,
+                      AbortSignal.timeout(modelWindows.meta.timeoutMs),
+                    ]),
+                    maxOutputTokens: 256,
+                  })
+                : deps
+                    .provider(key)
+                    .generate({ ...req, signal, maxOutputTokens: 256 }),
             (res) => {
               if (
                 typeof res.content === "string" &&
@@ -263,11 +311,29 @@ export function projectGraph(
         const context = await lab.context(change);
         if (!context) throw Error("No test context");
         const { line, before, after } = change;
+        const role = feedback && routes ? "repair" : "engineer";
+        const binding = routes?.[role];
         const send = (deps.prepare ?? prepareRepositoryProposal)(
           { ...context, line, before, after, feedback },
-          { signal },
+          {
+            signal,
+            complete: binding
+              ? (prompt, schema) =>
+                  invoke(binding, {
+                    system:
+                      "Return only a JSON object matching this schema. No tools, Markdown or additional content. " +
+                      schema,
+                    prompt,
+                    maxOutputTokens: 2048,
+                    signal: AbortSignal.any([
+                      signal,
+                      AbortSignal.timeout(modelWindows.tirion.timeoutMs),
+                    ]),
+                  })
+              : undefined,
+          },
         );
-        await request("engineer", send, ({ title, block }) => {
+        await request(role, send, ({ title, block }) => {
           c.verdict = undefined;
           if (feedback) c.repaired = true;
           c.draft = { title, block, index, file: context.file };
@@ -329,13 +395,16 @@ export function projectGraph(
           },
           async engineer(choice) {
             if (choice === null) {
-              event("engineer", "No eligible survivor · Tirion skipped");
+              event(
+                "engineer",
+                "No eligible survivor · " + label("engineer") + " skipped",
+              );
               return ref(null);
             }
             const index = c.candidates[choice];
             event(
               "investigator",
-              "Selected mutation #" + (index + 1) + " for Tirion",
+              "Selected mutation #" + (index + 1) + " for " + label("engineer"),
             );
             if (!c.draft) {
               await propose(index);
@@ -353,7 +422,9 @@ export function projectGraph(
                   break;
                 event(
                   "engineer",
-                  "Returning verification feedback to Tirion for one repair",
+                  "Returning verification feedback to " +
+                    label("repair") +
+                    " for one repair",
                 );
                 await propose(
                   c.draft.index,

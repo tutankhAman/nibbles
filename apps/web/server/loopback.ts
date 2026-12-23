@@ -1,3 +1,5 @@
+import { trustedSeconds } from "../session-policy";
+
 const tokenPattern = /^[0-9a-f]{64}$/;
 const jsonType = /^application\/json(?:[ \t]*;[ \t]*charset=utf-8)?$/i;
 export const sessionSeconds = 12 * 60 * 60;
@@ -29,7 +31,10 @@ export class Loopback {
   private readonly origin: string;
   private readonly name: string;
 
-  constructor(port: number) {
+  constructor(
+    port: number,
+    private readonly trusted = false,
+  ) {
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       throw new RangeError("Invalid loopback port");
     }
@@ -39,12 +44,48 @@ export class Loopback {
   }
 
   local(request: Request): boolean {
+    return this.#check(request, false);
+  }
+
+  // Keep a single origin for cookies, browser state and API calls.
+  redirectLocalhost(request: Request) {
+    if (
+      request.method !== "GET" ||
+      request.body ||
+      !this.#check(request, false, true)
+    )
+      return;
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/v1/") || url.pathname === "/launch") return;
+    url.hostname = "127.0.0.1";
+    return url.href;
+  }
+
+  // Only the file opener may POST a form. An opaque origin is not proof
+  // of identity. The single-use ticket is still required.
+  launch(request: Request): boolean {
+    const h = request.headers;
+    return (
+      request.method === "POST" &&
+      request.url === this.origin + "/launch" &&
+      h.get("content-type") === "application/x-www-form-urlencoded" &&
+      !h.has("content-encoding") &&
+      (!h.has("sec-fetch-mode") || h.get("sec-fetch-mode") === "navigate") &&
+      (!h.has("sec-fetch-dest") || h.get("sec-fetch-dest") === "document") &&
+      this.#check(request, true)
+    );
+  }
+
+  #check(request: Request, launch: boolean, alias = false): boolean {
     if (request.signal.aborted || request.url.includes("#")) return false;
     const url = URL.parse(request.url);
+    const expected = alias
+      ? this.origin.replace("127.0.0.1", "localhost")
+      : this.origin;
     if (
       !url ||
       url.protocol !== "http:" ||
-      url.origin !== this.origin ||
+      url.origin !== expected ||
       url.username ||
       url.password
     )
@@ -52,11 +93,12 @@ export class Loopback {
 
     const headers = request.headers;
     const host = headers.get("host");
-    if (host !== url.host && host !== this.host) return false;
+    if (host !== url.host && (alias || host !== this.host)) return false;
     const origin = headers.get("origin");
-    if (origin !== null && origin !== this.origin) return false;
+    if (launch ? origin !== "null" : origin !== null && origin !== expected)
+      return false;
     const site = headers.get("sec-fetch-site");
-    if (site !== null && site !== "same-origin" && site !== "none")
+    if (!launch && site !== null && site !== "same-origin" && site !== "none")
       return false;
     return (
       !forbiddenHeaders(headers) &&
@@ -97,7 +139,7 @@ export class Loopback {
     if (
       !Number.isSafeInteger(seconds) ||
       seconds < (value === null ? 0 : 1) ||
-      seconds > sessionSeconds
+      seconds > (this.trusted ? trustedSeconds : sessionSeconds)
     ) {
       throw new RangeError("Invalid cookie lifetime");
     }

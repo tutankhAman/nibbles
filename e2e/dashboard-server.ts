@@ -1,5 +1,7 @@
 // Local Playwright fixture. Only reviewed evidence can cross this private RPC.
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { launchFile } from "../apps/cli/src/dashboard-launch";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { recording } from "../apps/runner/src/report/recordings";
@@ -11,11 +13,13 @@ import {
 } from "../apps/runner/src/rpc";
 import { dashboardBridge } from "../apps/web/server/bridge";
 import { startDashboard } from "../apps/web/server/server";
+import { configuration, info } from "../packages/config/src";
+import { providerReady } from "../packages/setup/src/ready";
 import { setupService } from "../apps/web/server/setup";
 import type { SetupDraft } from "../apps/web/src/setup/model";
 
 const flow = process.argv[2];
-const guided = flow === "save" || flow === "conflict";
+const guided = flow === "save" || flow === "conflict" || flow === "provider";
 const { input, study } = recording(guided ? "recovery" : "draft");
 const { shiftId } = input.status;
 const status = { ...input.status };
@@ -90,11 +94,65 @@ function simulateStart({ key, plan }: Extract<RequestData, { op: "start" }>) {
   return { kind: "accepted", shiftId, revision: 1, state: "preparing" };
 }
 
-function simulatedSetup() {
+function simulatedSetup(home: string) {
+  // Keep all provider data in the temporary fixture. The test runs through
+  // the real configuration service with an in-memory key store and fake model.
+  const keys = new Map<string, string>();
+  const { configure } = configuration(
+    {
+      async set({ name, value }) {
+        keys.set(name, value);
+      },
+      async get({ name }) {
+        return keys.get(name) ?? null;
+      },
+      async delete({ name }) {
+        return keys.delete(name);
+      },
+    },
+    async (url, request) => {
+      if (
+        url !== "https://fixture.invalid/v1/chat/completions" ||
+        new Headers(request.headers).get("authorization") !==
+          "Bearer fixture-key"
+      )
+        unsupported();
+      return Response.json({
+        choices: [
+          { finish_reason: "stop", message: { content: '{"ok":true}' } },
+        ],
+        usage: { prompt_tokens: 5, completion_tokens: 4, total_tokens: 9 },
+      });
+    },
+  );
   let draft: SetupDraft | null = null;
   let run: import("../apps/web/src/setup/project").ProjectRun | undefined;
   let failBaseline = flow === "save";
   return setupService({
+    profiles:
+      flow === "provider"
+        ? {
+            read: () => info(home),
+            ready: () => providerReady(info(home)),
+            execute: async (command, signal, active) => {
+              if (
+                command.command === "doctor" ||
+                command.command === "startRunner"
+              )
+                return {
+                  ...info(home),
+                  diagnostics: [
+                    {
+                      name: "Runner",
+                      ok: command.command === "startRunner",
+                      detail: "Fixture",
+                    },
+                  ],
+                };
+              return configure(home, command, signal, active);
+            },
+          }
+        : undefined,
     project: async (request) => {
       const id = "bb0e5809-ae6c-4016-bf08-3022b7e98935";
       if (
@@ -366,22 +424,29 @@ async function run(home: string) {
     if (!patch || study.finding?.proof.verdict !== "verified") unsupported();
     const bridge = dashboardBridge({
       send: (request, signal) => sendRunner(home, request, signal),
-      setup: simulatedSetup(),
+      setup: simulatedSetup(home),
     });
     const server = startDashboard({
       root: resolve("dist/web"),
       port: 0,
       ...bridge,
     });
+    let launch: ReturnType<typeof launchFile> | undefined;
     try {
-      // A dedicated memory channel keeps pairing values out of stdout, files and URLs.
+      // Exercise the actual CLI handoff. Send only its file URL over IPC.
       process.on("message", (message) => {
+        if (message === "launch") {
+          launch?.close();
+          launch = launchFile(server.port, server.issueLaunch());
+          process.send?.({ file: pathToFileURL(launch.path).href });
+        }
         if (message === "issue") process.send?.({ code: server.issue() });
         if (message === "advance") process.send?.({ cursor: advance() });
       });
       process.send({ port: server.port, shiftId, log, markdown, patch });
       await done.promise;
     } finally {
+      launch?.close();
       await server.close();
     }
   } finally {

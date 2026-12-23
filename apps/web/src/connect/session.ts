@@ -108,7 +108,11 @@ export function setupSession(
     update({ ...patch, draft, checks, help: undefined });
     if (disposed || mode === "launch") return;
     const ids =
-      mode === "settings" ? settingsChecks(draft) : pendingChecks(view);
+      mode === "settings"
+        ? view.onboarding
+          ? []
+          : settingsChecks(draft)
+        : pendingChecks(view);
     for (const id of ids) {
       if (!view.checks[id]) void check(id, checkKey(id, draft), "run");
     }
@@ -124,7 +128,9 @@ export function setupSession(
     pending = undefined;
     update({ phase: "loading", refreshing: "idle", saving: "idle" });
     try {
-      const { account, checkout, draft } = await api.load(controller.signal);
+      const { account, checkout, draft, onboarding } = await api.load(
+        controller.signal,
+      );
       if (controller.signal.aborted || version !== revision) return;
       const seed: SetupDraft = rerun
         ? {
@@ -137,6 +143,30 @@ export function setupSession(
         : defaultPreset
           ? { ...initialDraft, preset: defaultPreset }
           : initialDraft;
+      if (onboarding && mode !== "launch") {
+        const current = rerun ? seed : (draft ?? seed);
+        // Checkouts are scoped to the dashboard session. Rediscover them
+        // instead of restoring a previous verification or launch approval.
+        update({
+          draft: {
+            ...current,
+            step: "repository",
+            editing: false,
+            login: account?.login ?? null,
+            repository: rerun?.startsWith("local-run:")
+              ? undefined
+              : (rerun ?? onboarding.repository ?? current.repository),
+            preset: defaultPreset ?? current.preset,
+          },
+          checkout,
+          account,
+          connected: true,
+          phase: "ready",
+          onboarding,
+        });
+        if (!account && !draft) await refresh();
+        return;
+      }
       if (mode !== "launch" && !draft && !account) {
         update({
           draft: seed,

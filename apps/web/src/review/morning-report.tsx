@@ -1,15 +1,10 @@
-import { ArrowRight, Download, History, MoveRight } from "lucide-react";
+import { DetectionComparison } from "./detection";
+import { ArrowRight, Download, History } from "lucide-react";
 import { count, label, RecordedChecks, ShiftMeta } from "./context";
 import { latestPublished } from "./link";
 import type { MorningReportProps } from "./types";
 import { completedWithWarnings } from "../sample";
 import { Usage } from "./usage";
-
-function percentage(value: number | null) {
-  return value === null
-    ? "—"
-    : `${value.toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
-}
 
 function duration(ms: number) {
   const hours = Math.floor(ms / 3_600_000);
@@ -43,15 +38,6 @@ export function MorningReport(props: MorningReportProps) {
     { key: "gaps", label: "Gaps found", value: summary.survived },
     { key: "verified", label: "Tests verified", value: summary.testsAdded },
     { key: "review", label: "Needs review", value: summary.needsReview },
-  ] as const;
-
-  const detection = [
-    { label: "Before", value: summary.before, detected: summary.killed },
-    {
-      label: "After",
-      value: summary.after,
-      detected: summary.killed + summary.detected,
-    },
   ] as const;
 
   const outcomes = [
@@ -292,38 +278,7 @@ export function MorningReport(props: MorningReportProps) {
 
             {measured && (
               <div className="ev-detection-body">
-                <div className="ev-comparison">
-                  {detection.map((stage) => (
-                    <div className="ev-stage" key={stage.label}>
-                      {stage.label === "After" && (
-                        <MoveRight
-                          className="ev-comparison-arrow"
-                          size={24}
-                          aria-hidden="true"
-                        />
-                      )}
-                      <div className="ev-stage-content">
-                        <h3>{stage.label}</h3>
-                        <strong className="ev-percentage">
-                          {percentage(stage.value)}
-                        </strong>
-                        <span className="ev-detection-count">
-                          {count(stage.detected)} of {count(summary.eligible)}
-                        </span>
-                        {stage.value !== null && (
-                          <meter
-                            className="ev-detection-meter"
-                            aria-label={`${stage.label} detection`}
-                            min={0}
-                            max={100}
-                            value={stage.value}
-                          />
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
+                <DetectionComparison summary={summary} />
                 <div className="ev-outcomes">
                   <h3>Detection breakdown</h3>
                   <p className="ev-subtle">

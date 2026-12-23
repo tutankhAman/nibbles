@@ -236,3 +236,36 @@ for (const action of ["client disconnect", "dashboard shutdown"] as const) {
     2000,
   );
 }
+
+test("localhost navigations share the numeric origin without opening an API alias", async () => {
+  using web = site();
+  await using server = host(web.root);
+  const hostName = "localhost:" + server.port;
+  const path = "/shifts/" + shiftId + "/findings?slot=1";
+  const response = await server.call(path, {
+    headers: { host: hostName },
+    redirect: "manual",
+  });
+  expect(response.status).toBe(302);
+  expect(response.headers.get("location")).toBe(server.origin + path);
+  expectPrivate(response.headers);
+  for (const host of [
+    hostName + ".evil",
+    "localhost:1",
+    "example.com:" + server.port,
+  ]) {
+    expect((await server.call("/", { headers: { host } })).status).toBe(403);
+  }
+  for (const route of ["/v1/status", "/launch"]) {
+    expect(
+      (await server.call(route, { headers: { host: hostName } })).status,
+    ).toBe(403);
+  }
+  expect(
+    (
+      await server.call("/", {
+        headers: { host: hostName, origin: "https://evil.example" },
+      })
+    ).status,
+  ).toBe(403);
+});

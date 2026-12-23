@@ -3,6 +3,10 @@ import { followEvents } from "../stream";
 export function createSession(
   request: (path: string, init: RequestInit) => Promise<Response>,
   expired?: () => void,
+  storage?: {
+    remember: (proof: string) => void;
+    forget: (proof: string) => void;
+  },
 ) {
   let current: { csrf: string } | undefined;
   let pairing: object | undefined;
@@ -22,6 +26,7 @@ export function createSession(
   function invalidate(session: { csrf: string }) {
     if (current !== session) return;
     current = undefined;
+    storage?.forget(session.csrf);
     expired?.();
   }
 
@@ -61,6 +66,33 @@ export function createSession(
       )
         throw new Error();
       current = { csrf: data.csrf };
+      storage?.remember(current.csrf);
+    } finally {
+      if (pairing === attempt) pairing = undefined;
+    }
+  }
+
+  async function resume(csrf: string, signal: AbortSignal) {
+    if (pairing || current || !/^[a-f0-9]{64}$/.test(csrf)) return false;
+    const attempt = {};
+    pairing = attempt;
+    try {
+      const response = await request("/v1/session", {
+        ...policy,
+        method: "GET",
+        headers: { "X-Nibbles-CSRF": csrf },
+        signal,
+      });
+      signal.throwIfAborted();
+      if (pairing !== attempt) return false;
+      if (response.status !== 204) {
+        if (response.status === 401 || response.status === 403)
+          storage?.forget(csrf);
+        return false;
+      }
+      current = { csrf };
+      storage?.remember(csrf);
+      return true;
     } finally {
       if (pairing === attempt) pairing = undefined;
     }
@@ -95,6 +127,7 @@ export function createSession(
     pairing = undefined;
     const session = credential();
     current = undefined;
+    storage?.forget(session.csrf);
     signal.throwIfAborted();
     const response = await request("/v1/logout", {
       ...policy,
@@ -132,5 +165,12 @@ export function createSession(
     return result;
   }
 
-  return { pair, fetch, logout, paired: () => current !== undefined, follow };
+  return {
+    pair,
+    resume,
+    fetch,
+    logout,
+    paired: () => current !== undefined,
+    follow,
+  };
 }

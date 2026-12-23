@@ -25,7 +25,7 @@ test("renders the default workspace with accessible navigation and controls", ()
     </Shell>,
   );
 
-  expect(html).toContain("Nibbles");
+  expect(html).toContain("nibbles");
   for (const label of ["Home", "Shifts", "Findings", "Reports", "Settings"]) {
     expect(html).toContain(`aria-label="${label}"`);
   }

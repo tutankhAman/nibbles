@@ -79,11 +79,11 @@ export function Account({ state, advance }: StepProps) {
       )}
       <details className="setup-disclosure">
         <summary>
-          <ShieldCheck size={16} aria-hidden="true" /> What can Nibbles access?
+          <ShieldCheck size={16} aria-hidden="true" /> What can nibbles access?
           <ChevronDown size={15} aria-hidden="true" />
         </summary>
         <p>
-          Nibbles checks your GitHub CLI identity and repository access. The
+          nibbles checks your GitHub CLI identity and repository access. The
           dashboard saves patches locally and never opens pull requests.
         </p>
       </details>
@@ -203,7 +203,7 @@ export function Repository({ state, advance }: StepProps) {
           <div className="setup-prepare" id="checkout-help">
             <strong>Prepare the checkout to enable Continue</strong>
             <p>
-              Start Docker, then run this command from the Nibbles project
+              Start Docker, then run this command from the nibbles project
               folder. It downloads the pinned source and installs dependencies.
             </p>
             <code>bun run nibbles prepare</code>

@@ -4,8 +4,15 @@ import { readFailures, readRun, listRuns, runDirectory } from "./run-store";
 import { get } from "../../../packages/adapters/src/signals";
 import { dockerUser, prepare } from "../../../packages/adapters/src/host/cache";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, stat, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  mkdtemp,
+  rm,
+  stat,
+  rename,
+  writeFile,
+  readFile,
+} from "node:fs/promises";
+import { join, basename, isAbsolute } from "node:path";
 import {
   execute,
   minimalEnv,
@@ -95,7 +102,20 @@ async function inspect(
   progress: (stage: Stage) => void,
   toolchain?: string,
 ): Promise<Snapshot> {
-  const name = githubName(url);
+  if (url.startsWith("local-run:")) {
+    const id = url.slice(10);
+    if (!readRun(home, id)?.local)
+      throw new Compatibility("Choose the local repository again.");
+    url = await readFile(join(runDirectory(home, id), "local-path"), "utf8");
+  }
+  const localPath =
+    isAbsolute(url) && !/[\p{Cc}\p{Cf}]/u.test(url) ? url : undefined;
+  const name = localPath
+    ? "local/" +
+      basename(localPath)
+        .replace(/[^a-zA-Z0-9._-]/g, "_")
+        .slice(0, 100)
+    : githubName(url);
   if (!name)
     throw new Compatibility(
       "Paste a GitHub repository URL such as https://github.com/owner/project.",
@@ -105,29 +125,32 @@ async function inspect(
   const repo = pinned
     ? join(home, "cache/installed/fork/installed/target.git")
     : join(dir, "repo.git");
-  let message =
-    "GitHub could not open this repository. Check the URL and GitHub CLI access.";
+  let message = localPath
+    ? "Select the absolute path of a readable Git repository with a committed HEAD."
+    : "GitHub could not open this repository. Check the URL and GitHub CLI access.";
   try {
     if (!pinned) {
-      const size = Number(
-        await command(
-          dir,
-          [
-            "gh",
-            "api",
-            "--hostname",
-            "github.com",
-            "repos/" + name,
-            "--jq",
-            ".size",
-          ],
-          signal,
-        ),
-      );
-      if (size > 512000)
-        throw new Compatibility(
-          "This repository exceeds the 500 MB repository limit.",
+      if (!localPath) {
+        const size = Number(
+          await command(
+            dir,
+            [
+              "gh",
+              "api",
+              "--hostname",
+              "github.com",
+              "repos/" + name,
+              "--jq",
+              ".size",
+            ],
+            signal,
+          ),
         );
+        if (size > 512000)
+          throw new Compatibility(
+            "This repository exceeds the 500 MB repository limit.",
+          );
+      }
       progress("Source checkout");
       await command(
         dir,
@@ -138,10 +161,11 @@ async function inspect(
         repo,
         [
           ...git,
+          ...(localPath ? ["-c", "protocol.file.allow=always"] : []),
           "fetch",
           "--no-tags",
           "--depth=1",
-          "https://github.com/" + name + ".git",
+          localPath ?? "https://github.com/" + name + ".git",
           "HEAD",
         ],
         signal,
@@ -149,7 +173,7 @@ async function inspect(
       );
     } else {
       message =
-        "Could not prepare date-fns. Check Docker and the Nibbles toolchain.";
+        "Could not prepare date-fns. Check Docker and the nibbles toolchain.";
       progress("Source checkout");
       if (toolchain && !(await stat(repo).catch(() => undefined)))
         await prepare(join(home, "cache"), toolchain, { signal });
@@ -217,7 +241,13 @@ async function inspect(
       paths,
       deps,
       pinned,
-      project: { name, sha, id: randomUUID(), ...details },
+      project: {
+        name,
+        sha,
+        id: randomUUID(),
+        ...details,
+        ...(localPath ? { localPath } : {}),
+      },
     };
   } catch (e) {
     await rm(dir, { recursive: true, force: true });
@@ -611,7 +641,7 @@ export function quickChecks(
     signal: AbortSignal,
     authorized?: () => boolean,
   ) => Promise<unknown>,
-): ProjectApi {
+): ProjectApi & { dispose: () => Promise<void> } {
   let snapshot: Snapshot | undefined,
     busy = false,
     expiry: Timer | undefined;
@@ -626,7 +656,7 @@ export function quickChecks(
     clearTimeout(expiry);
     if (old) await rm(old.dir, { recursive: true, force: true });
   }
-  return async (request, abort, authorized) => {
+  const api: ProjectApi = async (request, abort, authorized) => {
     if (request.action === "failures")
       return readFailures(home, request.id, request.index);
     if (request.action === "runs") return { runs: listRuns(home) };
@@ -669,6 +699,8 @@ export function quickChecks(
     if (request.action === "permission" || request.action === "analysis") {
       if (!snapshot || request.id !== snapshot.project.id)
         return { error: "Checkout expired. Select the repository again." };
+      if (snapshot.project.localPath)
+        return { error: "Not applicable to local checkouts." };
       const { name, sha } = snapshot.project;
       try {
         const gh = async (endpoint: string, field: string) =>
@@ -768,6 +800,12 @@ export function quickChecks(
           file,
         };
         const source = snapshot.dir;
+        if (snapshot.project.localPath)
+          await writeFile(
+            join(source, "local-path"),
+            snapshot.project.localPath,
+            { mode: 0o600 },
+          );
         await writeFile(join(source, "job.json"), JSON.stringify(data), {
           mode: 0o600,
         });
@@ -811,4 +849,5 @@ export function quickChecks(
       expiry.unref();
     }
   };
+  return Object.assign(api, { dispose: clear });
 }

@@ -1,6 +1,7 @@
+import { bindings } from "../../../packages/config/src";
 import { recoverContainers } from "../../web/server/project-cleanup";
 import { omegaReady } from "./project-graph";
-import { projectWorker } from "./project";
+import { pendingProject, projectWorker } from "./project";
 import { join } from "node:path";
 import { ensureDirectory, location } from "../../../packages/storage/src/owner";
 import { openRunnerVault, vaultDiagnostic } from "./vault";
@@ -25,13 +26,15 @@ async function dispatch(
         (req.command === "launch" && q.status()?.ended === null)
       )
         throw new RunnerError("unavailable");
-      return worker.control(req.id, req.command);
+      return worker.control(req.id, req.command, req.revision);
     }
     case "health":
       return {
         live: true,
         ready:
-          engine.ready && (!req.omega || (!!worker && (await omegaReady()))),
+          engine.ready &&
+          (!req.omega || (!!worker && (await omegaReady()))) &&
+          (!req.providers || !!(await worker?.ready(req.providers))),
         pid: process.pid,
       };
     case "checks":
@@ -96,8 +99,18 @@ export async function openRunner(
   try {
     const read = createReportReader(engine.queue, vault);
     await recoverContainers(root);
-    if (projectKey) worker = projectWorker(root, projectKey);
-    rpc = serveRunner(root, (req) => dispatch(engine, req, read, worker));
+    if (
+      projectKey === "" &&
+      (engine.queue.status()?.ended === null ||
+        pendingProject(root) === "legacy")
+    )
+      throw new RunnerError("credential");
+    if (projectKey !== undefined) worker = projectWorker(root, projectKey);
+    rpc = serveRunner(root, (req) => {
+      if (req.op === "start" && projectKey === "")
+        throw new RunnerError("credential");
+      return dispatch(engine, req, read, worker);
+    });
     await engine.boot();
     return {
       ready: () => engine.ready,
@@ -117,8 +130,14 @@ type IO = {
   progress: (line: string) => void;
 };
 async function run(io: IO) {
-  const key = io.apiKey?.trim();
-  if (!key) throw new RunnerError("credential");
+  const key = io.apiKey?.trim() ?? "";
+  if (!key && pendingProject(io.dataRoot) !== "configured") {
+    try {
+      if (!bindings(io.dataRoot)) throw Error();
+    } catch {
+      throw new RunnerError("credential");
+    }
+  }
   io.signal.throwIfAborted();
   const service = await openRunner(
     io.dataRoot,
