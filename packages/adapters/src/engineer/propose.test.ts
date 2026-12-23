@@ -424,3 +424,36 @@ test("the preflight refuses credential-like input without making a request", () 
     prepareProposal({ ...input, feedback: "Bearer private" }),
   ).toThrow(/^Invalid proposal$/);
 });
+
+import { prepareRepositoryProposal } from "./propose";
+test("repository proposals are literal data and cannot choose arbitrary code", async () => {
+  const context = {
+    source: "export function sum(){}",
+    tests: "it('a',()=>{})",
+    bindings: ["sum"],
+    line: 1,
+    before: "<",
+    after: "<=",
+  };
+  const spec = {
+    title: "includes the edge",
+    argsJson: "[1,2]",
+    expectedJson: "3",
+    binding: 0,
+    result: "value",
+  };
+  const send = (patch: object) =>
+    prepareRepositoryProposal(context, {
+      exec: async () => result({ structured_output: { ...spec, ...patch } }),
+    })();
+  expect((await send({})).block).toContain("await sum(1, 2)");
+  for (const patch of [
+    { argsJson: "[process.exit()]" },
+    { binding: 99 },
+    { expectedJson: '{"__proto__":1}' },
+  ])
+    await expect(send(patch)).rejects.toBeInstanceOf(AccountedRejection);
+  expect(() =>
+    prepareRepositoryProposal({ ...context, source: "API_KEY=secret" }),
+  ).toThrow();
+});
