@@ -285,3 +285,48 @@ test("restart resumes Omega without repeating charged calls or committed mutatio
     cleanup();
   }
 });
+
+for (const preset of ["trial", "shift"] as const)
+  test(
+    "only verified proposals are published within the " + preset + " budget",
+    async () => {
+      const { home, id, cleanup } = fixture(preset);
+      let checked = 0;
+      const feedback: string[] = [];
+      try {
+        const worker = projectWorker(home, "fake", {
+          provider,
+          prepare(input) {
+            if (input.feedback) feedback.push(input.feedback);
+            return prepare();
+          },
+          execute: async (
+            _home,
+            _snapshot,
+            _file,
+            _signal,
+            _progress,
+            agent,
+          ) => {
+            agent!.baseline(base);
+            await agent!.workflow({
+              ...lab(1),
+              async verify() {
+                return ++checked === 1 ? "original failed" : "verified";
+              },
+            });
+            return base;
+          },
+        });
+        worker.control(id, "launch");
+        for (let i = 0; i < 2000 && worker.busy; i++) await Bun.sleep(1);
+        const result = readRun(home, id)!;
+        expect(result.requests).toBe(preset === "trial" ? 3 : 4);
+        expect(feedback.length).toBe(preset === "trial" ? 0 : 1);
+        expect(result.verified?.length).toBe(preset === "trial" ? 0 : 1);
+        await worker.close();
+      } finally {
+        cleanup();
+      }
+    },
+  );

@@ -31,6 +31,7 @@ type Cycle = {
   candidates: number[];
   draft?: DraftTest & { index: number };
   verdict?: string;
+  repaired?: boolean;
   replies: Record<string, string>;
   done?: boolean;
 };
@@ -229,6 +230,21 @@ export function projectGraph(
           return { content: c.replies[role], usage: reply.usage };
         },
       };
+      async function propose(index: number, feedback?: string) {
+        const change = state.changes[index];
+        const context = await lab.context(change);
+        if (!context) throw Error("No test context");
+        const { line, before, after } = change;
+        const send = (deps.prepare ?? prepareRepositoryProposal)(
+          { ...context, line, before, after, feedback },
+          { signal },
+        );
+        await request("engineer", send, ({ title, block }) => {
+          c.verdict = undefined;
+          if (feedback) c.repaired = true;
+          c.draft = { title, block, index, file: context.file };
+        });
+      }
       await runTrialGraph(
         input,
         session,
@@ -289,23 +305,34 @@ export function projectGraph(
               return ref(null);
             }
             const index = c.candidates[choice];
+            event(
+              "investigator",
+              "Selected mutation #" + (index + 1) + " for Tirion",
+            );
             if (!c.draft) {
-              const change = state.changes[index];
-              const context = await lab.context(change);
-              if (!context) throw Error("No test context");
-              const { line, before, after } = change;
-              const send = (deps.prepare ?? prepareRepositoryProposal)(
-                { ...context, line, before, after },
-                { signal },
-              );
-              await request("engineer", send, ({ title, block }) => {
-                c.draft = { title, block, index, file: context.file };
-              });
+              await propose(index);
             }
             return ref(c.draft);
           },
           async verify() {
-            if (c.draft && !c.verdict) {
+            while (c.draft) {
+              if (c.verdict) {
+                if (
+                  c.verdict === "verified" ||
+                  c.repaired ||
+                  !allowed("tirion")
+                )
+                  break;
+                event(
+                  "engineer",
+                  "Returning verification feedback to Tirion for one repair",
+                );
+                await propose(
+                  c.draft.index,
+                  c.verdict + " on previous proposal: " + c.draft.block,
+                );
+                continue;
+              }
               event(
                 "verify",
                 "Checking the new assertion on original and changed code",
@@ -346,6 +373,20 @@ export function projectGraph(
       );
     }
     while (!state.cycle.done) {
+      if (state.cycle.checkpoint?.completedNodeIds.at(-1) === "final") {
+        // A shutdown may have happened between Omega completion and advancing the round.
+        if (
+          run.requests + 3 <= limits.requests &&
+          allowed("tirion") &&
+          state.cycle.candidates.length
+        )
+          state.cycle = fresh(state.cycle.number + 1);
+        else {
+          state.cycle.done = true;
+          save();
+          break;
+        }
+      }
       try {
         await cycle(state.cycle);
       } catch {
@@ -362,6 +403,7 @@ export function projectGraph(
       }
       if (
         !exhausted &&
+        state.cycle.candidates.length > 0 &&
         run.requests + 3 <= limits.requests &&
         allowed("tirion")
       )

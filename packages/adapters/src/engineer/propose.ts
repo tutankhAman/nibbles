@@ -344,8 +344,14 @@ export function prepareRepositoryProposal(
       const title = "Regression · " + p.title;
       const call =
         binding + "(" + args.map((x) => JSON.stringify(x)).join(", ") + ")";
+      const runner =
+        /\btest\s*\(/.test(input.tests) && !/\bit\s*\(/.test(input.tests)
+          ? "test"
+          : "it";
       const block =
-        "\nit(" +
+        "\n" +
+        runner +
+        "(" +
         JSON.stringify(title) +
         ", async () => {\n  expect((await " +
         call +
