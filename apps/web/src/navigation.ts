@@ -4,6 +4,7 @@ import type { Destination } from "./shell";
 
 export const active = {
   home: "home",
+  project: "shifts",
   history: "shifts",
   shift: "shifts",
   findings: "findings",

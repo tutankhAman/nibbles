@@ -1,3 +1,4 @@
+import { RunPage, RunList } from "./project-run";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Dashboard } from "./api";
@@ -6,13 +7,15 @@ import type { Route } from "../routes";
 import { Shell } from "../shell";
 import { active, navigation, defaultQuery } from "../navigation";
 import { Connect } from "../connect";
-import { ShiftHistory } from "../shifts";
+import { ShiftHistory, type ShiftRow } from "../shifts";
 import { LiveHome } from "./home";
 import { useLiveSnapshot, useHistory, useRecent } from "./queries";
 import { ShiftScreen } from "./screen";
 import { CliDialog } from "./cli";
 
 type WorkspaceProps = {
+  archives?: ShiftRow[];
+  archiveView?: React.ReactNode;
   api: Dashboard;
   session: ReturnType<typeof createSession>;
   route: Route;
@@ -23,11 +26,13 @@ type WorkspaceProps = {
 };
 
 export function Workspace(props: WorkspaceProps) {
-  if (props.route.sample) return null;
+  if (props.route.sample && !props.archives) return null;
   return <LiveWorkspace {...props} />;
 }
 
 function LiveWorkspace({
+  archives = [],
+  archiveView,
   api,
   session,
   route,
@@ -37,7 +42,11 @@ function LiveWorkspace({
   onLogout,
 }: WorkspaceProps) {
   const client = useQueryClient();
-  const { data, loading, stale, retry } = useLiveSnapshot(api, session, route);
+  const { data, loading, stale, retry } = useLiveSnapshot(
+    api,
+    session,
+    route.sample ? { view: "home", sample: false } : route,
+  );
   const history = useHistory(api, route.view === "history");
   const recent = useRecent(api, data, route.view === "home");
   const { data: connection } = useQuery({
@@ -46,17 +55,23 @@ function LiveWorkspace({
     enabled: route.view === "home",
     staleTime: 30_000,
   });
-  const [modal, setModal] = useState<"setup" | "launch" | "cli" | null>(null);
+  const [modal, setModal] = useState<
+    "night" | "onboarding" | "setup" | "launch" | "cli" | null
+  >(null);
   const [reviewedId, setReviewedId] = useState<string | null>(null);
   const [resumeError, setResumeError] = useState(false);
   const pending = useRef<AbortController | null>(null);
-  const shiftId = data?.report.shiftId;
-  const target = data?.report.plan.target;
+  const archivedId =
+    route.sample && "shiftId" in route ? route.shiftId : undefined;
+  const shiftId = archivedId ?? data?.report.shiftId ?? archives[0]?.shiftId;
+  const target = archivedId
+    ? archives.find((row) => row.shiftId === archivedId)?.plan.target
+    : data?.report.plan.target;
   const actions = navigation(
     shiftId ?? "",
     "query" in route ? route.query : defaultQuery(),
     onRoute,
-    false,
+    !!archivedId,
   );
   const draft = connection?.draft;
   const draftState = !draft
@@ -87,24 +102,32 @@ function LiveWorkspace({
     };
   }, [shiftId]);
 
+  const onboarding = () => setModal("onboarding");
   const showSetup = () => setModal("setup");
-  const showLaunch = () => setModal("launch");
+  const showLaunch = () => setModal(api.connect.project ? "night" : "launch");
   const openCli = () => setModal("cli");
   const close = () => {
     setModal(null);
     if (modal === "launch") return;
     void client.invalidateQueries({ queryKey: ["draft"] });
-    actions.onNavigate("home");
+    onRoute({ sample: false, view: "home" });
+  };
+  const openProject = (runId: string) => {
+    setModal(null);
+    void client.invalidateQueries({ queryKey: ["project-runs"] });
+    void client.invalidateQueries({ queryKey: ["draft"] });
+    onRoute({ sample: false, view: "project", runId });
   };
   const connectProps = {
+    onProjectStarted: openProject,
     api: api.connect,
     onLogout,
     onSetup: showSetup,
-    onConfigure: showLaunch,
+    onConfigure: api.connect.project ? onboarding : showLaunch,
     onStarted: (id: string) => {
       setModal(null);
       void client.invalidateQueries();
-      actions.onOpen(id);
+      onRoute({ sample: false, view: "shift", shiftId: id });
     },
     onClose: close,
   };
@@ -137,99 +160,164 @@ function LiveWorkspace({
     }
   };
 
-  if (modal === "setup") return <Connect {...connectProps} mode="setup" />;
+  if (modal === "setup" || modal === "onboarding" || modal === "night")
+    return (
+      <Connect
+        {...connectProps}
+        startAtGitHub={modal !== "setup"}
+        defaultPreset={modal === "night" ? "shift" : undefined}
+        mode="setup"
+      />
+    );
 
   return (
     <Shell
       active={active[route.view]}
       repository={
-        target ? `${target.owner}/${target.repo}` : "Choose repository"
+        route.view === "project"
+          ? "Repository setup"
+          : target
+            ? `${target.owner}/${target.repo}`
+            : "Repository setup"
       }
-      onRepository={showSetup}
+      onRepository={onboarding}
       onCli={openCli}
       onNavigate={(destination) => {
         if (
-          !data &&
+          route.view === "project" &&
+          (destination === "reports" || destination === "findings")
+        ) {
+          document
+            .getElementById("project-" + destination)
+            ?.scrollIntoView({ behavior: "smooth" });
+          return;
+        }
+        if (
+          !shiftId &&
           (destination === "reports" || destination === "findings")
         ) {
           actions.onHistory();
           return;
         }
+        if (
+          destination === "home" ||
+          destination === "settings" ||
+          destination === "shifts"
+        ) {
+          onRoute({
+            sample: false,
+            view: destination === "shifts" ? "history" : destination,
+          });
+          return;
+        }
+        if (!data && !archivedId && archives.length) {
+          navigation(
+            archives[0].shiftId,
+            defaultQuery(),
+            onRoute,
+            true,
+          ).onNavigate(destination);
+          return;
+        }
         actions.onNavigate(destination);
       }}
     >
-      {route.view === "home" && loading ? (
-        <p role="status" className="live-notice">
-          Checking for an active shift…
-        </p>
-      ) : route.view === "home" ? (
-        <>
-          {resumeError && (
-            <p role="alert">
-              Resume could not be confirmed. Check the current shift before
-              retrying.
-            </p>
-          )}
-          <LiveHome
-            data={data ?? null}
-            recent={recent}
+      {archiveView ??
+        (route.view === "project" ? (
+          <RunPage
+            api={api.connect.project}
+            id={route.runId}
+            onHistory={actions.onHistory}
+          />
+        ) : route.view === "home" && loading ? (
+          <p role="status" className="live-notice">
+            Checking for an active shift…
+          </p>
+        ) : route.view === "home" ? (
+          <>
+            {resumeError && (
+              <p role="alert">
+                Resume could not be confirmed. Check the current shift before
+                retrying.
+              </p>
+            )}
+            <RunList api={api.connect.project} open={openProject} latest />
+            <LiveHome
+              onOnboard={onboarding}
+              data={data ?? null}
+              recent={recent}
+              actions={actions}
+              stale={stale}
+              draft={draftState}
+              reviewed={reviewedId === shiftId}
+              onSetup={showSetup}
+              onConfigure={showLaunch}
+              onResume={resume}
+              onRetry={retry}
+              onSample={onSample}
+            />
+          </>
+        ) : route.view === "settings" ? (
+          <Connect {...connectProps} mode="settings" />
+        ) : route.view === "history" ? (
+          <>
+            {history.error && (
+              <div role="status">
+                Connection lost.{" "}
+                <button type="button" onClick={history.retry}>
+                  Retry
+                </button>
+              </div>
+            )}
+            <RunList api={api.connect.project} open={openProject} />
+            <ShiftHistory
+              sample={false}
+              shifts={history.rows}
+              archives={archives}
+              onArchive={(id) =>
+                onRoute({ sample: true, view: "shift", shiftId: id })
+              }
+              loading={history.loading}
+              onMore={history.more}
+              onOpen={(id) =>
+                onRoute({ sample: false, view: "shift", shiftId: id })
+              }
+            />
+          </>
+        ) : data ? (
+          <ShiftScreen
+            key={data.report.shiftId}
+            api={api}
+            route={route}
+            data={data}
             actions={actions}
             stale={stale}
-            draft={draftState}
-            reviewed={reviewedId === shiftId}
-            onSetup={showSetup}
-            onConfigure={showLaunch}
-            onResume={resume}
             onRetry={retry}
-            onSample={onSample}
+            onBack={onBack}
+            onDone={() => {
+              setReviewedId(data.report.shiftId);
+              onRoute({ sample: false, view: "home" });
+            }}
           />
-        </>
-      ) : route.view === "settings" ? (
-        <Connect {...connectProps} mode="settings" />
-      ) : route.view === "history" ? (
-        <>
-          {history.error && (
-            <div role="status">
-              Connection lost.{" "}
-              <button type="button" onClick={history.retry}>
-                Retry
-              </button>
-            </div>
-          )}
-          <ShiftHistory
-            sample={false}
-            shifts={history.rows}
-            loading={history.loading}
-            onMore={history.more}
-            onOpen={actions.onOpen}
-          />
-        </>
-      ) : data ? (
-        <ShiftScreen
-          key={data.report.shiftId}
-          api={api}
-          route={route}
-          data={data}
-          actions={actions}
-          stale={stale}
-          onRetry={retry}
-          onBack={onBack}
-          onDone={() => {
-            setReviewedId(data.report.shiftId);
-            actions.onNavigate("home");
-          }}
-        />
-      ) : (
-        <div role="status">
-          {loading ? "Waiting for the runner…" : "Connection lost."}{" "}
-          <button type="button" onClick={retry}>
-            Retry
-          </button>
-        </div>
-      )}
+        ) : (
+          <div role="status">
+            {loading ? "Waiting for the runner…" : "Connection lost."}{" "}
+            <button type="button" onClick={retry}>
+              Retry
+            </button>
+          </div>
+        ))}
       {modal === "launch" && <Connect {...connectProps} mode="launch" />}
       {modal === "cli" && (
-        <CliDialog id={shiftId} onClose={() => setModal(null)} />
+        <CliDialog
+          runId={route.view === "project" ? route.runId : undefined}
+          id={
+            archivedId || route.view === "project"
+              ? undefined
+              : data?.report.shiftId
+          }
+          onClose={() => setModal(null)}
+        />
       )}
     </Shell>
   );

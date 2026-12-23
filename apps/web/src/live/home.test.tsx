@@ -40,7 +40,7 @@ test("completed real data presents the report, evidence and local configuration"
   expect(html).toContain("Configure night shift");
   expect(html.match(/class="primary-action"/g)).toHaveLength(1);
   expect(html).toContain(latest.report.plan.target.repo);
-  expect(html).not.toContain("Sample workspace");
+  expect(html).not.toContain("Shift archive");
 });
 
 test("reviewed reports promote configuring a night shift", () => {
@@ -56,7 +56,7 @@ test("stale data prioritizes reconnecting", () => {
 test("an empty workspace offers repository connection and a sample report", () => {
   const html = render({ data: null, recent: [] });
   expect(html).toContain("Connect repository");
-  expect(html).toContain("Explore sample report");
+  expect(html).toContain("View archived report");
 });
 
 test("saved setup offers resuming without report data", () => {

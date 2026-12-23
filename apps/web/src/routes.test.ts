@@ -112,3 +112,10 @@ for (const sample of [false, true]) {
     expect(read(`${home}?rawSecret=private`)).toBeNull();
   });
 }
+
+test("live pairing has its own path and never accepts a code in the URL", () => {
+  expect(read("/pair")).toEqual({ sample: false, view: "home", pair: true });
+  expect(pathFor({ sample: false, view: "home", pair: true })).toBe("/pair");
+  expect(read("/pair?code=private")).toBeNull();
+  expect(read("/sample/pair")).toBeNull();
+});

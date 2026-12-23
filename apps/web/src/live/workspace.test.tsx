@@ -55,13 +55,13 @@ test("Home prioritizes existing CLI work over setup", () => {
   expect(html).toContain("View report");
   expect(html).toContain(current.report.plan.target.repo);
   expect(html).toContain("CLI");
-  expect(html).not.toContain("Sample workspace");
+  expect(html).not.toContain("Shift archive");
   expect(html).not.toContain("Pairing code");
 });
 test("empty Home lets the operator start setup or visit a read-only sample", () => {
   const html = render(home, null);
   expect(html).toContain("Connect repository");
-  expect(html).toContain("Explore sample report");
+  expect(html).toContain("View archived report");
 });
 test("a pinned shift never falls back to the latest report", () => {
   const route = {
