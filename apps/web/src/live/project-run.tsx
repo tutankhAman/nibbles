@@ -1,3 +1,4 @@
+import { AgentReport, Usage } from "./agent-report";
 import {
   ChevronDown,
   Lightbulb,
@@ -11,11 +12,7 @@ import {
 import { HeroFrame } from "../hero";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import {
-  projectLimits,
-  type ProjectRun,
-  type ProjectApi,
-} from "../setup/project";
+import { type ProjectRun, type ProjectApi } from "../setup/project";
 import "./project-run.css";
 type Props = { api?: ProjectApi };
 export function RunList({
@@ -236,6 +233,7 @@ function Finding({
   api?: ProjectApi;
 }) {
   const f = run.findings[index];
+  const proof = run.verified?.find((test) => test.index === index);
   const [open, setOpen] = useState(false);
   const Icon = outcomes.find((o) => o.key === f.outcome)!.icon;
   const href =
@@ -290,6 +288,12 @@ function Finding({
         <a target="_blank" href={href} rel="noreferrer">
           View original line on GitHub <ArrowUpRight size={14} />
         </a>
+        {proof && (
+          <p>
+            <b>Verified test #{index + 1}</b> · {proof.title}. See the test
+            snippet above.
+          </p>
+        )}
         {f.advice && (
           <p>
             <b>Suggested regression test</b> · {f.advice}
@@ -353,9 +357,10 @@ export function RunPage({
     .map((finding, index) => ({ finding, index }))
     .reverse()
     .filter(
-      ({ finding }) =>
+      ({ finding, index }) =>
         filter === "All" ||
         filter === finding.outcome ||
+        (filter === "Verified" && r.verified?.some((t) => t.index === index)) ||
         (filter === "Suggestions" && finding.advice),
     );
   const finish = async () => {
@@ -449,6 +454,7 @@ export function RunPage({
             </section>
           )}
           <MutationActivity run={r} onOpen={() => showFindings("All")} />
+          <AgentReport run={r} />
           {r.notes.length > 0 && (
             <details className="ov-card run-notes">
               <summary>Model assessment</summary>
@@ -483,22 +489,7 @@ export function RunPage({
               )}
             </p>
           </section>
-          <section className="ov-card">
-            <h2>Muse Ember 1.1</h2>
-            <p>
-              {r.requests} of {projectLimits[r.preset].requests} requests ·{" "}
-              {r.tokens.toLocaleString()} recorded tokens
-            </p>
-            {r.missingReceipt && (
-              <p>
-                {r.ended
-                  ? `Token usage is unconfirmed for request ${r.requests}. The total includes confirmed usage only.`
-                  : r.activity.startsWith("Muse Ember")
-                    ? "Waiting for model usage…"
-                    : "Usage unconfirmed. Further model requests are on hold."}
-              </p>
-            )}
-          </section>
+          <Usage run={r} />
         </div>
       </div>
       <section className="ov-card" id="project-findings" tabIndex={-1}>
@@ -509,26 +500,31 @@ export function RunPage({
           evidence.
         </p>
         <div className="run-filters" role="group" aria-label="Filter mutations">
-          {[...tiles, { key: "Suggestions", icon: Lightbulb }].map(
-            ({ key: name, icon: Icon }) => (
-              <button
-                type="button"
-                className="shell-pill"
-                aria-pressed={filter === name}
-                key={name}
-                onClick={() => {
-                  setFilter(name);
-                  setLimit(50);
-                }}
-              >
-                <Icon size={16} aria-hidden="true" />
-                {name}
-                {name === "Suggestions"
+          {[
+            ...tiles,
+            r.verified
+              ? { key: "Verified", icon: CircleCheck }
+              : { key: "Suggestions", icon: Lightbulb },
+          ].map(({ key: name, icon: Icon }) => (
+            <button
+              type="button"
+              className="shell-pill"
+              aria-pressed={filter === name}
+              key={name}
+              onClick={() => {
+                setFilter(name);
+                setLimit(50);
+              }}
+            >
+              <Icon size={16} aria-hidden="true" />
+              {name}
+              {name === "Verified"
+                ? " · " + r.verified?.length
+                : name === "Suggestions"
                   ? " · " + r.findings.filter((f) => f.advice).length
                   : ""}
-              </button>
-            ),
-          )}
+            </button>
+          ))}
         </div>
         {!entries.length && (
           <p>
