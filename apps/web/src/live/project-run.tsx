@@ -365,8 +365,13 @@ export function RunPage({
     );
   const finish = async () => {
     try {
-      await api?.({ action: "stop", id }, new AbortController().signal);
-      await refetch();
+      const response = await api?.(
+        { action: "stop", id },
+        new AbortController().signal,
+      );
+      if (!response || !("run" in response)) throw Error();
+      await refetch({ throwOnError: true });
+      setError(false);
     } catch {
       setError(true);
     }

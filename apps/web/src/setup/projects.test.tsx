@@ -173,7 +173,8 @@ test("live findings load failure details on expansion and link to full suite aft
       { ...finding, outcome: "Inconclusive" },
     ],
   };
-  let loads = 0;
+  let loads = 0,
+    stops = 0;
   const api: ProjectApi = async (request) => {
     switch (request.action) {
       case "runs":
@@ -181,6 +182,7 @@ test("live findings load failure details on expansion and link to full suite aft
       case "run":
         return { run };
       case "stop":
+        if (!stops++) throw Error("offline");
         run = { ...run, state: "stopped", ended: 2000 };
         return { run };
       case "failures":
@@ -227,7 +229,10 @@ test("live findings load failure details on expansion and link to full suite aft
   await waitFor("checks boundary");
   expect(loads).toBe(1);
   await click("End shift");
+  await waitFor("Connection interrupted");
+  await click("End shift");
   await waitFor("Run full suite");
+  expect(document.body.textContent).not.toContain("Connection interrupted");
   await click("Run full suite");
   expect(full).toHaveBeenCalledWith(project.name);
 });
