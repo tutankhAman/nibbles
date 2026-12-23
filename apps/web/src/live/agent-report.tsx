@@ -25,6 +25,15 @@ export function Usage({ run }: { run: ProjectRun }) {
             {call.ended &&
               " · " + ((call.ended - call.started) / 1000).toFixed(1) + "s"}
           </p>
+          {call.reason && (
+            <p>
+              {call.reason === "interrupted"
+                ? "The runner stopped before usage was saved."
+                : call.reason === "incomplete counts"
+                  ? "The reply did not include complete token counts."
+                  : "The provider call failed without a usable receipt."}
+            </p>
+          )}
           {call.inputTokens !== undefined &&
             call.outputTokens !== undefined && (
               <p>

@@ -181,6 +181,7 @@ test("a missing usage receipt prevents follow-up requests while preserving local
     worker.control(id, "launch");
     for (let i = 0; i < 2000 && worker.busy; i++) await Bun.sleep(1);
     expect(calls).toBe(1);
+    expect(readRun(home, id)?.calls?.[0]?.reason).toBe("provider error");
     expect(readRun(home, id)).toMatchObject({
       requests: 1,
       missingReceipt: true,
@@ -334,4 +335,36 @@ for (const preset of ["trial", "shift"] as const)
 test("offline readiness exercises the actual Omega workflow", async () => {
   const { omegaReady } = await import("./project-graph");
   expect(await omegaReady()).toBe(true);
+});
+
+test("a provider response without counts pauses further spend and keeps local results", async () => {
+  const { home, id, cleanup } = fixture("trial");
+  try {
+    const worker = projectWorker(home, "fake", {
+      provider: () => ({
+        generate: async () => ({
+          content: "boundary",
+          usage: { inputTokens: 18 },
+        }),
+      }),
+      execute: async (_home, _snapshot, _file, _signal, _progress, agent) => {
+        agent!.baseline(base);
+        await agent!.workflow(lab(4));
+        return base;
+      },
+    });
+    worker.control(id, "launch");
+    for (let i = 0; i < 2000 && worker.busy; i++) await Bun.sleep(1);
+    const r = readRun(home, id)!;
+    expect(r.requests).toBe(1);
+    expect(r.tokens).toBe(0);
+    expect(r.calls?.[0]).toMatchObject({
+      status: "unconfirmed",
+      reason: "incomplete counts",
+    });
+    expect(r.findings).toHaveLength(4);
+    await worker.close();
+  } finally {
+    cleanup();
+  }
 });

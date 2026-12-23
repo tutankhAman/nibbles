@@ -96,6 +96,7 @@ export type AgentCall = {
   provider: "meta" | "tirion";
   started: number;
   ended?: number;
+  reason?: "interrupted" | "provider error" | "incomplete counts";
   status: "pending" | "received" | "rejected" | "unconfirmed";
   tokens?: number;
   inputTokens?: number;

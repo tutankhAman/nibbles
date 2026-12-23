@@ -84,7 +84,11 @@ export function projectGraph(
   }
   if (previous) {
     for (const call of calls)
-      if (call.status === "pending") call.status = "unconfirmed";
+      if (call.status === "pending") {
+        call.status = "unconfirmed";
+        call.reason = "interrupted";
+        run.missingReceipt = true;
+      }
     event("resume", "Runner restarted · restoring saved work");
   }
   function allowed(provider: AgentCall["provider"]) {
@@ -110,7 +114,15 @@ export function projectGraph(
     accept: (response: T) => void,
   ) {
     const provider = role === "engineer" ? "tirion" : "meta";
-    if (!allowed(provider)) throw Error("Model budget exhausted");
+    if (!allowed(provider)) {
+      event(
+        role,
+        run.missingReceipt
+          ? "Skipped while awaiting usage confirmation"
+          : "Skipped to stay within the time or model budget",
+      );
+      throw Error("Model budget exhausted");
+    }
     const call: AgentCall = {
       role,
       provider,
@@ -119,7 +131,6 @@ export function projectGraph(
     };
     calls.push(call);
     run.requests++;
-    run.missingReceipt = true;
     event(
       role,
       role === "engineer"
@@ -135,7 +146,13 @@ export function projectGraph(
       if (error instanceof AccountedRejection && error.provider === provider)
         usage = error.usage;
     }
-    const { inputTokens, outputTokens, totalTokens } = metaTokens(usage);
+    let counts: ReturnType<typeof metaTokens> = {};
+    try {
+      counts = metaTokens(usage);
+    } catch {
+      /* Invalid counts must not unlock the next request. */
+    }
+    const { inputTokens, outputTokens, totalTokens } = counts;
     const tokens =
       totalTokens ??
       (inputTokens !== undefined && outputTokens !== undefined
@@ -147,7 +164,15 @@ export function projectGraph(
       run.tokens += tokens;
       run.missingReceipt = false;
       call.status = response ? "received" : "rejected";
-    } else call.status = "unconfirmed";
+    } else {
+      run.missingReceipt = true;
+      call.status = "unconfirmed";
+      call.reason = signal.aborted
+        ? "interrupted"
+        : response
+          ? "incomplete counts"
+          : "provider error";
+    }
     if (response) accept(response);
     event(
       role,
