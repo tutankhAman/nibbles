@@ -1,3 +1,4 @@
+import { resources } from "./project-cleanup";
 import { readFailures, readRun, listRuns, runDirectory } from "./run-store";
 
 import { get } from "../../../packages/adapters/src/signals";
@@ -361,7 +362,8 @@ export async function trial(
     );
   const user = pinned ? dockerUser() : "node";
   const [uid, gid] = user === "node" ? ["1000", "1000"] : user.split(":");
-  const volume = "nibbles-quick-" + randomUUID();
+  const owner = resources(home, randomUUID());
+  const { volume } = owner;
   const deps = pinned
     ? "type=bind,src=" + join(home, "cache/installed/target")
     : "type=volume,src=" + volume;
@@ -373,7 +375,7 @@ export async function trial(
       timeoutMs: 10000,
     }).catch(() => {});
   async function container(args: string[], input: string) {
-    const name = volume + "-" + randomUUID();
+    const name = owner.container;
     try {
       return await command(
         dir,
@@ -396,6 +398,7 @@ export async function trial(
       await cleanup("rm", "-f", name);
     }
   }
+  if (agent) await owner.record();
   let message =
     "Dependency installation failed. Check Docker, network access and npm registry compatibility.";
   try {
@@ -589,7 +592,8 @@ export async function trial(
   } catch (e) {
     throw e instanceof Compatibility ? e : new Compatibility(message);
   } finally {
-    if (!pinned) await cleanup("volume", "rm", "-f", volume);
+    if (agent) await owner.release();
+    else if (!pinned) await cleanup("volume", "rm", "-f", volume);
   }
 }
 

@@ -1,3 +1,4 @@
+import { recoverContainers } from "../../web/server/project-cleanup";
 import { omegaReady } from "./project-graph";
 import { projectWorker } from "./project";
 import { join } from "node:path";
@@ -94,6 +95,7 @@ export async function openRunner(
   }
   try {
     const read = createReportReader(engine.queue, vault);
+    await recoverContainers(root);
     if (projectKey) worker = projectWorker(root, projectKey);
     rpc = serveRunner(root, (req) => dispatch(engine, req, read, worker));
     await engine.boot();

@@ -184,3 +184,17 @@ test("requires matching test counts and a failing mutant assertion for verificat
   for (const args of docker) expect(args).toContain("none");
   expect(calls.mock.calls.at(-1)?.[0].argv).toContain("volume");
 });
+
+test("failed Docker cleanup leaves a retry for runner startup", async () => {
+  using fixture = sandbox();
+  const { recoverContainers, resources } = await import("./project-cleanup");
+  const owner = resources(fixture.home, crypto.randomUUID());
+  await owner.record();
+  fixture.calls.mockRejectedValueOnce(Error("offline"));
+  await expect(recoverContainers(fixture.home)).rejects.toThrow("offline");
+  await recoverContainers(fixture.home);
+  expect(fixture.calls.mock.calls.at(-2)?.[0].argv).toContain(owner.container);
+  expect(fixture.calls.mock.calls.at(-1)?.[0].argv).toContain(owner.volume);
+  await recoverContainers(fixture.home);
+  expect(fixture.calls).toHaveBeenCalledTimes(3);
+});
