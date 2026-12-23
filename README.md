@@ -2,8 +2,8 @@
 
 Nibbles finds gaps in your test suite. It changes one expression in a disposable copy of your code. If the suite still passes, Nibbles tries to write a test that catches the change.
 
-[![Morning report for the 6h 45m date-fns shift showing 448 mutations tested, 51 gaps found and 16 tests verified]<img width="1451" height="866" alt="Screenshot 2026-12-23 at 11 51 17 PM" src="https://github.com/user-attachments/assets/a47142cc-5943-498a-bd0a-c10c0f5bb8f0" />
-](runs/9d5e465d-b8af-4aa7-87a6-129b9aacfae0/report.md)
+<img width="1451" height="866" alt="Screenshot 2026-12-23 at 11 51 17 PM" src="https://github.com/user-attachments/assets/a47142cc-5943-498a-bd0a-c10c0f5bb8f0" />
+
 
 ## Overnight results
 
