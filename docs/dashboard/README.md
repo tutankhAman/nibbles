@@ -89,3 +89,9 @@ The screenshot below comes from a separate Docker test with a deliberately missi
 ## Check the interface locally
 
 With Playwright Chromium installed, use `bun run test:dashboard` for paired journeys and `bun run test:preview` for the offline interface. Set `NIBBLES_TEST_CHROME=chrome` to use an installed Chrome. Both suites run against local fixtures. They never launch paid work.
+
+### Repository reports and backups
+
+For repository runs, “verified” describes a comparison of two reports produced by the repository’s own test framework. Repository code and configuration can influence those reports. Review the downloaded test and reproduce it independently before relying on it.
+
+The CLI backup and restore commands cover only the vault. Stop the runner and preserve the private `project-*` directories under `NIBBLES_HOME` separately. They contain repository reports, usage evidence, and, for unfinished work, source snapshots and checkpoints. Starting a runner with unfinished checkpoints can resume paid work.

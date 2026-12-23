@@ -62,12 +62,14 @@ test("manual backups print actual private paths and release the lock on each cal
   const plain = await run("backup");
   expect(plain.code).toBe(0);
   expect(plain.out).toHaveLength(1);
+  expect(plain.errors.join(" ")).toContain("project-*");
   expect(plain.out[0]).toStartWith(join(state, "backups") + "/");
   expect(existsSync(join(plain.out[0], "manifest.json"))).toBe(true);
   const json = await run("--json", "backup");
   expect(json.code).toBe(0);
   expect(json.errors).toEqual([]);
   expect(json.out).toHaveLength(1);
+  expect(JSON.parse(json.out[0]).repositoryRunsIncluded).toBe(false);
   const { snapshot, restorable } = JSON.parse(json.out[0]);
   expect(restorable).toBe(true);
   expect(snapshot).not.toBe(plain.out[0]);

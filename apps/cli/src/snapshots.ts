@@ -23,7 +23,7 @@ type Io = {
 };
 export const snapshotHelp = [
   "  reconcile <id> [--json]   (stop the runner first)",
-  "  backup [--json]   (stop the runner first)",
+  "  backup [--json]   (vault only, excludes project directories, stop the runner first)",
   "  restore <absolute-snapshot> <absolute-new-home> [--json]",
 ];
 
@@ -63,7 +63,11 @@ export function openExisting(path: string) {
 function backup(path: string) {
   const vault = openExisting(path);
   try {
-    return { snapshot: vault.backup(), ...safety(vault.db) };
+    return {
+      repositoryRunsIncluded: false,
+      snapshot: vault.backup(),
+      ...safety(vault.db),
+    };
   } finally {
     vault.close();
   }
@@ -174,6 +178,9 @@ export async function snapshots(args: string[], io: Io): Promise<number> {
       );
     } else {
       io.out(result.snapshot);
+      io.progress(
+        "Vault only. Back up project-* directories separately to retain repository reports, usage and checkpoints.",
+      );
       if (!result.restorable)
         io.progress(
           "Archive only. Reconcile unfinished work and create a fresh snapshot before restoring.",

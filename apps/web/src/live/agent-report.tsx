@@ -104,7 +104,9 @@ export function AgentReport({ run }: { run: ProjectRun }) {
             <code>{block.trim()}</code>
           </pre>
           <p>
-            Passed on the original. The new assertion failed on the mutation.
+            The repository’s test runner reported a pass on the original and an
+            assertion failure on the mutation. Repository code controls these
+            results. Review the snippet before use.
           </p>
           <a
             href={"data:text/plain;charset=utf-8," + encodeURIComponent(block)}
