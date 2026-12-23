@@ -570,8 +570,26 @@ test.describe("Guided setup with simulated checks", () => {
             () => document.documentElement.scrollWidth <= innerWidth,
           ),
         ).toBe(true);
-        if (!night) {
-          await button(page, "End shift").click();
+        await button(page, "End shift").click();
+        if (night) {
+          await expect(
+            page.getByText("Verified test saved for review"),
+          ).toBeVisible();
+          await page.locator("summary").filter({ hasText: "Tirion" }).click();
+          await expect(page.getByText("15 input · 5 output")).toBeVisible();
+          await expect(
+            page.getByRole("link", { name: "Download test snippet" }),
+          ).toBeVisible();
+          await button(page, "Verified · 1").click();
+          await expect(
+            page.locator("summary").filter({ hasText: "a.ts:7" }),
+          ).toBeVisible();
+          expect(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+          ).toBe(true);
+        } else {
           await expect(
             page.getByText("Trial time limit reached."),
           ).toBeVisible();

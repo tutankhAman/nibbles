@@ -106,6 +106,72 @@ function simulatedSetup() {
           failures: [{ file: "a.test.ts", name: "accepts the upper bound" }],
           replay: true,
         };
+      if (
+        request.action === "stop" &&
+        request.id === id &&
+        run?.preset === "shift"
+      ) {
+        run = {
+          ...run,
+          state: "stopped",
+          ended: Date.now(),
+          activity: "Stopped by operator",
+          requests: 3,
+          tokens: 60,
+          checkpoint: "final",
+          log: [
+            {
+              at: run.started,
+              step: "publish",
+              message: "Verified test saved for review",
+            },
+          ],
+          calls: [
+            {
+              role: "planner",
+              provider: "meta",
+              started: run.started,
+              status: "received",
+              tokens: 20,
+            },
+            {
+              role: "investigator",
+              provider: "meta",
+              started: run.started,
+              status: "received",
+              tokens: 20,
+            },
+            {
+              role: "engineer",
+              provider: "tirion",
+              started: run.started,
+              status: "received",
+              tokens: 20,
+              inputTokens: 15,
+              outputTokens: 5,
+            },
+          ],
+          findings: [
+            {
+              file: "a.ts",
+              line: 7,
+              before: "<",
+              after: "<=",
+              outcome: "Survived",
+              failed: 0,
+            },
+          ],
+          verified: [
+            {
+              index: 0,
+              title: "Upper bound",
+              file: "a.test.ts",
+              block: 'it("Upper bound", () => expect(valid(5)).toBe(false));',
+            },
+          ],
+        };
+        return { run };
+      }
       if (request.action === "stop" && request.id === id && run) {
         run = {
           ...run,
