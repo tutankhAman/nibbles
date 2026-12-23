@@ -8,19 +8,38 @@ bun run build
 bun --no-env-file dist/nibbles.js dashboard
 ```
 
-Open the address printed in the terminal. The default is `http://127.0.0.1:4318/`. Use `dashboard --port 0` for a free port. Choose **Explore sample report** to inspect a recorded finding without signing in, making model requests or starting a shift. Sample data stays separate from live results.
+Open the address printed in the terminal. The default is `http://127.0.0.1:4318/`. Use `dashboard --port 0` for a free port. The dashboard opens the latest archived shift without a code. Select **Connect live runner** or open `/pair` for live controls. After pairing, **Shifts** lists archived and local work together.
+
+### Archived shifts
+
+The build verifies the overnight, held-request and restart exports and includes the two shorter recordings. Archived rows open read-only reports, findings and timelines. No archive is written into the runner database. The separate cleanup receipt annotates the overnight report without changing its original status or duration.
 
 ## Pair with the local runner
 
 1. [Prepare the checkout and start the runner](../../README.md#run-an-independent-shift) in a separate terminal. Use the same private `NIBBLES_HOME` for both processes. Only the runner needs the model credentials.
-2. Enter the terminal code in **Pair dashboard**. It works once for two minutes. Press Enter in the dashboard terminal to issue a fresh code after a reload. Keep codes out of links, screenshots and recordings.
+2. Copy the **Pairing code** line from the dashboard terminal and paste it into **Pairing code**. Select **Pair dashboard**. It works once for two minutes. Press Enter in the dashboard terminal to issue a fresh code after a reload. Keep codes out of links, screenshots and recordings.
 3. If a shift is running, select **View live shift**. Otherwise choose **Connect repository** or open the repository menu to edit setup. Stopping the dashboard with Ctrl+C leaves the runner working.
 
 ![A completed two-function shift with six gaps, two verified tests and four remaining items](home.png)
 
 ## Choose the work
 
-Confirm the account detected by GitHub CLI. The [mobile setup](mobile.png) uses the same four steps. Switch accounts in the terminal if necessary, then check again. The dashboard supports the pinned `tutankhAman/date-fns` fork and the original Vitest command. Expand **Test command** to inspect it.
+Choose **Set up a run** to open the four steps.
+
+1. **GitHub** confirms the account detected by GitHub CLI.
+2. **Repository** accepts a GitHub repository URL, a recent repository from **My repositories**, or the suggested date-fns checkout. The default scope includes every eligible test file discovered across the repository. Choose one file to narrow the scope. Select **Trial** for up to five minutes and three model requests or **Night shift** for up to six hours and six requests. Projects need Vitest or Jest in the root package manifest. For custom projects, setup uses the default branch and npm registry dependencies with install scripts disabled. Browser and example folders are excluded.
+3. **Checks** verifies local runner and Omega readiness, Tirion configuration, baseline tests in Docker, GitHub write permission and public SonarCloud analysis for the checked-out commit. The last two are optional for local testing. Private repository names stay out of public analysis lookups. Setup makes no model requests.
+4. **Review** shows the checkout, scope and baseline results. Select **Start 5-minute trial** or **Start 6-hour night shift** to authorize model use. The dashboard opens the live run automatically. Before launch, the prepared checkout expires after 15 minutes of inactivity.
+
+### Follow a repository run
+
+The runner owns the checkout after launch. It installs dependencies in Docker, reruns the baseline, then tests comparison changes in disposable offline containers. Muse Ember 1.1 receives file paths, line numbers and operators to prioritize the first set of changes and suggest regression cases for survivors. Suggestions need review. No model-generated code is executed or committed. When a model receipt is missing, the runner suspends further model calls and continues local tests.
+
+You can close the browser or dashboard. Keep the local runner and Docker running and the computer awake. The run finishes when the queue is exhausted, the time limit is reached or you choose **End shift**. Stopping the runner interrupts the run. Recorded findings remain available under **Shifts**. Reopen the live page or choose **Export report** after completion. From the project root, `bun --no-env-file dist/nibbles.js project-report <run-id>` reads the same saved JSON.
+
+### Advanced date-fns agent presets
+
+The agent presets use the prepared date-fns fork. Choose **Advanced date-fns agent presets** in Step 2 to configure a model-backed shift. If necessary, start Docker, run `bun run nibbles prepare` and select **Recheck checkout**.
 
 ![Run setup with the pinned fork, trial scope and request limits](setup.png)
 
